@@ -5,7 +5,7 @@ import os
 import random
 
 from .ai import ask_ai_notool
-from .filex import DATA_DIR, get_file_object
+from .filex import get_file_object, json_dir
 from .prompt import ranker
 
 # 每组词条数，一次问太多模型容易迷失
@@ -116,7 +116,7 @@ async def rank_json(sourecjsonpath: str | None = None) -> list:
     平均分；已带合法 score 的词条会跳过，所以重复运行不会重复请求模型。
     """
     if sourecjsonpath is None:
-        sourecjsonpath = os.path.join(DATA_DIR, "json", "word.json")
+        sourecjsonpath = os.path.join(json_dir(), "word.json")
     with get_file_object(sourecjsonpath, "r") as datafile:
         text = datafile.read()
     if not text.strip():

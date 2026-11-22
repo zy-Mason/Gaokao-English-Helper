@@ -19,7 +19,7 @@ async def dsocr(image_path):
         ],
         }
     ]
-    answer =await ask_ai_notool(messages)
+    answer =await ask_ai_notool(messages,reasoning_effort="low")
     return answer.content
 
 
