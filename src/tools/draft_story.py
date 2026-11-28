@@ -6,6 +6,7 @@ from .ai import ask_ai_notool
 from .filex import get_file_object, output_dir, unique_path
 from .parse import render
 from .prompt import story_maker
+from .schema import ITEMS_KEY
 
 
 async def draft_story(top_items: list, tag: str = "") -> str:
@@ -16,7 +17,7 @@ async def draft_story(top_items: list, tag: str = "") -> str:
     :return: 生成的 md 文件路径
     """
     # 渲染成扁平文本，交给模型写故事
-    text = render({"items": top_items})
+    text = render({ITEMS_KEY: top_items})
     messages = [
         {"role": "system", "content": story_maker},
         {"role": "user", "content": text},

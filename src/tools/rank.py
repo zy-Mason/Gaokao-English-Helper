@@ -7,6 +7,17 @@ import random
 from .ai import ask_ai_notool
 from .filex import get_file_object, json_dir
 from .prompt import ranker
+from .schema import (
+    EN_KEY,
+    ITEMS_KEY,
+    SCORE_KEY,
+    WORD_JSON_PATH,
+    ZH_KEY,
+    has_score,
+    load_items,
+    loads_object,
+    save_items,
+)
 
 # 每组词条数，一次问太多模型容易迷失
 BATCH_SIZE = 25
@@ -42,7 +53,7 @@ async def _score_batch(batch: list) -> list:
     模型返回条数不一致（含返回内容无法解析出 items）时，把这次回答接进
     原有对话并提醒它重发，最多尝试 MAX_ATTEMPTS 次，仍不合格才抛异常。
     """
-    payload = [{"en": item["en"], "zh": item["zh"]} for item in batch]
+    payload = [{EN_KEY: item[EN_KEY], ZH_KEY: item[ZH_KEY]} for item in batch]
     messages = [
         {"role": "system", "content": ranker},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
@@ -54,12 +65,12 @@ async def _score_batch(batch: list) -> list:
         print("模型完成这个问答")
         content = answer.content or ""
         try:
-            result = _loads_object(content)["items"]
+            result = loads_object(content)[ITEMS_KEY]
             if len(result) != len(batch):
                 raise ValueError(
                     f"你返回了 {len(result)} 项，与输入的 {len(batch)} 项不一致")
             # 数量和顺序已校验，只取模型的 score，en 和 zh 保留原文
-            return [_parse_score(res.get("score")) for res in result]
+            return [_parse_score(res.get(SCORE_KEY)) for res in result]
         except (ValueError, KeyError, AttributeError) as exc:
             reason = str(exc)
         if attempt >= MAX_ATTEMPTS:
@@ -105,14 +116,14 @@ async def score_items(items: list) -> list[dict]:
     for (_, _, _, group), scores in zip(groups, results):
         for i, score in zip(group, scores):
             totals[i] += score
-    return [{**item, "score": round(total / ROUNDS, 1)}
+    return [{**item, SCORE_KEY: round(total / ROUNDS, 1)}
             for item, total in zip(items, totals)]
 
 
 async def rank_json(sourecjsonpath: str | None = None) -> list:
-    """sourecjsonpath是源json路径，如果为空则默认data/json/word.json
-    读取 json（默认 data/json/word.json），给未打分的词条打分并写回，返回全部词条。
-    词条形如 {"en": ..., "zh": ..., "score": ...}，score 是多轮打分后保留一位小数的
+    """sourecjsonpath是源json路径，如果为空则默认 word.json（见 schema.WORD_JSON_PATH）
+    读取词条库，给未打分的词条打分并写回，返回全部词条。
+    词条结构见 schema.WordItem，score 是多轮打分后保留一位小数的
     平均分；已带合法 score 的词条会跳过，所以重复运行不会重复请求模型。
     """
     if sourecjsonpath is None:
@@ -129,9 +140,7 @@ async def rank_json(sourecjsonpath: str | None = None) -> list:
         ranked = await score_items([items[i] for i in todolist])
         for i, item in zip(todolist, ranked):
             items[i] = item
-        # 全量写回，保持与 process_images 相同的格式
-        with get_file_object(sourecjsonpath, "w") as datafile:
-            json.dump({"items": items}, datafile, ensure_ascii=False, indent=4)
+        save_items(items, sourecjsonpath)
         print(f"分数已写回：{sourecjsonpath}")
     else:
         print("所有词条都已打过分，无需重复请求模型")
