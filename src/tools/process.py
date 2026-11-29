@@ -10,6 +10,7 @@ from .schema import (
     ITEMS_KEY,
     SCORE_KEY,
     ZH_KEY,
+    WordItem,
     has_score,
     load_items,
     loads_object,
@@ -30,43 +31,60 @@ IMAGE_MAX_ATTEMPTS = 3
 STORY_CONCURRENCY = 10
 
 async def process_images(picpath):
-    """识别一张图片并返回新词条（WordItem 列表，见 schema.py）；不落盘，由调用方合并后统一写入。"""
+    """识别一张图片并写入新词条（WordItem 列表，见 schema.py）"""
+    print(f"开始识别图片：{picpath}")
     raw_word : str = await dsocr(picpath)
+    print(f"开始转为json：{picpath}")
     json_word : str = await aijsoner(raw_word)
-    # 新词条先标记为未打分（score 为 None），交给 rank.rank_json 统一打分，保持词条 json 结构一致
-    json_words = [new_item(item[EN_KEY], item[ZH_KEY])
+    # 新词条先标记为未打分（score 为 None），会交给 rank.rank_json 统一打分，保持词条 json 结构一致
+    json_words : list[WordItem] = [new_item(item[EN_KEY], item[ZH_KEY])
                   for item in loads_object(json_word)[ITEMS_KEY]]
+    #loads_object(json_word)[ITEMS_KEY]是json_word的items键的值，是一个列表
+    #{"items": [{"en": "apple", "zh": "苹果"}, {"en": "banana", "zh": "香蕉"}]}
 
-    print(f"    {picpath} 识别出 {len(json_words)} 条词条")
+    print(f"{picpath} 识别出 {len(json_words)} 条词条")
     return json_words
 
-def save_words(json_words: list, path: str) -> str:
-    """把新词条追加进对应图片文件夹的词条 json 并返回文件路径；集中写入，避免并发互相覆盖。"""
+def save_words(json_words: list[WordItem], path: str) -> str:
+    """path 是 json 文件路径
+    把新词条追加进对应图片文件夹的词条 json 并返回文件路径。
+
+    同步阻塞执行，“读-追加-写”中间没有 await，在单个事件循环内不会被
+    其它协程打断；若将来改为异步/多线程写入，需自行加锁串行化。
+    """
     former_words = load_items(path)
     return save_items(former_words + json_words, path)
 
-async def recognize_dir(image_dir: str) -> list:
-    """识别单个图片文件夹里的全部图片，返回新词条列表；不落盘。
+async def recognize_dir(image_dir: str, jsonpath: str) -> int:
+    """识别单个图片文件夹里的全部图片，每张识别完立即追加写入 json。
 
     单张图片失败会自动重试，最多 IMAGE_MAX_ATTEMPTS 次；仍失败的跳过，
-    不影响其它图片。
+    不影响其它图片。save_words 是同步阻塞调用、中间没有 await，
+    事件循环不会在“读-追加-写”中间切换，写入天然串行，无需加锁。
+    :return: 本次写入的词条总数
     """
-    piclist = find_images(image_dir)
+    piclist : list[str] = find_images(image_dir) # 图片路径列表
     total = len(piclist)
     semaphore = asyncio.Semaphore(IMAGE_CONCURRENCY)
 
     async def recognize(index, picpath):
         async with semaphore:
             print(f"[{index}/{total}] 正在识别图片：{picpath}")
-            return await process_images(picpath)
+            json_words = await process_images(picpath)
+        if not json_words:
+            return 0
+        # 识别完一张立即落盘；同步阻塞写入不会被其它协程打断，无需加锁
+        save_words(json_words, jsonpath)
+        print(f"[{index}/{total}] 已写入 {len(json_words)} 条词条：{jsonpath}")
+        return len(json_words)
 
-    # 多张图片并发识别；失败的收集后重试，最终按图片顺序拼回词条
-    picked = {}
+    # 多张图片并发识别，识别完一张立即落盘；失败的收集后重试
+    saved = 0
     pending = list(enumerate(piclist, 1))
     attempt = 1
     while pending and attempt <= IMAGE_MAX_ATTEMPTS:
         results = await asyncio.gather(
-            *(recognize(index, picpath) for index, picpath in pending),
+            *(recognize(index, picpath) for index, picpath in pending), #此处使用recognize函数
             return_exceptions=True)
         failed = []
         for (index, picpath), result in zip(pending, results):
@@ -75,12 +93,12 @@ async def recognize_dir(image_dir: str) -> list:
                       f"{picpath}：{result}")
                 failed.append((index, picpath))
             else:
-                picked[index] = result
+                saved += result
         pending = failed
         attempt += 1
     for index, picpath in pending:
         print(f"[{index}/{total}] 多次重试仍失败，跳过：{picpath}")
-    return [word for index in sorted(picked) for word in picked[index]]
+    return saved
 
 
 async def recognize_images(path: str | None = None) -> list[str] | None:
@@ -88,8 +106,9 @@ async def recognize_images(path: str | None = None) -> list[str] | None:
 
     path 可以是单个图片文件夹，也可以是包含多个图片文件夹的父目录；每个图片
     文件夹对应 data/json/<文件夹名>.json，新词条只追加到自己的 json，不会覆盖
-    其它来源的 json。path 为空时交互询问，直接回车则使用工作目录下的 images；
-    路径必须位于工作目录内。没有识别到任何词条时返回 None。
+    其它来源的 json。每张图片识别完就立即写入，不必等全部识别结束。path 为空时
+    交互询问，直接回车则使用工作目录下的 images；路径必须位于工作目录内。
+    没有识别到任何词条时返回 None。
     """
     if not path:
         path = input("请输入图片路径（回车使用工作目录下的 images）：").strip().strip('"')
@@ -117,13 +136,11 @@ async def recognize_images(path: str | None = None) -> list[str] | None:
     for image_dir in image_dirs:
         jsonpath = image_dir_to_json_path(image_dir)
         print(f"\n识别图片文件夹：{image_dir} → {jsonpath}")
-        json_words = await recognize_dir(image_dir)
-        if not json_words:
+        saved = await recognize_dir(image_dir, jsonpath)
+        if not saved:
             print(f"{image_dir} 没有识别出词条，未写入 {jsonpath}")
             continue
-        print("图片识别完成，开始写入词条……")
-        save_words(json_words, jsonpath)
-        print(f"词条已追加进：{jsonpath}")
+        print(f"共 {saved} 条词条已追加进：{jsonpath}")
         jsonpaths.append(jsonpath)
     if not jsonpaths:
         print("没有识别出任何词条，未写入任何 json")
