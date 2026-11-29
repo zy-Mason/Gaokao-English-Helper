@@ -1,5 +1,4 @@
 # Copyright (C) 2026 Mason 朱懿
-import asyncio
 import base64
 import os
 

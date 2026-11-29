@@ -10,15 +10,20 @@ import json
 import os
 from typing import TypedDict
 
-from .filex import DATA_DIR, get_file_object
+from .filex import data_dir, get_file_object
 
 ITEMS_KEY = "items"
 EN_KEY = "en"
 ZH_KEY = "zh"
 SCORE_KEY = "score"
 
-# 词条库的默认路径
-WORD_JSON_PATH = os.path.join(DATA_DIR, "json", "word.json")
+
+def word_json_path() -> str:
+    """词条库的默认路径（data/json/word.json）。
+
+    必须在 set_workspace 之后调用：路径随工作目录变化，不能存成模块级常量。
+    """
+    return os.path.join(data_dir(), "json", "word.json")
 
 
 class WordItem(TypedDict):
@@ -38,17 +43,21 @@ def has_score(item: dict) -> bool:
     return isinstance(item.get(SCORE_KEY), (int, float))
 
 
-def load_items(path: str = WORD_JSON_PATH) -> list:
-    """读取词条库文件并返回词条列表；文件为空时视为还没有任何词条。"""
-    with get_file_object(path, "r") as datafile:
+def load_items(path: str | None = None) -> list:
+    """读取词条库文件并返回词条列表；文件为空时视为还没有任何词条。
+
+    path 为空时读取默认词条库（见 word_json_path）。
+    """
+    with get_file_object(path or word_json_path(), "r") as datafile:
         text = datafile.read()
     if not text.strip():
         return []
     return json.loads(text)[ITEMS_KEY]
 
 
-def save_items(items: list, path: str = WORD_JSON_PATH) -> str:
-    """把词条列表整体写回词条库文件，返回文件路径。"""
+def save_items(items: list, path: str | None = None) -> str:
+    """把词条列表整体写回词条库文件，返回文件路径；path 为空时用默认词条库。"""
+    path = path or word_json_path()
     with get_file_object(path, "w") as datafile:
         json.dump({ITEMS_KEY: items}, datafile, ensure_ascii=False, indent=4)
     return path

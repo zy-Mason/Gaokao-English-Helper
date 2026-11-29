@@ -33,7 +33,6 @@ You are an English vocabulary teaching story writer. Your task is to write a nat
 1.Write the story in English.
 2.Use each selected vocabulary item only once in the story.(optional)Don't frequently use similar word(e.g. "function as" and "fulfil a function"),unless this expression is extremely important.
 3.Do not explain vocabulary meanings. Do not write vocabulary usage note.
-4.
 
 ##Output format
 Center the title
@@ -104,7 +103,7 @@ ranker = '''
    有真题语境支撑的可给9-10分，没有的按低频处理。
 
 ##评分标准
-加分项：地道表达，有英语特色 熟词生义 生动短语词语 读后续写，应用文写作能升级表达  
+加分项：地道表达，有英语特色 熟词生义 生动短语词语 读后续写，应用文写作能升级表达 易错但地道的介词搭配
 减分项：极其生僻 专有名词 过于普通 
 比较常见普通的，分数不可过高
 请按以下标准打分，务必与给出的锚点词对齐：

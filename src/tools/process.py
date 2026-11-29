@@ -1,52 +1,56 @@
 # Copyright (C) 2026 Mason 朱懿
+from .console import ask_story_count, ask_word_num
 from .filex import (find_images, find_image_dirs, image_dir_to_json_path,
-                    ensure_in_workspace, images_dir, json_dir, list_json_files)
+                    ensure_in_workspace, images_dir, json_dir, list_json_files,
+                    md_to_pdf)
 from .dsocr import dsocr
 from .word_jsoner import aijsoner
-from .filex import DATA_DIR, md_to_pdf
 from .schema import (
     EN_KEY,
     ITEMS_KEY,
     SCORE_KEY,
-    WORD_JSON_PATH,
     ZH_KEY,
     has_score,
     load_items,
+    loads_object,
     new_item,
     save_items,
 )
 from .rank import rank_json
 from .draft_story import draft_story
 import os
-import json
 import random
 import asyncio
 
 # 同时处理的图片数，避免一次性发出过多请求
 IMAGE_CONCURRENCY = 50
+# 单张图片识别的最大尝试次数（含首次），失败的图片会自动重试
+IMAGE_MAX_ATTEMPTS = 3
 # 同时生成的故事数上限，太高容易触发接口限流
 STORY_CONCURRENCY = 10
-# 词条库的默认路径
-WORD_JSON_PATH = os.path.join(DATA_DIR, "json", "word.json")
 
 async def process_images(picpath):
     """识别一张图片并返回新词条（WordItem 列表，见 schema.py）；不落盘，由调用方合并后统一写入。"""
     raw_word : str = await dsocr(picpath)
     json_word : str = await aijsoner(raw_word)
-    # 新词条先标记为未打分（score 为 None），交给 rank.rank_json 统一打分，保持 word.json 结构一致
+    # 新词条先标记为未打分（score 为 None），交给 rank.rank_json 统一打分，保持词条 json 结构一致
     json_words = [new_item(item[EN_KEY], item[ZH_KEY])
-                  for item in json.loads(json_word)[ITEMS_KEY]]
+                  for item in loads_object(json_word)[ITEMS_KEY]]
 
     print(f"    {picpath} 识别出 {len(json_words)} 条词条")
     return json_words
 
-def save_words(json_words: list) -> str:
-    """把新词条追加进 word.json 并返回文件路径；集中写入，避免并发互相覆盖。"""
-    former_words = load_items()
-    return save_items(former_words + json_words)
+def save_words(json_words: list, path: str) -> str:
+    """把新词条追加进对应图片文件夹的词条 json 并返回文件路径；集中写入，避免并发互相覆盖。"""
+    former_words = load_items(path)
+    return save_items(former_words + json_words, path)
 
 async def recognize_dir(image_dir: str) -> list:
-    """识别单个图片文件夹里的全部图片，返回新词条列表；不落盘。"""
+    """识别单个图片文件夹里的全部图片，返回新词条列表；不落盘。
+
+    单张图片失败会自动重试，最多 IMAGE_MAX_ATTEMPTS 次；仍失败的跳过，
+    不影响其它图片。
+    """
     piclist = find_images(image_dir)
     total = len(piclist)
     semaphore = asyncio.Semaphore(IMAGE_CONCURRENCY)
@@ -56,11 +60,27 @@ async def recognize_dir(image_dir: str) -> list:
             print(f"[{index}/{total}] 正在识别图片：{picpath}")
             return await process_images(picpath)
 
-    # 多张图片并发识别，全部识别完再一次性写库
-    # all_words 是一个列表的列表，每个内层列表是一张图片识别出的 WordItem（见 schema.py）
-    all_words = await asyncio.gather(*(recognize(index, picpath)
-                                      for index, picpath in enumerate(piclist, 1)))
-    return [word for words in all_words for word in words]
+    # 多张图片并发识别；失败的收集后重试，最终按图片顺序拼回词条
+    picked = {}
+    pending = list(enumerate(piclist, 1))
+    attempt = 1
+    while pending and attempt <= IMAGE_MAX_ATTEMPTS:
+        results = await asyncio.gather(
+            *(recognize(index, picpath) for index, picpath in pending),
+            return_exceptions=True)
+        failed = []
+        for (index, picpath), result in zip(pending, results):
+            if isinstance(result, BaseException):
+                print(f"[{index}/{total}] 识别失败（第 {attempt}/{IMAGE_MAX_ATTEMPTS} 次）："
+                      f"{picpath}：{result}")
+                failed.append((index, picpath))
+            else:
+                picked[index] = result
+        pending = failed
+        attempt += 1
+    for index, picpath in pending:
+        print(f"[{index}/{total}] 多次重试仍失败，跳过：{picpath}")
+    return [word for index in sorted(picked) for word in picked[index]]
 
 
 async def recognize_images(path: str | None = None) -> list[str] | None:
@@ -134,9 +154,9 @@ def pick_by_score(items: list, pool_num: int, pick_num: int) -> list:
     分数越高被抽中的概率越大，抽样不放回；分数全为 0 时退化成等概率。
     :return: 抽中的词条，按分数从高到低排列
     """
-    pool = sorted(items, key=lambda item: item.get("score") or 0, reverse=True)[:pool_num]
+    pool = sorted(items, key=lambda item: item.get(SCORE_KEY) or 0, reverse=True)[:pool_num]
     pick_num = min(pick_num, len(pool))
-    weights = [item.get("score") or 0 for item in pool]
+    weights = [item.get(SCORE_KEY) or 0 for item in pool]
     indexes = list(range(len(pool)))
     picked = []
     for _ in range(pick_num):
@@ -145,7 +165,7 @@ def pick_by_score(items: list, pool_num: int, pick_num: int) -> list:
         chosen = random.choices(indexes, weights=current if sum(current) > 0 else None, k=1)[0]
         indexes.remove(chosen)
         picked.append(pool[chosen])
-    return sorted(picked, key=lambda item: item.get("score") or 0, reverse=True)
+    return sorted(picked, key=lambda item: item.get(SCORE_KEY) or 0, reverse=True)
 
 
 def select_items(items: list, word_num: int, pool_num: int | None = None) -> list:
@@ -155,7 +175,7 @@ def select_items(items: list, word_num: int, pool_num: int | None = None) -> lis
     word_num 个。没有分数的按 0 处理。
     """
     if pool_num is None:
-        return sorted(items, key=lambda item: item.get("score") or 0, reverse=True)[:word_num]
+        return sorted(items, key=lambda item: item.get(SCORE_KEY) or 0, reverse=True)[:word_num]
     return pick_by_score(items, pool_num, word_num)
 
 
@@ -202,12 +222,10 @@ async def make_stories(word_num: int, pool_num: int | None = None,
 
 def _clear_scores_of_file(jsonpath: str) -> int:
     """把单个 json 里所有词条的分数置为 None，返回被清除的分数个数。"""
-    with get_file_object(jsonpath, "r") as datafile:
-        text = datafile.read()
-    if not text.strip():
+    items = load_items(jsonpath)
+    if not items:
         print(f"{jsonpath} 为空，没有需要清除的分数")
         return 0
-    items = json.loads(text)["items"]
     cleared = 0
     for item in items:
         if has_score(item):
@@ -233,12 +251,12 @@ def clear_scores(jsonpath: str | None = None) -> int:
 
 
 async def main():
-    """完整流程：识别图片 → 打分 → 并发生成 n 个故事 → 转 PDF。"""
+    """完整流程：识别图片 → 打分 → 询问篇数与词条数 → 并发生成 → 转 PDF。"""
     if not await recognize_images():
         return
     await rank_words()
-    word_num = int(input("请输入故事的词条数,必须是整数：").strip())
-    count = int(input("请输入要并发生成的故事数量 n：").strip())
+    word_num = ask_word_num()
+    count = ask_story_count()
     mdpaths = await make_stories(word_num, count=count)
     if not mdpaths:
         return

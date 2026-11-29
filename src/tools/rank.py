@@ -1,22 +1,20 @@
 # Copyright (C) 2026 Mason 朱懿
 import asyncio
 import json
-import os
 import random
 
 from .ai import ask_ai_notool
-from .filex import get_file_object, json_dir
 from .prompt import ranker
 from .schema import (
     EN_KEY,
     ITEMS_KEY,
     SCORE_KEY,
-    WORD_JSON_PATH,
     ZH_KEY,
     has_score,
     load_items,
     loads_object,
     save_items,
+    word_json_path,
 )
 
 # 每组词条数，一次问太多模型容易迷失
@@ -27,15 +25,6 @@ ROUNDS = 3
 MAX_CONCURRENCY = 50
 # 模型返回条数不符时的最大尝试次数（含首次请求），避免无限重发
 MAX_ATTEMPTS = 3
-
-
-def _loads_object(text: str) -> dict:
-    """容错解析模型返回：忽略代码围栏等前后缀，截取最外层 JSON 对象。"""
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end <= start:
-        raise ValueError(f"模型没有返回 JSON 对象：{text[:200]}")
-    return json.loads(text[start:end + 1])
 
 
 def _parse_score(value) -> int:
@@ -91,10 +80,13 @@ async def score_items(items: list) -> list[dict]:
     随机分组、重复 ROUNDS 轮打分后取平均，返回带一位小数 score 的新列表。
     每轮把所有词条重新随机打乱后按 BATCH_SIZE 切组，所有组并发请求（受
     MAX_CONCURRENCY 限制），各轮分数求平均；不改动传入的列表。
+    请求本身出错的组会自动重试（最多 MAX_ATTEMPTS 次）；一轮都没成功的
+    词条保留原分数（通常仍是 None），下次运行会补打。
     """
     if not items:
         return []
     totals = [0] * len(items)
+    counts = [0] * len(items)
     semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
     groups = []
     for round_index in range(1, ROUNDS + 1):
@@ -111,29 +103,42 @@ async def score_items(items: list) -> list[dict]:
             print(f"  第 {round_index} 轮 {group_index}/{group_count} 组（{len(group)} 个）……")
             return await _score_batch([items[i] for i in group])
 
-    # 所有轮次、所有组一起入队，信号量控制实际并发数
-    results = await asyncio.gather(*(run(*group) for group in groups))
-    for (_, _, _, group), scores in zip(groups, results):
-        for i, score in zip(group, scores):
-            totals[i] += score
-    return [{**item, SCORE_KEY: round(total / ROUNDS, 1)}
-            for item, total in zip(items, totals)]
+    # 所有轮次、所有组一起入队，信号量控制实际并发数；失败的组重试，不拖累其它组
+    pending = groups
+    attempt = 1
+    while pending and attempt <= MAX_ATTEMPTS:
+        results = await asyncio.gather(*(run(*group) for group in pending),
+                                       return_exceptions=True)
+        failed = []
+        for group, scores in zip(pending, results):
+            if isinstance(scores, BaseException):
+                print(f"  打分请求失败（第 {attempt}/{MAX_ATTEMPTS} 次）：{scores}")
+                failed.append(group)
+                continue
+            for i, score in zip(group[3], scores):
+                totals[i] += score
+                counts[i] += 1
+        pending = failed
+        attempt += 1
+    if pending:
+        print(f"  仍有 {len(pending)} 组打分失败，相关词条保持未打分，可重跑补齐")
+    # 按实际成功轮数取平均；一轮都没成功的词条保留原值，避免把未打分覆盖成 0
+    return [{**item, SCORE_KEY: round(total / count, 1) if count else item.get(SCORE_KEY)}
+            for item, total, count in zip(items, totals, counts)]
 
 
 async def rank_json(sourecjsonpath: str | None = None) -> list:
-    """sourecjsonpath是源json路径，如果为空则默认 word.json（见 schema.WORD_JSON_PATH）
+    """sourecjsonpath是源json路径，如果为空则用默认词条库（见 schema.word_json_path）
     读取词条库，给未打分的词条打分并写回，返回全部词条。
     词条结构见 schema.WordItem，score 是多轮打分后保留一位小数的
     平均分；已带合法 score 的词条会跳过，所以重复运行不会重复请求模型。
     """
     if sourecjsonpath is None:
-        sourecjsonpath = os.path.join(json_dir(), "word.json")
-    with get_file_object(sourecjsonpath, "r") as datafile:
-        text = datafile.read()
-    if not text.strip():
+        sourecjsonpath = word_json_path()
+    items = load_items(sourecjsonpath)
+    if not items:
         return []
-    items = json.loads(text)["items"]
-    todolist = [i for i, item in enumerate(items) if not isinstance(item.get("score"), (int, float))]
+    todolist = [i for i, item in enumerate(items) if not has_score(item)]
     # todolist 是一个下标列表，比如 [0, 3, 7]，表示第 0、3、7 个词条需要打分
     if todolist:
         print(f"待打分词条 {len(todolist)} 个，{len(items) - len(todolist)} 个已有分数跳过")

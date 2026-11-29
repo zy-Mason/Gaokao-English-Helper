@@ -1,8 +1,8 @@
 # Copyright (C) 2026 Mason 朱懿
 import asyncio
-import glob
 import os
 
+from tools.console import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
 from tools.filex import (data_dir, ensure_in_workspace, find_shortest_md, md_to_pdf,
                          output_dir, set_workspace, workspace_dir)
 from tools.process import (
@@ -26,6 +26,14 @@ MENU = """请选择要执行的流程：
   9. 按分数概率写故事并转 PDF（前 x 个中抽 y 个，可并发生成 n 个）
   0. 退出"""
 
+# 菜单可选编号，必须与 MENU 保持一致；输入会先归一化，全角的 ９ 也算 9
+CHOICES = {"1", "2", "3", "4", "5", "6", "7", "8", "9"}
+
+
+def read_choice() -> str:
+    """读取菜单选项编号：归一化全角数字并去掉首尾空白，避免全角 ９ 被当成无效选项。"""
+    return normalize_digits(input("请输入选项编号："))
+
 
 def ask_md_path() -> str | None:
     """交互读取要生成默写版的 md 路径；回车则取工作目录下文件名最短的 md。"""
@@ -46,25 +54,6 @@ def ask_md_path() -> str | None:
         return None
     print(f"使用默认 md：{default}")
     return default
-
-
-def ask_positive_int(prompt: str) -> int:
-    """交互读取一个正整数，输入不合法时重新询问。"""
-    while True:
-        text = input(prompt).strip()
-        if text.isdigit() and int(text) > 0:
-            return int(text)
-        print("请输入一个正整数")
-
-
-def ask_word_num() -> int:
-    """交互读取故事要用的单词数量，保证是正整数。"""
-    return ask_positive_int("请输入要取出的单词数量：")
-
-
-def ask_story_count() -> int:
-    """交互读取要并发生成的故事数量，保证是正整数。"""
-    return ask_positive_int("请输入要并发生成的故事数量 n：")
 
 
 async def story_to_pdf(word_num: int, pool_num: int | None = None,
@@ -138,7 +127,7 @@ def ask_workspace() -> str:
             continue
         try:
             workspace = set_workspace(path)
-        except NotADirectoryError as exc:
+        except (NotADirectoryError, FileNotFoundError) as exc:
             print(exc)
             continue
         # data、output 不要求预先存在，启动时统一创建，避免写文件时缺目录
@@ -151,18 +140,20 @@ def ask_workspace() -> str:
 
 
 async def interact() -> None:
-    """命令行交互：每执行完一个流程就回到菜单，直到用户选择退出。
+    """命令行交互：先确认工作目录，然后每执行完一个流程就回到菜单，直到用户选择退出。
 
     整个程序生命周期共用一个事件循环（由 __main__ 里唯一的 asyncio.run 创建），
     保证 AsyncOpenAI 客户端的连接池跨流程复用，不会反复重建。
     """
+    # 工作目录决定 data/output 的位置，必须在执行任何流程前设定
+    ask_workspace()
     while True:
         print(MENU)
-        choice = input("请输入选项编号：").strip()
+        choice = read_choice()
         if choice == "0":
             print("已退出")
             return
-        if choice not in {"1", "2", "3", "4", "5", "6", "7", "8", "9"}:
+        if choice not in CHOICES:
             print("无效的选项，请重新输入")
             continue
         try:

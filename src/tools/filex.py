@@ -8,7 +8,7 @@ _WORKSPACE = ""
 
 
 def set_workspace(path: str) -> str:
-    """设置工作目录并返回其绝对路径；目录不存在或其中没有 images 文件夹时抛 NotADirectoryError。
+    """设置工作目录并返回其绝对路径；目录不存在或缺 images 文件夹时抛异常，由调用方提示重输。
 
     data、output 不要求预先存在，运行时由调用方创建。
     :return: 绝对路径字符串
@@ -18,8 +18,7 @@ def set_workspace(path: str) -> str:
     if not os.path.isdir(abs_path):
         raise NotADirectoryError(f"目录不存在：{abs_path}")
     if not os.path.isdir(os.path.join(abs_path, "images")):
-        print(f"工作目录下没有 images 文件夹：{abs_path},请在工作目录下准备images文件夹后重启程序")
-        raise SystemExit(0)
+        raise FileNotFoundError(f"工作目录下没有 images 文件夹：{abs_path}，请先创建 images 文件夹")
     _WORKSPACE = abs_path
     return abs_path
 
@@ -68,9 +67,6 @@ def ensure_in_workspace(path: str, what: str = "路径") -> str:
     """
     abs_path = os.path.abspath(path)
     if not is_in_workspace(abs_path):
-        check = input(f"{what}必须位于工作目录内：{abs_path}（工作目录：{workspace_dir()}）,是否忽略这个问题？y/n")
-        if check != "y":
-            return abs_path
         raise ValueError(f"{what}必须位于工作目录内：{abs_path}（工作目录：{workspace_dir()}）")
     return abs_path
 
@@ -108,7 +104,7 @@ def find_images(path):
     :param path: 目录路径
     :return: 图片路径列表（字符串）
     """
-    IMG_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg", ".ico", ".heic", ".avif"}
+    img_exts = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg", ".ico", ".heic", ".avif"}
 
     p = Path(path)
     if not p.is_dir():
@@ -117,7 +113,7 @@ def find_images(path):
     return [
         str(f)
         for f in p.iterdir()
-        if f.is_file() and f.suffix.lower() in IMG_EXTS
+        if f.is_file() and f.suffix.lower() in img_exts
     ]
 
 
@@ -209,7 +205,9 @@ def md_to_pdf(md_path: str) -> str:
     # 英文族名 + 中文别名都列，提高各系统字体枚举命中率。
     # 如需再补，可加 "Source Han Sans SC","DengXian","SimSun","宋体",
     # "Arial Unicode MS" 等标准族名，未命中不会报错。
-    CJK_STYLE_SHEET = """
+
+    # noinspection SpellCheckingInspection
+    cjk_style_sheet = """
     * { font-family: "Noto Sans CJK SC", "Microsoft YaHei", "微软雅黑",
                     "PingFang SC", "苹方-简", "Hiragino Sans GB", "Heiti SC",
                     "WenQuanYi Micro Hei", "SimHei", sans-serif; }
@@ -230,6 +228,6 @@ def md_to_pdf(md_path: str) -> str:
         md_path,
         pdf_path,
         use_system_fonts=True,              # 允许按 font-family 查系统字体
-        user_style_sheet=CJK_STYLE_SHEET,  # 正文与 code/pre 用同一套字体栈
+        user_style_sheet=cjk_style_sheet,  # 正文与 code/pre 用同一套字体栈
     )
     return pdf_path
