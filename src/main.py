@@ -2,18 +2,16 @@
 import asyncio
 import os
 
+from core.store import clear_scores
+from flows.dictation import dictation, dictation_zh
+from flows.ocr import recognize_images
+from flows.rank import rank_words
+from flows.story import story_to_pdf
 from infra.cli import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
 from infra.io import find_latest_md
-from infra.paths import data_dir, ensure_in_workspace, output_dir, set_workspace, workspace_dir
+from infra.paths import (data_dir, ensure_in_workspace, output_dir, set_workspace,
+                         words_json_path, workspace_dir)
 from infra.pdf import md_to_pdf
-from tools.process import (
-    clear_scores,
-    main as process_main,
-    make_stories,
-    rank_words,
-    recognize_images,
-)
-from tools.to_dictation import dictation, dictation_zh
 
 MENU: str = """请选择要执行的流程：
   1. 识别 images 目录为 JSON（写入 data/json/words.json）
@@ -57,22 +55,16 @@ def ask_md_path() -> str | None:
     return default
 
 
-async def story_to_pdf(word_num: int, pool_num: int | None = None,
-                       count: int = 1) -> None:
-    """并发生成 count 个故事并转 PDF；一篇都没生成时直接返回。
+async def run_full_pipeline() -> None:
+    """完整流程：识别图片 → 打分 → 询问词条数与篇数 → 生成故事并转 PDF。
 
-    :param word_num: 每篇要用的词条数
-    :param pool_num: 指定时按分数分配概率，从分数最高的 pool_num 个词条中抽取
-    :param count: 要并发生成的故事数量
+    识别没有产出时提前结束，避免拿空词条库去写故事；
+    写故事与转 PDF 复用 flows.story 的单一入口，不再另写一份。
     """
-    mdpaths = await make_stories(word_num, pool_num, count)
-    if not mdpaths:
+    if not await recognize_images():
         return
-    # md_to_pdf 是同步阻塞调用，放进线程并并发转换多个 PDF
-    pdfpaths = await asyncio.gather(
-        *(asyncio.to_thread(md_to_pdf, path) for path in mdpaths))
-    for pdfpath in pdfpaths:
-        print(f"PDF 已生成：{pdfpath}")
+    await rank_words()
+    await story_to_pdf(ask_word_num(), count=ask_story_count())
 
 
 async def run_choice(choice: str) -> None:
@@ -84,9 +76,9 @@ async def run_choice(choice: str) -> None:
     elif choice == "3":
         await story_to_pdf(ask_word_num(), count=ask_story_count())
     elif choice == "4":
-        clear_scores()
+        clear_scores(words_json_path())
     elif choice == "5":
-        await process_main()
+        await run_full_pipeline()
     elif choice == "6":
         mdpath = ask_md_path()
         if mdpath:

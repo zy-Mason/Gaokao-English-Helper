@@ -52,7 +52,7 @@ async def ask_json_with_retry(messages: list[dict[str, Any]], expected: int, wha
                               parse: Callable[[list[dict[str, Any]]], R]) -> R:
     """调用模型取 JSON，数量不符或业务解析失败时把回答接回对话要求重发。
 
-    用于 rank.py 和 to_dictation.py 共用的"取 JSON → 校验条数 → 解析业务字段
+    用于 flows/rank.py 和 flows/dictation.py 共用的"取 JSON → 校验条数 → 解析业务字段
     → 不合格重发"流程，两处只提供各自的 parse 回调。
 
     :param messages: 完整的消息列表（system + user），纠正时会被原地追加

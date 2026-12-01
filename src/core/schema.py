@@ -3,13 +3,11 @@
 
 词条（WordItem）形如 {"en": "英文", "zh": "中文", "score": 8.5 | None}，
 词条库文件形如 {"items": [WordItem, ...]}。
-键名、读写与模型返回的容错解析都集中在这里；
-llm/prompts.py 中提示词文本的 JSON 格式说明须与此处人工同步。
+键名与模型返回的容错解析集中在这里，本模块不依赖文件系统；
+文件读写见 core/store.py，提示词的 JSON 格式说明见 llm/prompts.py，须与此处人工同步。
 """
 import json
 from typing import Any, Final, Mapping, TypedDict, cast
-
-from infra.io import get_file_object
 
 # Final 让 mypy 推断出 Literal 类型，TypedDict 的 .get(KEY) 才合法
 ITEMS_KEY: Final = "items"
@@ -33,22 +31,6 @@ def new_item(en: str, zh: str) -> WordItem:
 def has_score(item: Mapping[str, Any]) -> bool:
     """判断词条是否已有合法分数；rank 的跳过逻辑与 clear 的统计逻辑共用，保证语义一致。"""
     return isinstance(item.get(SCORE_KEY), (int, float))
-
-
-def load_items(path: str) -> list[WordItem]:
-    """读取指定词条库文件并返回词条列表；文件为空时视为还没有任何词条。"""
-    with get_file_object(path, "r") as datafile:
-        text = datafile.read()
-    if not text.strip():
-        return []
-    return cast(list[WordItem], json.loads(text)[ITEMS_KEY])
-
-
-def save_items(items: list[WordItem], path: str) -> str:
-    """把词条列表整体写回指定词条库文件，返回文件路径。"""
-    with get_file_object(path, "w") as datafile:
-        json.dump({ITEMS_KEY: items}, datafile, ensure_ascii=False, indent=4)
-    return path
 
 
 def loads_object(text: str) -> dict[str, Any]:

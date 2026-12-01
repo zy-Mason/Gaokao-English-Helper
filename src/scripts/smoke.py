@@ -22,11 +22,13 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SRC))
 
-# 阶段迁移时改这里即可：模块分散在 infra / core / llm / tools 四个包下
-PACKAGES = ["infra", "core", "llm", "tools"]
+# 阶段迁移时改这里即可：模块分散在 infra / core / llm / flows 四个包下
+PACKAGES = ["infra", "core", "llm", "flows"]
 
 # 依赖分层：数字越小越底层，只能依赖同级或更低层
 LAYERS = {"infra": 0, "core": 1, "llm": 2, "flows": 3, "main": 4}
+# 项目内部包（含迁移期待删除的 tools）；其余首段视为标准库/第三方，不参与分层检查
+INTERNAL_PACKAGES = {"infra", "core", "llm", "flows", "tools"}
 # flows 层允许的同层横向依赖（其余横向依赖视为违规）
 FLOWS_WHITELIST = {("flows.story", "flows.rank")}
 
@@ -91,7 +93,7 @@ def import_all() -> dict[str, types.ModuleType]:
 def check_pure(mods: dict[str, types.ModuleType]) -> None:
     """纯函数行为：无 IO、无网络，重构中最容易被静默改坏的部分。"""
     schema, render_mod = mods["schema"], mods["render"]
-    to_dictation, retry = mods["to_dictation"], mods["retry"]
+    dictation_mod, retry = mods["dictation"], mods["retry"]
 
     item = schema.new_item("apple", "苹果")
     check("new_item 初始未打分", item[schema.SCORE_KEY] is None)
@@ -112,7 +114,7 @@ def check_pure(mods: dict[str, types.ModuleType]) -> None:
     check_eq("render 拼接英文/中文/分数",
              render_mod.render({schema.ITEMS_KEY: [scored]}), "apple 苹果 8.5\n")
 
-    blanked = to_dictation.add_blanks("**Crowds jammed the entrance** to the door.")
+    blanked = dictation_mod.add_blanks("**Crowds jammed the entrance** to the door.")
     check("add_blanks 追加序号与横线", "1." in blanked and "__" in blanked, blanked[:60])
 
     calls = {"a": 0, "b": 0}
@@ -129,10 +131,10 @@ def check_pure(mods: dict[str, types.ModuleType]) -> None:
 
     items = [{**schema.new_item(f"w{i}", f"词{i}"), schema.SCORE_KEY: float(i)}
              for i in range(1, 6)]
-    picked = mods["process"].select_items(items, 3)
+    picked = mods["select"].select_items(items, 3)
     check_eq("select_items 取分数最高的 n 个",
              [i["en"] for i in picked], ["w5", "w4", "w3"])
-    sampled = mods["process"].select_items(items, 2, pool_num=5)
+    sampled = mods["select"].select_items(items, 2, pool_num=5)
     scores = [i[schema.SCORE_KEY] for i in sampled]
     check("select_items 概率抽样数量正确", len(sampled) == 2)
     check("select_items 结果按分数降序", scores == sorted(scores, reverse=True))
@@ -140,7 +142,7 @@ def check_pure(mods: dict[str, types.ModuleType]) -> None:
 
 def check_io(mods: dict[str, types.ModuleType]) -> None:
     """文件、沙箱与词条库读写，全部在临时目录内完成。"""
-    paths, io, schema = mods["paths"], mods["io"], mods["schema"]
+    paths, io, schema, store = mods["paths"], mods["io"], mods["schema"], mods["store"]
 
     with tempfile.TemporaryDirectory() as tmp:
         os.makedirs(os.path.join(tmp, "images"))
@@ -163,9 +165,9 @@ def check_io(mods: dict[str, types.ModuleType]) -> None:
             check("ensure_in_workspace 越界抛 ValueError", True)
 
         words = paths.words_json_path()
-        schema.save_items([schema.new_item("apple", "苹果")], words)
+        store.save_items([schema.new_item("apple", "苹果")], words)
         check_eq("词条库 save/load 往返",
-                 [i[schema.EN_KEY] for i in schema.load_items(words)], ["apple"])
+                 [i[schema.EN_KEY] for i in store.load_items(words)], ["apple"])
 
         old = os.path.join(tmp, "old.md")
         new = os.path.join(tmp, "new.md")
@@ -177,12 +179,16 @@ def check_io(mods: dict[str, types.ModuleType]) -> None:
         check_eq("find_latest_md 取最新且排除默写版",
                  os.path.basename(io.find_latest_md()), "new.md")
 
-        schema.save_items([{**schema.new_item("b", "波"), schema.SCORE_KEY: 7.0},
-                           schema.new_item("c", "次")], words)
-        cleared = mods["process"].clear_scores()
+        store.save_items([{**schema.new_item("b", "波"), schema.SCORE_KEY: 7.0},
+                          schema.new_item("c", "次")], words)
+        cleared = store.clear_scores(words)
         check_eq("clear_scores 统计已打分条目", cleared, 1)
         check_eq("clear_scores 全部置为未打分",
-                 [i[schema.SCORE_KEY] for i in schema.load_items(words)], [None, None])
+                 [i[schema.SCORE_KEY] for i in store.load_items(words)], [None, None])
+
+        # flows 编排：images 为空时应直接返回 None，不发任何模型请求
+        check("recognize_images 空目录返回 None",
+              asyncio.run(mods["ocr"].recognize_images()) is None)
 
 
 def resolve_module(current: str, level: int, module: str | None) -> str:
@@ -224,14 +230,18 @@ def iter_imports(path: Path, module: str) -> list[str]:
 def check_layers(strict: bool) -> None:
     """检查依赖方向：禁止依赖更高层，flows 内禁止白名单外的横向依赖。"""
     violations: list[str] = []
-    migrated = 0
+    legacy: list[str] = []
     checked = 0
     for path, module in iter_modules():
-        source_layer = LAYERS.get(module.split(".")[0])
+        source_pkg = module.split(".")[0]
+        source_layer = LAYERS.get(source_pkg)
         for target in iter_imports(path, module):
-            target_layer = LAYERS.get(target.split(".")[0])
+            target_pkg = target.split(".")[0]
+            if target_pkg not in INTERNAL_PACKAGES:
+                continue  # 标准库或第三方，不参与分层
+            target_layer = LAYERS.get(target_pkg)
             if source_layer is None or target_layer is None:
-                migrated += 1
+                legacy.append(f"{module} → {target}")
                 continue
             checked += 1
             if target_layer > source_layer:
@@ -241,8 +251,8 @@ def check_layers(strict: bool) -> None:
                   and module != target and (module, target) not in FLOWS_WHITELIST):
                 violations.append(f"{module} → {target}（flows 横向依赖未列入白名单）")
 
-    if migrated:
-        print(f"  跳过 {migrated} 处依赖：模块尚未迁移到分层结构中")
+    if legacy:
+        print(f"  跳过 {len(legacy)} 处依赖：仍指向未迁移的 {sorted({t.split('.')[0] for t in legacy})}")
     print(f"  已检查 {checked} 处分层依赖")
     if violations:
         for item in violations:

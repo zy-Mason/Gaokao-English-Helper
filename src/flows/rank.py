@@ -1,18 +1,13 @@
 # Copyright (C) 2026 Mason 朱懿
 import asyncio
 import json
+import os
 import random
 from typing import Any, cast
 
-from core.schema import (
-    EN_KEY,
-    SCORE_KEY,
-    ZH_KEY,
-    WordItem,
-    has_score,
-    load_items,
-    save_items,
-)
+from core.schema import EN_KEY, SCORE_KEY, ZH_KEY, WordItem, has_score
+from core.store import load_items, save_items
+from infra.paths import words_json_path
 from llm.client import ask_json_with_retry
 from llm.prompts import ranker
 from llm.retry import retry_failed
@@ -123,4 +118,14 @@ async def rank_json(sourecjsonpath: str) -> list[WordItem]:
         print("所有词条都已打过分，无需重复请求模型")
     return items
 
-__all__ = ["rank_json"]
+async def rank_words() -> list[WordItem]:
+    """给唯一词条库 words.json 中未打分的词条打分并写回，返回全部词条。"""
+    jsonpath = words_json_path()
+    if not os.path.isfile(jsonpath):
+        print(f"{jsonpath} 不存在，请先识别图片")
+        return []
+    print(f"读取词条库：{jsonpath}")
+    return await rank_json(jsonpath)
+
+
+__all__ = ["rank_json", "rank_words", "score_items"]
