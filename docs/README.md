@@ -24,24 +24,39 @@
 
 ```
 src/
-├── main.py               # 命令行入口：先确认工作目录，再交互菜单
+├── main.py               # 命令行入口：工作目录问答 + 菜单分发
 ├── requirements.txt      # 第三方依赖
-├── tools/
-│   ├── ai.py             # 大模型调用封装（openai SDK + DeepSeek）
-│   ├── prompt.py         # 提示词库（拆词、打分、写故事、翻译、OCR）
-│   ├── dsocr.py          # 图片 OCR（视觉模型）
-│   ├── word_jsoner.py    # 笔记原文 → 结构化词条
+├── flows/                # 业务流程层
+│   ├── ocr.py            # 图片 → 词条（OCR + 结构化 + 并发重试）
 │   ├── rank.py           # 词条重要性打分
-│   ├── draft_story.py    # 生成英语故事并落盘 md
-│   ├── to_dictation.py   # 默写版（横线 / 中文译文）生成
-│   ├── filex.py          # 文件读写、路径定位、图片查找、md → pdf
-│   ├── schema.py         # 词条 JSON 契约与读写（唯一事实来源）
-│   ├── retry.py          # 异步任务通用重试（失败项重试、成功项不重复）
-│   ├── console.py        # 命令行输入校验（词条数 / 故事数）
-│   ├── parse.py          # 词条渲染成扁平文本
-│   └── process.py        # 主流程编排
-└── test/                 # 临时脚本
+│   ├── story.py          # 写故事、并发生成 n 篇、批量转 PDF
+│   └── dictation.py      # 默写版（横线 / 中文译文）生成
+├── llm/                  # 模型调用层
+│   ├── client.py         # 大模型调用封装（openai SDK + DeepSeek）
+│   ├── prompts.py        # 提示词库（OCR、拆词、打分、写故事、翻译）
+│   └── retry.py          # 异步任务通用重试（失败项重试、成功项不重复）
+├── core/                 # 领域层
+│   ├── schema.py         # 词条 JSON 契约（唯一事实来源，不碰文件系统）
+│   ├── store.py          # 词条库读写与分数清除
+│   ├── select.py         # 按分数抽取词条（纯函数）
+│   └── render.py         # 词条渲染成扁平文本
+├── infra/                # 基础设施层
+│   ├── paths.py          # 工作目录状态、目录布局、路径沙箱
+│   ├── io.py             # 文件读写、图片与 md 查找
+│   ├── pdf.py            # md → pdf（pdfpecker 懒加载）
+│   └── cli.py            # 命令行输入校验（词条数 / 故事数）
+├── scripts/
+│   └── smoke.py          # 回归基线：导入链、纯函数行为、依赖方向检查
+└── test/                 # 手动调试脚本（需要 API Key，直接 python 运行）
 ```
+
+依赖方向自下而上单向，禁止反向：
+
+```
+infra → core → llm → flows → main
+```
+
+`python src/scripts/smoke.py --strict-layers` 会用 AST 扫描全部 import 来强制这条规则；`flows` 之间的横向依赖必须显式列入白名单（目前只有 `story → rank`，因为写故事前会自动补打分）。
 
 工作目录（启动时输入，必须含 `images/`）：
 
@@ -135,28 +150,46 @@ Critics said she liked to **铁腕管理公司** 1.______________, and she never
 检查 `DEEPSEEK_API_KEY` 是否已设置且在启动进程的同一终端里生效。改完环境变量后需要重启终端或 Run Configuration。
 
 **Q2：转出来的 PDF 中文是方块或乱码？**
-`md_to_pdf` 会按字体栈查找系统中文字体（微软雅黑、宋体等），请确认系统已安装中文字体；也可以在 `tools/filex.py` 的 `md_to_pdf` 里补充字体栈（`cjk_style_sheet`）中的字体名。
+`md_to_pdf` 会按字体栈查找系统中文字体（微软雅黑、宋体等），请确认系统已安装中文字体；也可以在 `infra/pdf.py` 的 `md_to_pdf` 里补充字体栈（`cjk_style_sheet`）中的字体名。
 
 **Q3：打分要花很久吗？会不会重复花钱？**
 只对未打分的词条发起请求，已打分的直接跳过。如需整体重打，先选 4 清除分数。打分默认 3 轮随机分组取平均，比单轮更稳，但请求量也约为 3 倍。
 
 **Q4：模型返回的条数和输入对不上怎么办？**
-打分与翻译都有容错：会把不合格回答接回对话并要求重发，最多 3 次（`rank.py` / `to_dictation.py` 中的 `MAX_ATTEMPTS`）；整组请求出错也会重试，仍失败的词条保持未打分，下次运行自动补打，不会污染词条库。
+打分与翻译都有容错：会把不合格回答接回对话并要求重发，最多 3 次（`flows/rank.py` / `flows/dictation.py` 中的 `MAX_ATTEMPTS`）；整组请求出错也会重试，仍失败的词条保持未打分，下次运行自动补打，不会污染词条库。
 
 **Q5：故事太长/太短、词语用得太少？**
-故事长度和用词规则由 `tools/prompt.py` 的 `story_maker` 控制，可以在里面调整字数范围和"尽量多用词条"的要求；选项 3/5 输入的取词数量决定喂给模型的词条上限，选项 9 则从分数最高的前 x 个词条里按分数概率抽 y 个。
+故事长度和用词规则由 `llm/prompts.py` 的 `story_maker` 控制，可以在里面调整字数范围和"尽量多用词条"的要求；选项 3/5 输入的取词数量决定喂给模型的词条上限，选项 9 则从分数最高的前 x 个词条里按分数概率抽 y 个。
 
 **Q6：默写横线为什么有的长有的短？**
-横线长度 = 加粗部分可见字符数（不计空格）× 0.5，最少 4 个下划线，让你大致能看出要默写的表达有多长。想整体调长/调短，改 `to_dictation.py` 里的 `UNDERLINE_RATIO`。
+横线长度 = 加粗部分可见字符数（不计空格）× 0.5，最少 4 个下划线，让你大致能看出要默写的表达有多长。想整体调长/调短，改 `flows/dictation.py` 里的 `UNDERLINE_RATIO`。
 
 **Q7：中文默写版用的是哪个模型的翻译？**
-同一套 DeepSeek 模型，由 `prompt.py` 中的 `translator` 提示词约束：译文要能反向提示出英文原表达，不扩写成解释；返回条数与输入不一致时会自动要求重发。
+同一套 DeepSeek 模型，由 `llm/prompts.py` 中的 `translator` 提示词约束：译文要能反向提示出英文原表达，不扩写成解释；返回条数与输入不一致时会自动要求重发。
 
 **Q8：可以识别手写笔记吗？**
 OCR 提示词要求忽略手写内容、只识别印刷文字。手写笔记建议先誊写或用其他方式数字化后再录入。
 
 **Q9：图片一次放太多会被限流吗？**
-识别、打分和写故事都有并发控制（`process.py` 的 `IMAGE_CONCURRENCY`、`STORY_CONCURRENCY`，`rank.py` 的 `MAX_CONCURRENCY`）；单张图片识别失败会自动重试（`process.py` 的 `IMAGE_MAX_ATTEMPTS`），仍失败只跳过该图。如果仍遇到接口限流，把这几个值调小即可。
+识别、打分和写故事都有并发控制（`flows/ocr.py` 的 `IMAGE_CONCURRENCY`、`flows/story.py` 的 `STORY_CONCURRENCY`，`flows/rank.py` 的 `MAX_CONCURRENCY`）；单张图片识别失败会自动重试（`flows/ocr.py` 的 `IMAGE_MAX_ATTEMPTS`），仍失败只跳过该图。如果仍遇到接口限流，把这几个值调小即可。
+
+## 开发自检
+
+改完代码跑一遍回归基线，既不需要 API Key，也不需要装 `pdfpecker`：
+
+```powershell
+python src/scripts/smoke.py --strict-layers
+```
+
+它检查四件事：全部模块能否导入、导入后有没有意外把 `pdfpecker` 拖进来、纯函数与词条库读写的行为是否稳定、模块依赖方向是否严格单向。加 `--strict-layers` 时依赖违规直接判定失败，适合提交前跑；不加则只报告不拦截。
+
+`src/test/` 下的脚本是手动调试用的，会真实调用模型接口，需要先设置 `DEEPSEEK_API_KEY`：
+
+```powershell
+python src/test/ai.py           # 模型连通性
+python src/test/dsocr.py        # 识别同目录 test.jpg
+python src/test/word_jsoner.py  # OCR 文本 → 词条 JSON
+```
 
 ## 许可
 
