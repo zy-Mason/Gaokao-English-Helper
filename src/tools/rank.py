@@ -4,10 +4,7 @@ import json
 import random
 from typing import Any, cast
 
-from .ai import ask_json_with_retry
-from .prompt import ranker
-from .retry import retry_failed
-from .schema import (
+from core.schema import (
     EN_KEY,
     SCORE_KEY,
     ZH_KEY,
@@ -16,6 +13,9 @@ from .schema import (
     load_items,
     save_items,
 )
+from llm.client import ask_json_with_retry
+from llm.prompts import ranker
+from llm.retry import retry_failed
 
 # 每组词条数，一次问太多模型容易迷失
 BATCH_SIZE = 25

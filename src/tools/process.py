@@ -1,9 +1,9 @@
 # Copyright (C) 2026 Mason 朱懿
-from .console import ask_story_count, ask_word_num
-from .filex import find_images, images_dir, md_to_pdf, words_json_path
-from .dsocr import dsocr
-from .word_jsoner import aijsoner
-from .schema import (
+import asyncio
+import os
+import random
+
+from core.schema import (
     EN_KEY,
     ITEMS_KEY,
     SCORE_KEY,
@@ -15,12 +15,16 @@ from .schema import (
     new_item,
     save_items,
 )
-from .rank import rank_json
+from infra.cli import ask_story_count, ask_word_num
+from infra.io import find_images
+from infra.paths import images_dir, words_json_path
+from infra.pdf import md_to_pdf
+from llm.retry import retry_failed
+
+from .dsocr import dsocr
 from .draft_story import draft_story
-from .retry import retry_failed
-import os
-import random
-import asyncio
+from .rank import rank_json
+from .word_jsoner import aijsoner
 
 # 同时处理的图片数，避免一次性发出过多请求
 IMAGE_CONCURRENCY = 50

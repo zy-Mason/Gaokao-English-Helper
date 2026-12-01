@@ -22,8 +22,8 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SRC))
 
-# 阶段迁移时改这里即可：当前所有模块还在 tools 包下
-PACKAGES = ["tools"]
+# 阶段迁移时改这里即可：模块分散在 infra / core / llm / tools 四个包下
+PACKAGES = ["infra", "core", "llm", "tools"]
 
 # 依赖分层：数字越小越底层，只能依赖同级或更低层
 LAYERS = {"infra": 0, "core": 1, "llm": 2, "flows": 3, "main": 4}
@@ -34,14 +34,11 @@ FAILED: list[str] = []
 
 
 def install_stubs() -> None:
-    """第三方依赖缺失时注入 stub，避免导入链验证被环境阻塞。"""
-    try:
-        import pdfpecker  # noqa: F401
-    except ModuleNotFoundError:
-        pdfpecker = types.ModuleType("pdfpecker")
-        pdfpecker.markdown_file_to_pdf = lambda *a, **k: None  # type: ignore[attr-defined]
-        sys.modules["pdfpecker"] = pdfpecker
+    """第三方依赖缺失时注入 stub，避免导入链验证被环境阻塞。
 
+    pdfpecker 不注入：它已改为在 md_to_pdf 内懒加载，导入全模块时不应触发；
+    一旦有人把 import 挪回顶层，这里会直接 ImportError，正是想要的效果。
+    """
     try:
         import openai  # noqa: F401
     except ModuleNotFoundError:
@@ -93,7 +90,7 @@ def import_all() -> dict[str, types.ModuleType]:
 
 def check_pure(mods: dict[str, types.ModuleType]) -> None:
     """纯函数行为：无 IO、无网络，重构中最容易被静默改坏的部分。"""
-    schema, render_mod = mods["schema"], mods["parse"]
+    schema, render_mod = mods["schema"], mods["render"]
     to_dictation, retry = mods["to_dictation"], mods["retry"]
 
     item = schema.new_item("apple", "苹果")
@@ -143,29 +140,29 @@ def check_pure(mods: dict[str, types.ModuleType]) -> None:
 
 def check_io(mods: dict[str, types.ModuleType]) -> None:
     """文件、沙箱与词条库读写，全部在临时目录内完成。"""
-    filex, schema = mods["filex"], mods["schema"]
+    paths, io, schema = mods["paths"], mods["io"], mods["schema"]
 
     with tempfile.TemporaryDirectory() as tmp:
         os.makedirs(os.path.join(tmp, "images"))
-        filex.set_workspace(tmp)
-        os.makedirs(filex.data_dir(), exist_ok=True)
-        os.makedirs(filex.output_dir(), exist_ok=True)
+        paths.set_workspace(tmp)
+        os.makedirs(paths.data_dir(), exist_ok=True)
+        os.makedirs(paths.output_dir(), exist_ok=True)
 
         existing = os.path.join(tmp, "a.txt")
         existing_file = open(existing, "w", encoding="utf-8")
         existing_file.close()
         check_eq("unique_path 同名时追加序号",
-                 os.path.basename(filex.unique_path(existing)), "a_2.txt")
+                 os.path.basename(io.unique_path(existing)), "a_2.txt")
 
-        check("is_in_workspace 目录内为真", filex.is_in_workspace(os.path.join(tmp, "x.txt")))
-        check("is_in_workspace 目录外为假", not filex.is_in_workspace("/etc/passwd"))
+        check("is_in_workspace 目录内为真", paths.is_in_workspace(os.path.join(tmp, "x.txt")))
+        check("is_in_workspace 目录外为假", not paths.is_in_workspace("/etc/passwd"))
         try:
-            filex.ensure_in_workspace("/etc/passwd", "测试路径")
+            paths.ensure_in_workspace("/etc/passwd", "测试路径")
             check("ensure_in_workspace 越界抛 ValueError", False)
         except ValueError:
             check("ensure_in_workspace 越界抛 ValueError", True)
 
-        words = filex.words_json_path()
+        words = paths.words_json_path()
         schema.save_items([schema.new_item("apple", "苹果")], words)
         check_eq("词条库 save/load 往返",
                  [i[schema.EN_KEY] for i in schema.load_items(words)], ["apple"])
@@ -178,7 +175,7 @@ def check_io(mods: dict[str, types.ModuleType]) -> None:
             handle.close()
             os.utime(path, (mtime, mtime))
         check_eq("find_latest_md 取最新且排除默写版",
-                 os.path.basename(filex.find_latest_md()), "new.md")
+                 os.path.basename(io.find_latest_md()), "new.md")
 
         schema.save_items([{**schema.new_item("b", "波"), schema.SCORE_KEY: 7.0},
                            schema.new_item("c", "次")], words)
@@ -262,17 +259,21 @@ def main() -> int:
     install_stubs()
     strict = "--strict-layers" in sys.argv
 
-    print("[1/4] 导入全部模块")
+    print("[1/5] 导入全部模块")
     mods = import_all()
     print(f"  OK   已导入 {len(mods)} 个模块 + main")
 
-    print("[2/4] 纯函数行为")
+    print("[2/5] 重量级依赖隔离")
+    check("导入全模块后未加载 pdfpecker", "pdfpecker" not in sys.modules,
+          "pdfpecker 应在 md_to_pdf 内懒加载")
+
+    print("[3/5] 纯函数行为")
     check_pure(mods)
 
-    print("[3/4] 文件与词条库")
+    print("[4/5] 文件与词条库")
     check_io(mods)
 
-    print("[4/4] 模块依赖方向")
+    print("[5/5] 模块依赖方向")
     check_layers(strict)
 
     print()

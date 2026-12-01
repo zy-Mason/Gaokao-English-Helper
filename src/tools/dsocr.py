@@ -2,8 +2,8 @@
 import asyncio
 from typing import Any
 
-from .ai import ask_ai_notool, image_to_base64
-from .prompt import ocrer
+from llm.client import ask_ai_notool, image_to_base64
+from llm.prompts import ocrer
 
 
 async def dsocr(image_path: str) -> str:

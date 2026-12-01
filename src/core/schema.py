@@ -4,12 +4,12 @@
 词条（WordItem）形如 {"en": "英文", "zh": "中文", "score": 8.5 | None}，
 词条库文件形如 {"items": [WordItem, ...]}。
 键名、读写与模型返回的容错解析都集中在这里；
-prompt.py 中提示词文本的 JSON 格式说明须与此处人工同步。
+llm/prompts.py 中提示词文本的 JSON 格式说明须与此处人工同步。
 """
 import json
 from typing import Any, Final, Mapping, TypedDict, cast
 
-from .filex import get_file_object
+from infra.io import get_file_object
 
 # Final 让 mypy 推断出 Literal 类型，TypedDict 的 .get(KEY) 才合法
 ITEMS_KEY: Final = "items"

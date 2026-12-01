@@ -1,0 +1,78 @@
+# Copyright (C) 2026 Mason 朱懿
+"""工作目录状态与目录布局：整个进程共用一个工作目录，images/data/output 都归到它下面。"""
+import os
+
+# 工作目录：main 启动时交互设置，images/data/output 都归到它下面
+_WORKSPACE = ""
+
+
+def set_workspace(path: str) -> str:
+    """设置工作目录并返回其绝对路径；目录不存在或缺 images 文件夹时抛异常，由调用方提示重输。
+
+    data、output 不要求预先存在，运行时由调用方创建。
+    :return: 绝对路径字符串
+    """
+    global _WORKSPACE
+    abs_path = os.path.abspath(path)
+    if not os.path.isdir(abs_path):
+        raise NotADirectoryError(f"目录不存在：{abs_path}")
+    if not os.path.isdir(os.path.join(abs_path, "images")):
+        raise FileNotFoundError(f"工作目录下没有 images 文件夹：{abs_path}，请先创建 images 文件夹")
+    _WORKSPACE = abs_path
+    return abs_path
+
+
+def workspace_dir() -> str:
+    """当前工作目录；未设置时返回空串，路径按相对当前目录处理。"""
+    return _WORKSPACE
+
+
+def images_dir() -> str:
+    """工作目录下的图片根目录。"""
+    return os.path.join(workspace_dir(), "images")
+
+
+def data_dir() -> str:
+    """工作目录下的 data 目录，存放词条库。"""
+    return os.path.join(workspace_dir(), "data")
+
+
+def json_dir() -> str:
+    """词条库目录：data/json，只存放唯一的 words.json。"""
+    return os.path.join(data_dir(), "json")
+
+
+def words_json_path() -> str:
+    """唯一词条库路径：data/json/words.json。
+
+    必须在 set_workspace 之后调用：路径随工作目录变化，不能存成模块级常量。
+    """
+    return os.path.join(json_dir(), "words.json")
+
+
+def output_dir() -> str:
+    """工作目录下的 output 目录，存放故事 md/pdf。"""
+    return os.path.join(workspace_dir(), "output")
+
+
+def is_in_workspace(path: str) -> bool:
+    """判断路径是否位于工作目录内；未设置工作目录时不限制，视为在范围内。"""
+    root = workspace_dir()
+    if not root:
+        return True
+    # Windows 路径大小写不敏感，统一 normcase 后比较前缀
+    root_n = os.path.join(os.path.normcase(os.path.abspath(root)), "")
+    path_n = os.path.normcase(os.path.abspath(path))
+    return path_n == root_n.rstrip(os.sep) or path_n.startswith(root_n)
+
+
+def ensure_in_workspace(path: str, what: str = "路径") -> str:
+    """校验路径位于工作目录内并返回其绝对路径；越界抛 ValueError。
+
+    :param path: 待校验路径，可以是相对路径
+    :param what: 出错提示里的路径类型，如“md 路径”“图片路径”
+    """
+    abs_path = os.path.abspath(path)
+    if not is_in_workspace(abs_path):
+        raise ValueError(f"{what}必须位于工作目录内：{abs_path}（工作目录：{workspace_dir()}）")
+    return abs_path

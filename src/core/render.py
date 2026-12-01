@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-'''这是一个渲染函数，可以把json变成扁平字符串；json 结构定义见 tools/schema.py'''
+'''这是一个渲染函数，可以把json变成扁平字符串；json 结构定义见 core/schema.py'''
 from typing import Any
 
 from .schema import EN_KEY, ITEMS_KEY, SCORE_KEY, ZH_KEY

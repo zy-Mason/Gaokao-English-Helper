@@ -6,10 +6,11 @@ import os
 import re
 from typing import Any
 
-from .ai import ask_json_with_retry
-from .filex import get_file_object, md_to_pdf
-from .prompt import translator
-from .schema import EN_KEY, ZH_KEY
+from core.schema import EN_KEY, ZH_KEY
+from infra.io import get_file_object
+from infra.pdf import md_to_pdf
+from llm.client import ask_json_with_retry
+from llm.prompts import translator
 
 # 加粗片段（**...**），非贪婪匹配，逐个加横线
 BOLD_PATTERN = re.compile(r"\*\*(.+?)\*\*")

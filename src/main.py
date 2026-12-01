@@ -2,9 +2,10 @@
 import asyncio
 import os
 
-from tools.console import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
-from tools.filex import (data_dir, ensure_in_workspace, find_latest_md, md_to_pdf,
-                         output_dir, set_workspace, workspace_dir)
+from infra.cli import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
+from infra.io import find_latest_md
+from infra.paths import data_dir, ensure_in_workspace, output_dir, set_workspace, workspace_dir
+from infra.pdf import md_to_pdf
 from tools.process import (
     clear_scores,
     main as process_main,

@@ -1,0 +1,91 @@
+# Copyright (C) 2026 Mason 朱懿
+"""文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验。"""
+import os
+from pathlib import Path
+from typing import TextIO, cast
+
+from .paths import workspace_dir
+
+
+def get_file_object(file_path: str,
+                    mode: str="a",
+                    encoding: str="utf-8"
+                    ) -> TextIO:
+    """
+    传入一个文件路径字符串。
+    如果路径不存在，则创建对应的目录和空文件。
+    最后返回一个按给定 mode 打开的文件对象（默认追加模式，不清空已有内容）。
+    路径是否位于工作目录内由调用方按需校验，本函数不做限制。
+    """
+    # 获取文件所在目录
+    directory = os.path.dirname(file_path)
+    # 如果目录非空且不存在，则递归创建目录
+    if directory and not os.path.exists(directory):
+        os.makedirs(directory, exist_ok=True)
+
+    # 如果文件不存在，则创建一个空文件
+    if not os.path.exists(file_path):
+        # 使用 'w' 模式创建空文件后立即关闭
+        with open(file_path, 'w', encoding=encoding):
+            pass
+
+    # 按调用方指定的 mode 打开文件；mode 是运行时字符串，类型上统一视为文本流
+    return cast(TextIO, open(file_path, mode, encoding=encoding))
+
+
+def find_images(path: str) -> list[str]:
+    """返回 path 目录下一层的所有图片文件路径（不递归）
+
+    :param path: 目录路径
+    :return: 图片路径列表（字符串）
+    """
+    img_exts: set[str] = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg", ".ico", ".heic", ".avif"}
+
+    p = Path(path)
+    if not p.is_dir():
+        raise NotADirectoryError(f"不是有效目录: {path}")
+
+    return [
+        str(f)
+        for f in p.iterdir()
+        if f.is_file() and f.suffix.lower() in img_exts
+    ]
+
+
+def find_latest_md(exclude_dictation: bool = True) -> str | None:
+    """返回工作目录下最近修改的 md 路径；没有时返回 None。
+
+    递归扫描工作目录（含 output 等子目录）；默认跳过默写版（文件名含
+    _dictation），避免把生成结果当成故事原文。修改时间相同时按路径排序，
+    保证每次选到的是同一个文件。
+    """
+    root = workspace_dir()
+    if not root or not os.path.isdir(root):
+        return None
+    mds = []
+    for dirpath, _, filenames in os.walk(root):
+        for name in filenames:
+            if not name.lower().endswith(".md"):
+                continue
+            if exclude_dictation and "_dictation" in name:
+                continue
+            mds.append(os.path.join(dirpath, name))
+    if not mds:
+        return None
+    return max(mds, key=lambda path: (os.path.getmtime(path), path))
+
+
+def unique_path(path: str) -> str:
+    """返回一个尚未被占用的路径，避免同名文件被覆盖。
+
+    路径不存在时原样返回；已存在时在文件名后依次追加 _2、_3……
+    :param path: 期望的路径
+    :return: 可安全新建的路径
+    """
+    if not os.path.exists(path):
+        return path
+    base, ext = os.path.splitext(path)
+    index = 2
+    while os.path.exists(f"{base}_{index}{ext}"):
+        index += 1
+    return f"{base}_{index}{ext}"
