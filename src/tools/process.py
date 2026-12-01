@@ -1,8 +1,6 @@
 # Copyright (C) 2026 Mason 朱懿
 from .console import ask_story_count, ask_word_num
-from .filex import (find_images, find_image_dirs, image_dir_to_json_path,
-                    ensure_in_workspace, images_dir, json_dir, list_json_files,
-                    md_to_pdf)
+from .filex import find_images, images_dir, md_to_pdf, words_json_path
 from .dsocr import dsocr
 from .word_jsoner import aijsoner
 from .schema import (
@@ -19,6 +17,7 @@ from .schema import (
 )
 from .rank import rank_json
 from .draft_story import draft_story
+from .retry import retry_failed
 import os
 import random
 import asyncio
@@ -30,17 +29,17 @@ IMAGE_MAX_ATTEMPTS = 3
 # 同时生成的故事数上限，太高容易触发接口限流
 STORY_CONCURRENCY = 10
 
-async def process_images(picpath):
-    """识别一张图片并写入新词条（WordItem 列表，见 schema.py）"""
+async def process_images(picpath: str) -> list[WordItem]:
+    """识别一张图片并返回新词条（WordItem 列表，见 schema.py）"""
     print(f"开始识别图片：{picpath}")
-    raw_word : str = await dsocr(picpath)
+    raw_word: str = await dsocr(picpath)
     print(f"开始转为json：{picpath}")
-    json_word : str = await aijsoner(raw_word)
+    json_word: str = await aijsoner(raw_word)
     # 新词条先标记为未打分（score 为 None），会交给 rank.rank_json 统一打分，保持词条 json 结构一致
-    json_words : list[WordItem] = [new_item(item[EN_KEY], item[ZH_KEY])
-                  for item in loads_object(json_word)[ITEMS_KEY]]
-    #loads_object(json_word)[ITEMS_KEY]是json_word的items键的值，是一个列表
-    #{"items": [{"en": "apple", "zh": "苹果"}, {"en": "banana", "zh": "香蕉"}]}
+    json_words: list[WordItem] = [new_item(item[EN_KEY], item[ZH_KEY])
+                                  for item in loads_object(json_word)[ITEMS_KEY]]
+    # loads_object(json_word)[ITEMS_KEY] 是 json_word 的 items 键的值，是一个列表
+    # {"items": [{"en": "apple", "zh": "苹果"}, {"en": "banana", "zh": "香蕉"}]}
 
     print(f"{picpath} 识别出 {len(json_words)} 条词条")
     return json_words
@@ -67,7 +66,7 @@ async def recognize_dir(image_dir: str, jsonpath: str) -> int:
     total = len(piclist)
     semaphore = asyncio.Semaphore(IMAGE_CONCURRENCY)
 
-    async def recognize(index, picpath):
+    async def recognize(index: int, picpath: str) -> int:
         async with semaphore:
             print(f"[{index}/{total}] 正在识别图片：{picpath}")
             json_words = await process_images(picpath)
@@ -79,93 +78,46 @@ async def recognize_dir(image_dir: str, jsonpath: str) -> int:
         return len(json_words)
 
     # 多张图片并发识别，识别完一张立即落盘；失败的收集后重试
-    saved = 0
-    pending = list(enumerate(piclist, 1))
-    attempt = 1
-    while pending and attempt <= IMAGE_MAX_ATTEMPTS:
-        results = await asyncio.gather(
-            *(recognize(index, picpath) for index, picpath in pending), #此处使用recognize函数
-            return_exceptions=True)
-        failed = []
-        for (index, picpath), result in zip(pending, results):
-            if isinstance(result, BaseException):
-                print(f"[{index}/{total}] 识别失败（第 {attempt}/{IMAGE_MAX_ATTEMPTS} 次）："
-                      f"{picpath}：{result}")
-                failed.append((index, picpath))
-            else:
-                saved += result
-        pending = failed
-        attempt += 1
-    for index, picpath in pending:
-        print(f"[{index}/{total}] 多次重试仍失败，跳过：{picpath}")
-    return saved
+    successes = await retry_failed(
+        list(enumerate(piclist, 1)),
+        lambda task: recognize(*task),
+        IMAGE_MAX_ATTEMPTS, label="识别",
+        describe=lambda task: f"[{task[0]}/{total}] {task[1]}")
+    return sum(result for _, result in successes)
 
 
-async def recognize_images(path: str | None = None) -> list[str] | None:
-    """识别 path 下的图片，按图片文件夹分别写入各自的 json，返回写入的 json 路径列表。
+async def recognize_images() -> str | None:
+    """识别工作目录 images 下的全部图片，追加写入唯一词条库 words.json。
 
-    path 可以是单个图片文件夹，也可以是包含多个图片文件夹的父目录；每个图片
-    文件夹对应 data/json/<文件夹名>.json，新词条只追加到自己的 json，不会覆盖
-    其它来源的 json。每张图片识别完就立即写入，不必等全部识别结束。path 为空时
-    交互询问，直接回车则使用工作目录下的 images；路径必须位于工作目录内。
-    没有识别到任何词条时返回 None。
+    每张图片识别完就立即写入，不必等全部识别结束；重复识别只追加，
+    不会覆盖已有词条。没有识别到任何词条时返回 None。
     """
-    if not path:
-        path = input("请输入图片路径（回车使用工作目录下的 images）：").strip().strip('"')
-        if not path:
-            path = images_dir()
-            print(f"使用默认路径：{path}")
+    image_dir = images_dir()
+    jsonpath = words_json_path()
+    print(f"识别图片目录：{image_dir} → {jsonpath}")
     try:
-        path = ensure_in_workspace(path, "图片路径")
-    except ValueError as exc:
-        print(exc)
-        return None
-    if not os.path.exists(path):
-        print("路径不存在，请检查后重试")
-        return None
-    try:
-        image_dirs = find_image_dirs(path)
-    except NotADirectoryError:
-        print(f"路径不是目录：{path}")
-        return None
-    if not image_dirs:
-        print(f"目录及其子目录里没有图片：{path}")
-        return None
-
-    jsonpaths = []
-    for image_dir in image_dirs:
-        jsonpath = image_dir_to_json_path(image_dir)
-        print(f"\n识别图片文件夹：{image_dir} → {jsonpath}")
         saved = await recognize_dir(image_dir, jsonpath)
-        if not saved:
-            print(f"{image_dir} 没有识别出词条，未写入 {jsonpath}")
-            continue
-        print(f"共 {saved} 条词条已追加进：{jsonpath}")
-        jsonpaths.append(jsonpath)
-    if not jsonpaths:
-        print("没有识别出任何词条，未写入任何 json")
+    except NotADirectoryError:
+        print(f"images 目录不存在：{image_dir}")
         return None
-    return jsonpaths
+    if not saved:
+        print("没有识别出任何词条（images 为空或识别失败），未写入 json")
+        return None
+    print(f"共 {saved} 条词条已追加进：{jsonpath}")
+    return jsonpath
 
 
-async def rank_words() -> list:
-    """给 data/json 下所有词条 json 中未打分的词条打分并写回，返回全部词条。
-
-    各 json 依次处理，单个 json 内部并发打分；只写回自己，不会跨文件覆盖。
-    """
-    jsonpaths = list_json_files()
-    if not jsonpaths:
-        print(f"{json_dir()} 下没有词条 json，请先识别图片")
+async def rank_words() -> list[WordItem]:
+    """给唯一词条库 words.json 中未打分的词条打分并写回，返回全部词条。"""
+    jsonpath = words_json_path()
+    if not os.path.isfile(jsonpath):
+        print(f"{jsonpath} 不存在，请先识别图片")
         return []
-    print(f"开始给 {len(jsonpaths)} 个词条 json 打分……")
-    all_items = []
-    for jsonpath in jsonpaths:
-        print(f"\n读取词条库：{jsonpath}")
-        all_items.extend(await rank_json(jsonpath))
-    return all_items
+    print(f"读取词条库：{jsonpath}")
+    return await rank_json(jsonpath)
 
 
-def pick_by_score(items: list, pool_num: int, pick_num: int) -> list:
+def pick_by_score(items: list[WordItem], pool_num: int, pick_num: int) -> list[WordItem]:
     """按分数分配概率，从分数最高的 pool_num 个词条中抽取 pick_num 个。
 
     分数越高被抽中的概率越大，抽样不放回；分数全为 0 时退化成等概率。
@@ -173,9 +125,9 @@ def pick_by_score(items: list, pool_num: int, pick_num: int) -> list:
     """
     pool = sorted(items, key=lambda item: item.get(SCORE_KEY) or 0, reverse=True)[:pool_num]
     pick_num = min(pick_num, len(pool))
-    weights = [item.get(SCORE_KEY) or 0 for item in pool]
+    weights: list[float] = [item.get(SCORE_KEY) or 0 for item in pool]
     indexes = list(range(len(pool)))
-    picked = []
+    picked: list[WordItem] = []
     for _ in range(pick_num):
         current = [weights[i] for i in indexes]
         # 没有正分数时不能用全 0 权重，改为等概率抽取
@@ -185,7 +137,8 @@ def pick_by_score(items: list, pool_num: int, pick_num: int) -> list:
     return sorted(picked, key=lambda item: item.get(SCORE_KEY) or 0, reverse=True)
 
 
-def select_items(items: list, word_num: int, pool_num: int | None = None) -> list:
+def select_items(items: list[WordItem], word_num: int,
+                 pool_num: int | None = None) -> list[WordItem]:
     """按取词方式选出要写进故事的词条。
 
     pool_num 为空时取分数最高的 word_num 个；指定时按分数分配概率抽取
@@ -202,7 +155,7 @@ async def make_stories(word_num: int, pool_num: int | None = None,
 
     每个故事单独选词：pool_num 为空时都取分数最高的 word_num 个，
     指定时各自按分数概率从最高的 pool_num 个里抽取 word_num 个。
-    词条来自 data/json 下的全部 json，还没有分数时会顺带补打分。
+    词条来自唯一词条库 words.json，还没有分数时会顺带补打分。
     单个故事失败只打印原因，不影响其它故事。
     """
     items = await rank_words()
@@ -228,7 +181,7 @@ async def make_stories(word_num: int, pool_num: int | None = None,
 
     results = await asyncio.gather(*(run(index) for index in range(1, count + 1)),
                                    return_exceptions=True)
-    mdpaths = []
+    mdpaths: list[str] = []
     for index, result in enumerate(results, 1):
         if isinstance(result, BaseException):
             print(f"[{index}/{count}] 故事生成失败：{result}")
@@ -237,8 +190,9 @@ async def make_stories(word_num: int, pool_num: int | None = None,
     return mdpaths
 
 
-def _clear_scores_of_file(jsonpath: str) -> int:
-    """把单个 json 里所有词条的分数置为 None，返回被清除的分数个数。"""
+def clear_scores() -> int:
+    """把唯一词条库 words.json 中所有词条的分数置为 None，供重新打分；返回被清除的分数个数。"""
+    jsonpath = words_json_path()
     items = load_items(jsonpath)
     if not items:
         print(f"{jsonpath} 为空，没有需要清除的分数")
@@ -253,21 +207,7 @@ def _clear_scores_of_file(jsonpath: str) -> int:
     return cleared
 
 
-def clear_scores(jsonpath: str | None = None) -> int:
-    """把 json 中所有词条的分数置为 None，供重新打分；返回被清除的分数个数。
-
-    不传路径时清除 data/json 下的全部 json，避免漏清某个图片来源。
-    """
-    if jsonpath is None:
-        jsonpaths = list_json_files()
-        if not jsonpaths:
-            print(f"{json_dir()} 下没有词条 json，没有需要清除的分数")
-            return 0
-        return sum(_clear_scores_of_file(path) for path in jsonpaths)
-    return _clear_scores_of_file(jsonpath)
-
-
-async def main():
+async def main() -> None:
     """完整流程：识别图片 → 打分 → 询问篇数与词条数 → 并发生成 → 转 PDF。"""
     if not await recognize_images():
         return

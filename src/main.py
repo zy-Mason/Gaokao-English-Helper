@@ -3,7 +3,7 @@ import asyncio
 import os
 
 from tools.console import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
-from tools.filex import (data_dir, ensure_in_workspace, find_shortest_md, md_to_pdf,
+from tools.filex import (data_dir, ensure_in_workspace, find_latest_md, md_to_pdf,
                          output_dir, set_workspace, workspace_dir)
 from tools.process import (
     clear_scores,
@@ -14,11 +14,11 @@ from tools.process import (
 )
 from tools.to_dictation import dictation, dictation_zh
 
-MENU = """请选择要执行的流程：
-  1. 识别图片为 JSON（每个图片文件夹一个同名 json）
-  2. 给词条打分（data/json 下全部 json）
+MENU: str = """请选择要执行的流程：
+  1. 识别 images 目录为 JSON（写入 data/json/words.json）
+  2. 给词条打分（words.json 中未打分的词条）
   3. 写故事并转 PDF（可并发生成 n 个）
-  4. 清除 JSON 中的分数（全部 json，重新打分前使用）
+  4. 清除 words.json 中的分数（重新打分前使用）
   5. 走完整流程（识别 → 打分 → n 个故事 → PDF）
   6. 生成默写版 md（加横线）并转 PDF
   7. 把指定 md 转成同目录 PDF
@@ -27,7 +27,7 @@ MENU = """请选择要执行的流程：
   0. 退出"""
 
 # 菜单可选编号，必须与 MENU 保持一致；输入会先归一化，全角的 ９ 也算 9
-CHOICES = {"1", "2", "3", "4", "5", "6", "7", "8", "9"}
+CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"}
 
 
 def read_choice() -> str:
@@ -36,8 +36,8 @@ def read_choice() -> str:
 
 
 def ask_md_path() -> str | None:
-    """交互读取要生成默写版的 md 路径；回车则取工作目录下文件名最短的 md。"""
-    default = find_shortest_md()
+    """交互读取要生成默写版的 md 路径；回车则取工作目录下最近修改的 md。"""
+    default = find_latest_md()
     if default:
         prompt = f"请输入要转换的 md 路径，回车默认为 {default}："
     else:

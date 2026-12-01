@@ -1,6 +1,8 @@
 # Copyright (C) 2026 Mason 朱懿
 import os
 from pathlib import Path
+from typing import TextIO, cast
+
 import pdfpecker
 
 # 工作目录：main 启动时交互设置，images/data/output 都归到它下面
@@ -39,8 +41,16 @@ def data_dir() -> str:
 
 
 def json_dir() -> str:
-    """词条库目录：data/json，每个图片文件夹对应其中一个同名 json。"""
+    """词条库目录：data/json，只存放唯一的 words.json。"""
     return os.path.join(data_dir(), "json")
+
+
+def words_json_path() -> str:
+    """唯一词条库路径：data/json/words.json。
+
+    必须在 set_workspace 之后调用：路径随工作目录变化，不能存成模块级常量。
+    """
+    return os.path.join(json_dir(), "words.json")
 
 
 def output_dir() -> str:
@@ -72,16 +82,15 @@ def ensure_in_workspace(path: str, what: str = "路径") -> str:
 
 
 def get_file_object(file_path: str,
-                    mode: str="w+",
+                    mode: str="a",
                     encoding: str="utf-8"
-                    ):
+                    ) -> TextIO:
     """
     传入一个文件路径字符串。
     如果路径不存在，则创建对应的目录和空文件。
-    最后返回一个打开的文件对象（读写模式，指针在开头）。
-    路径必须位于工作目录内，越界抛 ValueError（未设置工作目录时不限制）。
+    最后返回一个按给定 mode 打开的文件对象（默认追加模式，不清空已有内容）。
+    路径是否位于工作目录内由调用方按需校验，本函数不做限制。
     """
-    file_path = ensure_in_workspace(file_path, "文件路径")
     # 获取文件所在目录
     directory = os.path.dirname(file_path)
     # 如果目录非空且不存在，则递归创建目录
@@ -94,17 +103,17 @@ def get_file_object(file_path: str,
         with open(file_path, 'w', encoding=encoding):
             pass
 
-    # 以读写模式打开文件（文件已存在，不会清空内容，指针在开头）
-    return open(file_path, mode, encoding=encoding)
+    # 按调用方指定的 mode 打开文件；mode 是运行时字符串，类型上统一视为文本流
+    return cast(TextIO, open(file_path, mode, encoding=encoding))
 
 
-def find_images(path):
+def find_images(path: str) -> list[str]:
     """返回 path 目录下一层的所有图片文件路径（不递归）
 
     :param path: 目录路径
     :return: 图片路径列表（字符串）
     """
-    img_exts = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg", ".ico", ".heic", ".avif"}
+    img_exts: set[str] = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg", ".ico", ".heic", ".avif"}
 
     p = Path(path)
     if not p.is_dir():
@@ -117,53 +126,11 @@ def find_images(path):
     ]
 
 
-def find_image_dirs(path):
-    """按文件夹找出待识别的图片目录，用于"一个图片文件夹对应一个 json"
-
-    path 自身含图片文件时返回 [path]；否则返回 path 下一层所有含图片的子目录
-    （不递归更深层级，没有则返回空列表）。不是目录时抛 NotADirectoryError。
-
-    :param path: 图片文件夹，或包含多个图片文件夹的父目录
-    :return: 含图片的目录路径列表（字符串）
-    """
-    if find_images(path):
-        return [path]
-
-    return [
-        str(f)
-        for f in sorted(Path(path).iterdir())
-        if f.is_dir() and find_images(str(f))
-    ]
-
-
-def image_dir_to_json_path(image_dir: str) -> str:
-    """图片文件夹对应的词条 json：data/json/<文件夹名>.json
-
-    :param image_dir: 图片目录路径
-    :return: 该目录专属的词条 json 路径
-    """
-    name = os.path.basename(os.path.normpath(image_dir))
-    return os.path.join(json_dir(), f"{name}.json")
-
-
-def list_json_files():
-    """返回 data/json 下所有词条 json 的路径列表（按文件名排序，不含子目录）"""
-    directory = json_dir()
-    if not os.path.isdir(directory):
-        return []
-
-    return [
-        os.path.join(directory, name)
-        for name in sorted(os.listdir(directory))
-        if name.lower().endswith(".json")
-    ]
-
-
-def find_shortest_md(exclude_dictation: bool = True) -> str | None:
-    """返回工作目录下文件名最短的 md 路径；没有时返回 None。
+def find_latest_md(exclude_dictation: bool = True) -> str | None:
+    """返回工作目录下最近修改的 md 路径；没有时返回 None。
 
     递归扫描工作目录（含 output 等子目录）；默认跳过默写版（文件名含
-    _dictation），避免把生成结果当成故事原文。文件名等长时按路径排序，
+    _dictation），避免把生成结果当成故事原文。修改时间相同时按路径排序，
     保证每次选到的是同一个文件。
     """
     root = workspace_dir()
@@ -179,7 +146,7 @@ def find_shortest_md(exclude_dictation: bool = True) -> str | None:
             mds.append(os.path.join(dirpath, name))
     if not mds:
         return None
-    return min(mds, key=lambda path: (len(os.path.basename(path)), path))
+    return max(mds, key=lambda path: (os.path.getmtime(path), path))
 
 
 def unique_path(path: str) -> str:

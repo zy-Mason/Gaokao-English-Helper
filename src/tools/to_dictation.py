@@ -4,11 +4,12 @@ import json
 import math
 import os
 import re
+from typing import Any
 
-from .ai import ask_ai_notool
+from .ai import ask_json_with_retry
 from .filex import get_file_object, md_to_pdf
 from .prompt import translator
-from .schema import EN_KEY, ITEMS_KEY, ZH_KEY, loads_object
+from .schema import EN_KEY, ZH_KEY
 
 # 加粗片段（**...**），非贪婪匹配，逐个加横线
 BOLD_PATTERN = re.compile(r"\*\*(.+?)\*\*")
@@ -18,6 +19,12 @@ UNDERLINE_RATIO = 0.5
 MIN_UNDERLINE = 4
 # 模型返回不合格时的最大尝试次数（含首次请求）
 MAX_ATTEMPTS = 3
+
+
+def _blank_length(english: str) -> int:
+    """按英文原表达的可见字符数（不计空白）折算横线长度。"""
+    length = len(re.sub(r"\s", "", english))
+    return max(MIN_UNDERLINE, math.ceil(length * UNDERLINE_RATIO))
 
 
 def add_blanks(text: str) -> str:
@@ -31,9 +38,7 @@ def add_blanks(text: str) -> str:
     def replace(match: re.Match) -> str:
         nonlocal number
         number += 1
-        # 按可见字符数（不计空白）折算，避免长短语撑出一整行横线
-        length = len(re.sub(r"\s", "", match.group(1)))
-        underscores = max(MIN_UNDERLINE, math.ceil(length * UNDERLINE_RATIO))
+        underscores = _blank_length(match.group(1))
         return f"{match.group(0)} {number}.{'_' * underscores} "
 
     return BOLD_PATTERN.sub(replace, text)
@@ -59,51 +64,31 @@ def dictation(md_path: str) -> str:
     return new_mdpath
 
 
+def _build_mapping(phrases: list[str], items: list[dict[str, Any]]) -> dict[str, str]:
+    """把模型返回的 items 按输入顺序组装成 {英文: 中文}；缺译文时抛 ValueError。"""
+    mapping: dict[str, str] = {}
+    for phrase, item in zip(phrases, items):
+        zh = str(item.get(ZH_KEY) or "").strip()
+        if not zh:
+            raise ValueError(f"第 {len(mapping) + 1} 项缺少中文译文")
+        mapping[phrase] = zh
+    return mapping
+
+
 async def _translate(phrases: list[str]) -> dict[str, str]:
     """把加粗英文批量交给模型翻译，返回 {英文原文: 中文} 的映射。
 
-    模型返回条数不一致或缺译文时，把这次回答接进对话要求重发，
-    最多尝试 MAX_ATTEMPTS 次，仍不合格才抛异常。
+    JSON 解析、条数校验与不合格重发由 ask_json_with_retry 统一处理，
+    _build_mapping 作为业务解析回调，缺译文时同样触发重发。
     """
-    payload = [{EN_KEY: phrase} for phrase in phrases]
-    messages = [
+    payload: list[dict[str, str]] = [{EN_KEY: phrase} for phrase in phrases]
+    messages: list[dict[str, Any]] = [
         {"role": "system", "content": translator},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
     ]
-    attempt = 1
-    while True:
-        answer = await ask_ai_notool(messages, reasoning_effort="low",
-                                     response_format="json_object")
-        content = answer.content or ""
-        try:
-            result = loads_object(content)[ITEMS_KEY]
-            if len(result) != len(phrases):
-                raise ValueError(
-                    f"你返回了 {len(result)} 项，与输入的 {len(phrases)} 项不一致")
-            mapping = {}
-            for phrase, item in zip(phrases, result):
-                zh = str(item.get(ZH_KEY) or "").strip()
-                if not zh:
-                    raise ValueError(f"第 {len(mapping) + 1} 项缺少中文译文")
-                mapping[phrase] = zh
-            return mapping
-        except (ValueError, KeyError, AttributeError) as exc:
-            reason = str(exc)
-        if attempt >= MAX_ATTEMPTS:
-            raise ValueError(f"翻译共尝试 {attempt} 次仍不合格：{reason}")
-        print(f"  模型返回不合格（{reason}），接上对话重发第 {attempt + 1}/{MAX_ATTEMPTS} 次")
-        if content:
-            messages.append({"role": "assistant", "content": content})
-        messages.append({"role": "user", "content": (
-            f"{reason}。请严格按输入顺序，原样输出全部 {len(phrases)} 项，"
-            f"每项只包含 en、zh，只输出一个 JSON 对象。")})
-        attempt += 1
-
-
-def _blank_length(english: str) -> int:
-    """按英文原表达的可见字符数（不计空白）折算横线长度。"""
-    length = len(re.sub(r"\s", "", english))
-    return max(MIN_UNDERLINE, math.ceil(length * UNDERLINE_RATIO))
+    return await ask_json_with_retry(
+        messages, len(phrases), "翻译", "en、zh", MAX_ATTEMPTS,
+        parse=lambda items: _build_mapping(phrases, items))
 
 
 def _add_zh_blanks(text: str, mapping: dict[str, str]) -> str:
