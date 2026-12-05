@@ -55,6 +55,18 @@ def output_dir() -> str:
     return os.path.join(workspace_dir(), "output")
 
 
+def prepare_workspace(path: str) -> str:
+    """设置工作目录并创建 data、output 子目录，返回绝对路径。
+
+    images 必须预先存在（由 set_workspace 校验）；data、output 不要求预存，
+    启动时统一创建，避免写文件时缺目录。命令行与 Web 入口共用这一处。
+    """
+    workspace = set_workspace(path)
+    os.makedirs(data_dir(), exist_ok=True)
+    os.makedirs(output_dir(), exist_ok=True)
+    return workspace
+
+
 def is_in_workspace(path: str) -> bool:
     """判断路径是否位于工作目录内；未设置工作目录时不限制，视为在范围内。"""
     root = workspace_dir()

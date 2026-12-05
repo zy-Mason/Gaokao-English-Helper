@@ -7,7 +7,7 @@
 命令行走完一条"图片 → 词条 → 分数 → 故事 → PDF"的链路，代码按职责分为四层加一个入口：
 
 ```
-main.py                     菜单交互与流程编排
+main-cli.py / main-web.py   入口：命令行菜单 / NiceGUI 网页
   └── flows/                业务流程（ocr → rank → story → dictation）
         ├── llm/            模型调用、提示词、重试
         │     └── core/     数据契约、词条库、选词、渲染
@@ -26,7 +26,7 @@ infra(0) → core(1) → llm(2) → flows(3) → main(4)
 
 ## 2. 模块职责
 
-### 2.1 `main.py`
+### 2.1 `main-cli.py`
 
 | 函数 | 职责 |
 | --- | --- |
@@ -40,7 +40,21 @@ infra(0) → core(1) → llm(2) → flows(3) → main(4)
 
 `__main__` 中只有一个 `asyncio.run(interact())`：整个进程共用一个事件循环，`AsyncOpenAI` 客户端的连接池才能跨流程复用。
 
-### 2.2 `infra/`（基础设施）
+### 2.2 `main-web.py`
+
+NiceGUI 页面入口，和 `main-cli.py` 共用同一套 flows，不重复实现业务：
+
+| 位置 | 职责 |
+| --- | --- |
+| `_Tee` | 接管 `sys.stdout`，把 flows 里的 `print` 同时写进网页日志和后台输出；`__getattr__` 透传 `isatty` 等属性，uvicorn 配置日志时会用到 |
+| `WebUI._build` | 页面骨架：工作目录 → 词条库 → 写故事 → 默写版与 PDF → 运行日志 |
+| `WebUI.start_flow` / `_execute` | `asyncio.create_task` 跑流程：点击立即返回、页面不卡；进程内 `_RUNNING` 保证同时只跑一个流程，异常只记日志不中断服务 |
+| `WebUI._flush_log` | `ui.timer(0.5)` 按序号把新日志推给页面，多个标签页各自维护进度 |
+| 按钮回调 | 只做“读输入 + `_positive_int` / `_resolve_md` 校验 + 调用 flow 入口”，与 `run_choice` 的分工一致 |
+
+`ui.run` 固定 `reload=False`：入口里持有全局日志、工作目录与 `AsyncOpenAI` 单例，热重载会把它们放进子进程而失效。工作目录仍是进程级状态，Web 服务同时只服务一个工作目录。
+
+### 2.3 `infra/`（基础设施）
 
 | 模块 | 关键点 |
 | --- | --- |
@@ -49,7 +63,7 @@ infra(0) → core(1) → llm(2) → flows(3) → main(4)
 | `pdf.py` | `md_to_pdf` 先做沙箱校验，再 `import pdfpecker`（**函数内懒加载**），用字体栈 `cjk_style_sheet` 让正文与 code/pre 都能命中中文字体；输出与源 md 同目录同名 |
 | `cli.py` | `normalize_digits`（NFKC + strip）、`ask_positive_int` 循环校验、`ask_word_num` / `ask_story_count` 语义化封装 |
 
-### 2.3 `core/`（领域层，无 IO）
+### 2.4 `core/`（领域层，无 IO）
 
 | 模块 | 关键点 |
 | --- | --- |
@@ -58,7 +72,7 @@ infra(0) → core(1) → llm(2) → flows(3) → main(4)
 | `select.py` | `select_items(items, word_num, pool_num=None)`：`pool_num` 为空取分数最高 N 个；指定则交给 `pick_by_score` 做分数加权不放回抽样，全 0 分退化为等概率，结果统一按分数降序 |
 | `render.py` | `render({"items": [...]})` → 每行 `英文 中文 分数`，作为写故事的 user 消息 |
 
-### 2.4 `llm/`（模型调用层）
+### 2.5 `llm/`（模型调用层）
 
 | 模块 | 关键点 |
 | --- | --- |
@@ -67,7 +81,7 @@ infra(0) → core(1) → llm(2) → flows(3) → main(4)
 | `prompts.py` | `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker` 五个提示词；`_story_maker_source` 是保留的旧版，不对外使用；提示词里的 JSON 结构说明**必须与 `core/schema.py` 人工同步** |
 | `retry.py` | `retry_failed(items, run, max_attempts, ...)`：任务级并发重试，成功项不重复执行，返回 `[(item, result), ...]`；并发上限由传入的 `run` 内部信号量控制 |
 
-### 2.5 `flows/`（业务流程层）
+### 2.6 `flows/`（业务流程层）
 
 **`ocr.py`**：`dsocr`（读图 → base64 → `ocrer`）与 `aijsoner`（文本 → `jsoner` + `json_object`）各是一次模型调用；`process_images` 串成两步并把结果转成 `score=None` 的新词条；`save_words` 做"读-追加-写"；`recognize_dir` 用信号量并发、`retry_failed` 重试，**每张图识别完立即落盘**；`recognize_images` 是入口，无产出返回 `None`。
 
@@ -125,7 +139,8 @@ class WordItem(TypedDict):
 pip install -r src/requirements.txt
 cd src
 $env:DEEPSEEK_API_KEY = "sk-xxxx"
-python main.py
+python main-cli.py      # 命令行入口
+python main-web.py      # 网页入口，浏览器会自动打开 http://127.0.0.1:8080
 ```
 
 macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `export DEEPSEEK_API_KEY="sk-xxxx"`，命令用 `python3`（`pip` 不可用时用 `python3 -m pip`）。下文命令均以 Windows 为例。
@@ -139,9 +154,9 @@ python src/scripts/smoke.py                  # 只报告依赖层级问题
 python src/scripts/smoke.py --strict-layers  # 依赖违规直接失败，提交前用这个
 ```
 
-`smoke.py` 会自注入 `openai` 的 stub，未装依赖也能跑；它检查五件事：
+`smoke.py` 会自注入 `openai` / `nicegui` 的 stub，未装依赖也能跑；它检查五件事：
 
-1. `infra` / `core` / `llm` / `flows` 下所有模块加 `main` 都能导入；
+1. `infra` / `core` / `llm` / `flows` 下所有模块加 `main-cli.py`、`main-web.py` 两个入口都能导入；
 2. 导入后没把 `pdfpecker` 拖进来（懒加载未被破坏）；
 3. 纯函数行为：`new_item` / `has_score` / `loads_object` / `render` / `add_blanks` / `retry_failed` / `select_items`；
 4. 文件与词条库：`unique_path`、工作目录沙箱、`save/load` 往返、`find_latest_md`、`clear_scores`、空图片目录不发请求；
@@ -165,7 +180,7 @@ python src/scripts/smoke.py --strict-layers  # 依赖违规直接失败，提交
 **新增一个菜单流程**
 
 1. 在 `flows/` 对应文件（或新文件）实现入口，输入校验用 `infra/cli.py`，路径用 `infra/paths.py` 派生；
-2. `main.py` 的 `MENU` 与 `CHOICES` 同时加编号；
+2. `main-cli.py` 的 `MENU` 与 `CHOICES` 同时加编号；
 3. `run_choice` 增加分支，只做"取输入 + 调用入口"，异常交给 `interact` 统一兜底；
 4. 若产生新文件，一律落在 `output/`，且遵守沙箱校验；
 5. 跑 `python src/scripts/smoke.py --strict-layers`。

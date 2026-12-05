@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import importlib
+import importlib.util
 import os
 import sys
 import tempfile
@@ -24,9 +25,12 @@ sys.path.insert(0, str(SRC))
 
 # 阶段迁移时改这里即可：模块分散在 infra / core / llm / flows 四个包下
 PACKAGES = ["infra", "core", "llm", "flows"]
+# 入口脚本：文件名带连字符，不能用 importlib.import_module，只能按路径导入
+ENTRIES = ["main-cli", "main-web"]
 
 # 依赖分层：数字越小越底层，只能依赖同级或更低层
-LAYERS = {"infra": 0, "core": 1, "llm": 2, "flows": 3, "main": 4}
+LAYERS = {"infra": 0, "core": 1, "llm": 2, "flows": 3,
+          "main-cli": 4, "main-web": 4}
 # 项目内部包（含迁移期待删除的 tools）；其余首段视为标准库/第三方，不参与分层检查
 INTERNAL_PACKAGES = {"infra", "core", "llm", "flows", "tools"}
 # flows 层允许的同层横向依赖（其余横向依赖视为违规）
@@ -64,6 +68,22 @@ def install_stubs() -> None:
         sys.modules["openai.types"] = types_mod
         sys.modules["openai.types.chat"] = chat_mod
 
+    try:
+        import nicegui  # noqa: F401
+    except ModuleNotFoundError:
+        # 只要求能让 main-web 导入成功：任何 ui.xxx 都当作可调用的占位组件
+        class _Stub:
+            def __call__(self, *args: object, **kwargs: object) -> object:
+                return lambda func: func
+
+        class _StubUI:
+            def __getattr__(self, name: str) -> _Stub:
+                return _Stub()
+
+        nicegui_mod = types.ModuleType("nicegui")
+        nicegui_mod.ui = _StubUI()  # type: ignore[attr-defined]
+        sys.modules["nicegui"] = nicegui_mod
+
 
 def check(name: str, condition: bool, detail: str = "") -> None:
     if condition:
@@ -77,8 +97,19 @@ def check_eq(name: str, actual: object, expected: object) -> None:
     check(name, actual == expected, f"期望 {expected!r}，实际 {actual!r}")
 
 
+def import_entry(name: str) -> types.ModuleType:
+    """按文件路径导入入口脚本：入口模块名与文件名不一致，只能走 spec 加载。"""
+    path = SRC / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"无法加载入口：{path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def import_all() -> dict[str, types.ModuleType]:
-    """导入所有模块，返回 {模块名: 模块对象}。"""
+    """导入所有模块与入口，返回 {模块名: 模块对象}。"""
     loaded: dict[str, types.ModuleType] = {}
     for package in PACKAGES:
         package_dir = SRC / package
@@ -86,7 +117,8 @@ def import_all() -> dict[str, types.ModuleType]:
             if path.stem == "__init__":
                 continue
             loaded[path.stem] = importlib.import_module(f"{package}.{path.stem}")
-    importlib.import_module("main")
+    for name in ENTRIES:
+        import_entry(name)
     return loaded
 
 
@@ -271,7 +303,7 @@ def main() -> int:
 
     print("[1/5] 导入全部模块")
     mods = import_all()
-    print(f"  OK   已导入 {len(mods)} 个模块 + main")
+    print(f"  OK   已导入 {len(mods)} 个模块 + {len(ENTRIES)} 个入口")
 
     print("[2/5] 重量级依赖隔离")
     check("导入全模块后未加载 pdfpecker", "pdfpecker" not in sys.modules,

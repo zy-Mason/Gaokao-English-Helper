@@ -1,0 +1,392 @@
+# Copyright (C) 2026 Mason 朱懿
+"""Web 入口：用 NiceGUI 把 flows 层的流程包装成网页界面，与 main-cli.py 共用同一套业务代码。
+
+启动（在 src 目录下）：
+    $env:DEEPSEEK_API_KEY = "sk-xxxx"
+    python main-web.py
+然后浏览器打开 http://127.0.0.1:8080 。
+
+工作目录是进程级状态（见 infra/paths.py），所以一个服务进程同时只处理一个工作目录；
+同一时间只允许一个流程在跑，避免两个流程同时改写 words.json。
+"""
+import asyncio
+import os
+import sys
+import threading
+import traceback
+from collections import deque
+from typing import Awaitable, Callable, TextIO
+
+from nicegui import ui
+
+from core.schema import has_score
+from core.store import clear_scores, load_items
+from flows.dictation import dictation, dictation_zh
+from flows.ocr import recognize_images
+from flows.rank import rank_words
+from flows.story import story_to_pdf
+from infra.io import find_latest_md
+from infra.paths import (ensure_in_workspace, output_dir, prepare_workspace,
+                         words_json_path, workspace_dir)
+from infra.pdf import md_to_pdf
+
+# 网页日志保留的行数，只影响页面显示，不影响控制台
+LOG_MAX_LINES = 2000
+# 网页日志：全局环形缓冲，每个页面按序号取自己还没显示过的行
+_LOG_LINES: deque[tuple[int, str]] = deque(maxlen=LOG_MAX_LINES)
+# 写日志的线程可能不是事件循环线程（如 to_thread 里的三方库输出），统一加锁
+_LOG_LOCK = threading.Lock()
+_LOG_SEQ = 0
+# 正在运行的流程名，空串表示空闲；进程内同时只跑一个流程
+_RUNNING = ""
+
+
+def _append_log(line: str) -> None:
+    """追加一行日志；stdout 的接管见 _Tee。"""
+    global _LOG_SEQ
+    with _LOG_LOCK:
+        _LOG_LINES.append((_LOG_SEQ, line))
+        _LOG_SEQ += 1
+
+
+class _Tee:
+    """把 stdout 同时写到控制台和网页日志，让 flows 里的 print 也能在页面上看到。"""
+
+    def __init__(self, original: TextIO) -> None:
+        self._original = original
+
+    def write(self, text: str) -> int:
+        self._original.write(text)
+        for line in text.splitlines():
+            if line.strip():
+                _append_log(line)
+        return len(text)
+
+    def flush(self) -> None:
+        self._original.flush()
+
+    def __getattr__(self, name: str) -> object:
+        # isatty/encoding 等交给原来的 stdout：uvicorn 配置日志时会用到
+        return getattr(self._original, name)
+
+
+def _positive_int(field: ui.number, label: str) -> int | None:
+    """读取一个正整数输入，不合法时提示并返回 None。"""
+    try:
+        value = int(field.value or 0)
+    except (TypeError, ValueError):
+        value = 0
+    if value <= 0:
+        ui.notify(f"{label}必须是正整数", type="warning")
+        return None
+    return value
+
+
+class WebUI:
+    """一个浏览器页面的视图与交互；每个标签各建一份，流程统一由 start_flow 串行执行。"""
+
+    def __init__(self) -> None:
+        self._seen = 0  # 已经推送到本页面的日志序号
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._build()
+        self.refresh_status()
+        ui.timer(0.5, self._flush_log)
+
+    # ---------- 视图 ----------
+
+    def _build(self) -> None:
+        """搭出页面骨架：工作目录 → 词条库 → 写故事 → 默写版 → 日志。"""
+        with ui.header().classes("items-center justify-between px-4"):
+            ui.label("高考英语单词助手").classes("text-lg font-bold")
+            self.status = ui.label("空闲").classes("text-sm opacity-80")
+
+        with ui.column().classes("w-full max-w-5xl mx-auto gap-4 p-4"):
+            self._build_workspace()
+            self._build_dictionary()
+            self._build_story()
+            self._build_exercise()
+            self._build_log()
+
+    def _build_workspace(self) -> None:
+        with ui.card().classes("w-full"):
+            ui.label("1. 工作目录").classes("text-base font-semibold")
+            ui.label("工作目录里需要有 images 文件夹；data、output 会自动创建。").classes(
+                "text-xs text-gray-500")
+            with ui.row().classes("w-full items-end gap-2"):
+                self.workspace_input = ui.input(
+                    label="工作目录", placeholder=r"D:\笔记\第五单元").classes("flex-1")
+                ui.button("设置", on_click=self.on_set_workspace)
+            self.workspace_label = ui.label("").classes("text-sm")
+            self.words_label = ui.label("").classes("text-sm")
+            self.output_label = ui.label("").classes("text-sm")
+
+    def _build_dictionary(self) -> None:
+        with ui.card().classes("w-full"):
+            ui.label("2. 词条库").classes("text-base font-semibold")
+            with ui.row().classes("items-center gap-2"):
+                ui.button("识别 images", on_click=self.on_recognize)
+                ui.button("给未打分词条打分", on_click=self.on_rank)
+                ui.button("清除全部分数", on_click=self.on_clear_scores).props("outline")
+            ui.label("识别只往后追加，不会覆盖已有词条；打分只请求还没有分数的词条。").classes(
+                "text-xs text-gray-500")
+
+    def _build_story(self) -> None:
+        with ui.card().classes("w-full"):
+            ui.label("3. 写故事").classes("text-base font-semibold")
+            with ui.row().classes("items-end gap-4"):
+                self.word_num = ui.number(
+                    "单词数量", value=20, min=1, step=1, precision=0).classes("w-32")
+                self.story_count = ui.number(
+                    "故事篇数", value=1, min=1, step=1, precision=0).classes("w-32")
+                ui.button("写故事并转 PDF", on_click=self.on_story)
+                ui.button("完整流程（识别→打分→写故事）",
+                          on_click=self.on_full_pipeline).props("outline")
+            ui.label("取分数最高的若干个词写故事；篇数大于 1 时并发生成多篇，文件名带序号。").classes(
+                "text-xs text-gray-500")
+
+            ui.separator()
+            ui.label("按分数概率写故事").classes("text-sm font-semibold")
+            with ui.row().classes("items-end gap-4"):
+                self.pool_num = ui.number(
+                    "候选词数 x", value=60, min=1, step=1, precision=0).classes("w-32")
+                self.pick_num = ui.number(
+                    "抽取词数 y", value=20, min=1, step=1, precision=0).classes("w-32")
+                self.pool_count = ui.number(
+                    "故事篇数 n", value=1, min=1, step=1, precision=0).classes("w-32")
+                ui.button("抽词写故事", on_click=self.on_pool_story)
+            ui.label("从分数最高的前 x 个词里按分数高低抽 y 个，分数越高越容易被抽中。").classes(
+                "text-xs text-gray-500")
+
+    def _build_exercise(self) -> None:
+        with ui.card().classes("w-full"):
+            ui.label("4. 默写版与 PDF").classes("text-base font-semibold")
+            with ui.row().classes("w-full items-end gap-2"):
+                self.md_input = ui.input(
+                    label="md 路径（留空用最新故事）").classes("flex-1")
+                ui.button("填入最新故事", on_click=self.on_fill_latest).props("flat")
+            self.latest_label = ui.label("").classes("text-xs text-gray-500")
+            with ui.row().classes("items-center gap-2"):
+                ui.button("英文默写版", on_click=self.on_dictation)
+                ui.button("中文默写版", on_click=self.on_dictation_zh)
+                ui.button("仅转 PDF", on_click=self.on_to_pdf).props("outline")
+
+    def _build_log(self) -> None:
+        with ui.card().classes("w-full"):
+            with ui.row().classes("w-full items-center justify-between"):
+                ui.label("5. 运行日志").classes("text-base font-semibold")
+                ui.button("清空显示", on_click=lambda: self.log.clear()).props(
+                    "flat size=sm")
+            self.log = ui.log(max_lines=LOG_MAX_LINES).classes(
+                "w-full h-72 text-xs font-mono")
+
+    # ---------- 状态 ----------
+
+    def refresh_status(self) -> None:
+        """刷新工作目录、词条统计与最新故事；流程结束后和页面打开时调用。"""
+        root = workspace_dir()
+        self.workspace_label.text = f"当前工作目录：{root or '（未设置）'}"
+        self.output_label.text = f"输出目录：{output_dir() if root else '（未设置）'}"
+        if not root:
+            self.words_label.text = "词条库：（未设置工作目录）"
+            self.latest_label.text = "留空时使用最新故事：需要先设置工作目录"
+            return
+        path = words_json_path()
+        if os.path.isfile(path):
+            items = load_items(path)
+            scored = sum(1 for item in items if has_score(item))
+            self.words_label.text = f"词条库：{path}（{len(items)} 条，其中 {scored} 条已打分）"
+        else:
+            self.words_label.text = f"词条库：{path}（还没有，请先识别图片）"
+        latest = find_latest_md()
+        self.latest_label.text = f"留空时使用最新故事：{latest or '（无，请先生成故事）'}"
+
+    def _flush_log(self) -> None:
+        """定时把新日志推给页面；按序号取，多个标签页各自维护自己的进度。"""
+        with _LOG_LOCK:
+            pending = [(seq, line) for seq, line in _LOG_LINES if seq >= self._seen]
+        for seq, line in pending:
+            self.log.push(line)
+            self._seen = seq + 1
+
+    def _require_workspace(self) -> bool:
+        """没设置工作目录时提示并返回 False；路径都相对工作目录，必须先设定。"""
+        if workspace_dir():
+            return True
+        ui.notify("请先设置工作目录", type="warning")
+        return False
+
+    # ---------- 流程调度 ----------
+
+    def start_flow(self, name: str, job: Callable[[], Awaitable[object]]) -> None:
+        """后台执行一个流程；进程内同时只跑一个，异常只记日志，不中断服务。"""
+        global _RUNNING
+        if _RUNNING:
+            ui.notify(f"「{_RUNNING}」正在运行，请等它结束", type="warning")
+            return
+        _RUNNING = name
+        self.status.text = f"正在运行：{name}"
+        # 用后台任务执行，点击立刻返回，页面在等待模型时仍可响应
+        task = asyncio.create_task(self._execute(name, job))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _execute(self, name: str, job: Callable[[], Awaitable[object]]) -> None:
+        global _RUNNING
+        _append_log(f"===== 开始：{name} =====")
+        try:
+            await job()
+        except Exception as exc:  # 单个流程失败不退出服务，只提示并记录堆栈
+            _append_log(f"执行出错：{exc}")
+            _append_log(traceback.format_exc())
+            ui.notify(f"{name}失败：{exc}", type="negative")
+        else:
+            ui.notify(f"{name}完成", type="positive")
+        finally:
+            _RUNNING = ""
+            self.status.text = "空闲"
+            _append_log(f"===== 结束：{name} =====")
+            self.refresh_status()
+
+    # ---------- 按钮回调 ----------
+
+    def on_set_workspace(self) -> None:
+        """读取输入并设置工作目录，data、output 一并创建。"""
+        path = (self.workspace_input.value or "").strip().strip('"')
+        if not path:
+            ui.notify("请输入工作目录", type="warning")
+            return
+        try:
+            root = prepare_workspace(path)
+        except (NotADirectoryError, FileNotFoundError) as exc:
+            ui.notify(str(exc), type="negative")
+            return
+        _append_log(f"工作目录已设置为：{root}")
+        ui.notify("工作目录已设置", type="positive")
+        self.refresh_status()
+
+    def on_recognize(self) -> None:
+        if not self._require_workspace():
+            return
+        self.start_flow("识别图片", recognize_images)
+
+    def on_rank(self) -> None:
+        if not self._require_workspace():
+            return
+        self.start_flow("打分", rank_words)
+
+    def on_clear_scores(self) -> None:
+        if not self._require_workspace():
+            return
+
+        async def job() -> None:
+            clear_scores(words_json_path())
+
+        self.start_flow("清除分数", job)
+
+    def on_story(self) -> None:
+        if not self._require_workspace():
+            return
+        word_num = _positive_int(self.word_num, "单词数量")
+        count = _positive_int(self.story_count, "故事篇数")
+        if word_num is None or count is None:
+            return
+        self.start_flow("写故事", lambda: story_to_pdf(word_num, count=count))
+
+    def on_pool_story(self) -> None:
+        if not self._require_workspace():
+            return
+        pool_num = _positive_int(self.pool_num, "候选词数 x")
+        word_num = _positive_int(self.pick_num, "抽取词数 y")
+        count = _positive_int(self.pool_count, "故事篇数 n")
+        if pool_num is None or word_num is None or count is None:
+            return
+        self.start_flow("抽词写故事",
+                        lambda: story_to_pdf(word_num, pool_num, count=count))
+
+    def on_full_pipeline(self) -> None:
+        if not self._require_workspace():
+            return
+        word_num = _positive_int(self.word_num, "单词数量")
+        count = _positive_int(self.story_count, "故事篇数")
+        if word_num is None or count is None:
+            return
+
+        async def job() -> None:
+            # 识别没有产出时提前结束，避免拿空词条库去写故事
+            if not await recognize_images():
+                print("识别没有产出词条，完整流程提前结束")
+                return
+            await rank_words()
+            await story_to_pdf(word_num, count=count)
+
+        self.start_flow("完整流程", job)
+
+    def on_fill_latest(self) -> None:
+        latest = find_latest_md()
+        if not latest:
+            ui.notify("工作目录下还没有 md，请先生成故事", type="warning")
+            return
+        self.md_input.value = latest
+
+    def _resolve_md(self) -> str | None:
+        """读取 md 路径：留空时回退到最新故事，并做工作目录沙箱与存在性校验。"""
+        raw = (self.md_input.value or "").strip().strip('"')
+        if raw:
+            try:
+                mdpath = ensure_in_workspace(raw, "md 路径")
+            except ValueError as exc:
+                ui.notify(str(exc), type="negative")
+                return None
+        else:
+            latest = find_latest_md()
+            if not latest:
+                ui.notify("工作目录下还没有 md，请先生成故事", type="warning")
+                return None
+            mdpath = latest
+        if not os.path.isfile(mdpath):
+            ui.notify(f"文件不存在：{mdpath}", type="negative")
+            return None
+        return mdpath
+
+    def on_dictation(self) -> None:
+        mdpath = self._resolve_md()
+        if mdpath is None:
+            return
+
+        async def job() -> None:
+            # dictation 只读写本地 md、很快；PDF 转换慢，放进线程避免卡住事件循环
+            new_mdpath = dictation(mdpath)
+            pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
+            print(f"PDF 已生成：{pdfpath}")
+
+        self.start_flow("英文默写版", job)
+
+    def on_dictation_zh(self) -> None:
+        mdpath = self._resolve_md()
+        if mdpath is None:
+            return
+        self.start_flow("中文默写版", lambda: dictation_zh(mdpath))
+
+    def on_to_pdf(self) -> None:
+        mdpath = self._resolve_md()
+        if mdpath is None:
+            return
+
+        async def job() -> None:
+            pdfpath = await asyncio.to_thread(md_to_pdf, mdpath)
+            print(f"PDF 已生成：{pdfpath}")
+
+        self.start_flow("转 PDF", job)
+
+
+@ui.page("/")
+def index() -> None:
+    """每个浏览器标签进入时构建一份页面。"""
+    WebUI()
+
+
+if __name__ in {"__main__", "__mp_main__"}:
+    # 接管 stdout，让 flows 里的 print 同步显示到网页日志
+    sys.stdout = _Tee(sys.stdout)
+    ui.run(title="高考英语单词助手", host="127.0.0.1", port=8080,
+           language="zh-CN", reload=False, show=True)

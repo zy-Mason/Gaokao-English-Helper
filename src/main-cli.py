@@ -1,6 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
 import asyncio
-import os
 
 from core.store import clear_scores
 from flows.dictation import dictation, dictation_zh
@@ -9,8 +8,8 @@ from flows.rank import rank_words
 from flows.story import story_to_pdf
 from infra.cli import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
 from infra.io import find_latest_md
-from infra.paths import (data_dir, ensure_in_workspace, output_dir, set_workspace,
-                         words_json_path, workspace_dir)
+from infra.paths import (data_dir, ensure_in_workspace, output_dir,
+                         prepare_workspace, words_json_path, workspace_dir)
 from infra.pdf import md_to_pdf
 
 MENU: str = """请选择要执行的流程：
@@ -119,13 +118,11 @@ def ask_workspace() -> str:
             print("工作目录不能为空，请重新输入")
             continue
         try:
-            workspace = set_workspace(path)
+            # data、output 不要求预先存在，prepare_workspace 会一并创建
+            workspace = prepare_workspace(path)
         except (NotADirectoryError, FileNotFoundError) as exc:
             print(exc)
             continue
-        # data、output 不要求预先存在，启动时统一创建，避免写文件时缺目录
-        os.makedirs(data_dir(), exist_ok=True)
-        os.makedirs(output_dir(), exist_ok=True)
         print(f"工作目录：{workspace}")
         print(f"词条库目录：{data_dir()}")
         print(f"输出目录：{output_dir()}")

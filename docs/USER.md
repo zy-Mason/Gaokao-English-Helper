@@ -82,14 +82,14 @@ Windows（PowerShell）：
 
 ```powershell
 $env:DEEPSEEK_API_KEY = "sk-你复制的Key"
-python main.py
+python main-cli.py
 ```
 
 macOS / Linux（终端）：
 
 ```bash
 export DEEPSEEK_API_KEY="sk-你复制的Key"
-python3 main.py
+python3 main-cli.py
 ```
 
 几个容易踩的坑：
@@ -97,6 +97,24 @@ python3 main.py
 - 设置 Key 只对**当前这个窗口**有效，关掉窗口就失效了，下次启动要重新输入这一行。
 - 不要把 Key 写进任何文件或代码里。
 - macOS 系统自带的命令叫 `python3`，只有装过新版 Python 后 `python` 才可用；两者看到的效果一样。
+
+### 3.3 用网页界面（可选）
+
+不想敲菜单编号的话，可以把同一套流程跑成网页：同样先设置好 Key，然后在 `src` 目录运行
+
+```powershell
+python main-web.py
+```
+
+稍等片刻浏览器会自动打开 <http://127.0.0.1:8080>（没弹出的话手动访问这个地址）。页面上从上到下依次是：
+
+1. **工作目录**：填好路径点「设置」，`data`、`output` 会自动创建；
+2. **词条库**：识别图片、打分、清除分数；
+3. **写故事**：填单词数和篇数，可以只写故事，也可以走「完整流程」；
+4. **默写版与 PDF**：md 路径留空就用最新生成的那篇故事；
+5. **运行日志**：所有流程的输出都显示在这里，和命令行窗口里看到的一样。
+
+同一时间只能跑一个流程，正在跑时按钮会提示等待。关闭这个命令行窗口（或按 `Ctrl+C`）就会停止网页服务。
 
 ## 4. 第一次跑通（推荐路线）
 
