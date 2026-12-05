@@ -1,0 +1,210 @@
+# 开发者手册（Developer Guide）
+
+> 面向要改代码、调提示词或做二次开发的人。使用说明见 [用户手册](USER.md)，项目总览见 [README](README.md)。
+
+## 1. 架构总览
+
+命令行走完一条"图片 → 词条 → 分数 → 故事 → PDF"的链路，代码按职责分为四层加一个入口：
+
+```
+main.py                     菜单交互与流程编排
+  └── flows/                业务流程（ocr → rank → story → dictation）
+        ├── llm/            模型调用、提示词、重试
+        │     └── core/     数据契约、词条库、选词、渲染
+        │           └── infra/   路径、文件 IO、PDF、命令行输入
+```
+
+**依赖方向严格自下而上单向**，只能依赖同级或更低层：
+
+```
+infra(0) → core(1) → llm(2) → flows(3) → main(4)
+```
+
+- `flows` 之间的横向依赖必须显式列入白名单，目前只有 `flows.story → flows.rank`（写故事前会自动补打分）。
+- 该规则由 `src/scripts/smoke.py` 用 AST 扫描全部 import 强制执行，加 `--strict-layers` 时违规直接判定失败。
+- `core` 不碰文件系统，`select` / `render` / `schema` 是纯逻辑；所有路径都由调用方传入或从 `infra.paths` 取。
+
+## 2. 模块职责
+
+### 2.1 `main.py`
+
+| 函数 | 职责 |
+| --- | --- |
+| `MENU` / `CHOICES` | 菜单文案与合法编号，**两处必须同步**；新增选项两处都要改 |
+| `read_choice` | NFKC 归一化输入（全角 `９` → `9`） |
+| `ask_md_path` | 询问 md 路径，回车则用 `find_latest_md()` 的默认值，并做工作目录沙箱校验 |
+| `run_full_pipeline` | 完整流程：识别无产出则提前结束 → 打分 → 询问取词数与故事数 → 生成并转 PDF |
+| `run_choice` | 单个选项的分发；每个分支只做"取输入 + 调用一个 flow 入口" |
+| `ask_workspace` | 设置工作目录并创建 `data/`、`output/`；`images/` 必须已存在 |
+| `interact` | 主循环：先确认工作目录，之后每个流程执行完都回到菜单；单流程异常只打印并继续 |
+
+`__main__` 中只有一个 `asyncio.run(interact())`：整个进程共用一个事件循环，`AsyncOpenAI` 客户端的连接池才能跨流程复用。
+
+### 2.2 `infra/`（基础设施）
+
+| 模块 | 关键点 |
+| --- | --- |
+| `paths.py` | 模块级 `_WORKSPACE` 保存当前工作目录，**全进程唯一**；`set_workspace` 校验目录存在且含 `images/`；`words_json_path()` 等派生路径必须在 `set_workspace` 之后调用，不能存成常量；`is_in_workspace` 用 `normcase` 前缀比较（Windows 大小写不敏感）；`ensure_in_workspace` 越界抛 `ValueError` |
+| `io.py` | `get_file_object` 自动建目录与空文件（默认追加模式）；`find_images` 只看一层、按后缀白名单过滤；`find_latest_md` 递归扫描、默认排除文件名含 `_dictation` 的产物、按 `(mtime, path)` 取最大以保证结果稳定；`unique_path` 冲突时追加 `_2`、`_3` |
+| `pdf.py` | `md_to_pdf` 先做沙箱校验，再 `import pdfpecker`（**函数内懒加载**），用字体栈 `cjk_style_sheet` 让正文与 code/pre 都能命中中文字体；输出与源 md 同目录同名 |
+| `cli.py` | `normalize_digits`（NFKC + strip）、`ask_positive_int` 循环校验、`ask_word_num` / `ask_story_count` 语义化封装 |
+
+### 2.3 `core/`（领域层，无 IO）
+
+| 模块 | 关键点 |
+| --- | --- |
+| `schema.py` | 数据契约唯一定义点：`ITEMS_KEY` / `EN_KEY` / `ZH_KEY` / `SCORE_KEY` 均为 `Final` 常量，`WordItem` 为 `TypedDict`；`new_item` 初始 `score=None`；`has_score` 判断合法分数（rank 跳过与 clear 统计共用）；`loads_object` 截取最外层 `{}`，兼容模型返回的代码围栏 |
+| `store.py` | `load_items`（空文件视为 `[]`）、`save_items`（`indent=4`、`ensure_ascii=False`）、`clear_scores`（置 `None` 并返回清除个数）；路径全部由调用方传入 |
+| `select.py` | `select_items(items, word_num, pool_num=None)`：`pool_num` 为空取分数最高 N 个；指定则交给 `pick_by_score` 做分数加权不放回抽样，全 0 分退化为等概率，结果统一按分数降序 |
+| `render.py` | `render({"items": [...]})` → 每行 `英文 中文 分数`，作为写故事的 user 消息 |
+
+### 2.4 `llm/`（模型调用层）
+
+| 模块 | 关键点 |
+| --- | --- |
+| `client.py` | `_client` 模块级单例 `AsyncOpenAI`（`base_url=https://api.deepseek.com/`，key 取 `DEEPSEEK_API_KEY`）；`ask_ai_notool` 固定模型 `deepseek-flash`、`stream=False`、`max_tokens=100000`、`tool_choice="none"`、`extra_body={"thinking": {"type": "enabled"}}`，`reasoning_effort` 由调用方给（默认 `high`，故事用 `max`，OCR/打分/翻译用 `low`） |
+| `client.py` | `ask_json_with_retry`：取 JSON → 校验 `items` 条数 → 执行 `parse` 回调 → 不合格则把模型回答接回对话并要求重发（最多 `max_attempts` 次），捕获 `ValueError` / `KeyError` / `AttributeError`；打分与翻译共用这一套，只各自提供 `parse` |
+| `prompts.py` | `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker` 五个提示词；`_story_maker_source` 是保留的旧版，不对外使用；提示词里的 JSON 结构说明**必须与 `core/schema.py` 人工同步** |
+| `retry.py` | `retry_failed(items, run, max_attempts, ...)`：任务级并发重试，成功项不重复执行，返回 `[(item, result), ...]`；并发上限由传入的 `run` 内部信号量控制 |
+
+### 2.5 `flows/`（业务流程层）
+
+**`ocr.py`**：`dsocr`（读图 → base64 → `ocrer`）与 `aijsoner`（文本 → `jsoner` + `json_object`）各是一次模型调用；`process_images` 串成两步并把结果转成 `score=None` 的新词条；`save_words` 做"读-追加-写"；`recognize_dir` 用信号量并发、`retry_failed` 重试，**每张图识别完立即落盘**；`recognize_images` 是入口，无产出返回 `None`。
+
+**`rank.py`**：`_score_batch` 把一批词条交给 `ranker` 打分，`_parse_score` 把分数夹到 1–10 整数；`score_items` 每轮重新 `shuffle` 后按 `BATCH_SIZE` 切组，所有轮次所有组一起入队，成功轮次求平均并 `round(..., 1)`，**一轮都没成功的词条保留原分数**（通常是 `None`，下次补打），且不修改入参；`rank_json` 只挑未打分词条请求并写回；`rank_words` 是对 `words.json` 的薄封装。
+
+**`story.py`**：`draft_story` 用 `render` 拼输入、调 `story_maker`（`reasoning_effort="max"`），文件名 `story_%Y%m%d_%H%M%S{tag}` 再经 `unique_path` 防覆盖；`make_stories` 先 `rank_words()` 补齐分数，每篇**独立选词**，受 `STORY_CONCURRENCY` 限制，`gather(return_exceptions=True)` 让单篇失败不影响其他；`story_to_pdf` 用 `asyncio.to_thread` 并发转 PDF。
+
+**`dictation.py`**：`BOLD_PATTERN = \*\*(.+?)\*\*` 非贪婪匹配加粗片段；`_blank_length` 按可见字符数（不计空白）× `UNDERLINE_RATIO` 计算横线，最少 `MIN_UNDERLINE`；`add_blanks` 在原加粗后追加 `序号.横线`；`dictation` 生成 `_dictation.md`；`_translate` 先对加粗片段去重保序，再走 `ask_json_with_retry` 拿到 `{英文: 中文}`；`_add_zh_blanks` 替换为中文后补横线；`dictation_zh` 写 `_dictation_zh.md` 并转 PDF，返回 `(md, pdf)`。
+
+## 3. 数据契约
+
+```python
+class WordItem(TypedDict):
+    en: str            # 英文单词 / 短语 / 搭配
+    zh: str            # 中文释义
+    score: float | None  # 未打分为 None；已打分为多轮平均分（一位小数）
+```
+
+词条库文件固定为 `{"items": [WordItem, ...]}`，全项目只有 `data/json/words.json` 一个。
+
+修改字段时必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 里各提示词的 JSON 结构说明 → `scripts/smoke.py` 的纯函数断言。
+
+## 4. 关键设计决策
+
+1. **pdfpecker 懒加载**：只有真正转 PDF 才导入，导入全部业务模块不会拖入重量级依赖；`smoke.py` 专门断言 `"pdfpecker" not in sys.modules`，防止有人把 import 挪回顶层。
+2. **单事件循环 + 客户端单例**：避免 `AsyncOpenAI` 连接池被反复重建，所有 `asyncio.run` 只在 `__main__` 出现一次。
+3. **识别落盘不加锁**：`save_words` 的"读-追加-写"中间没有 `await`，在单个事件循环内不会被其他协程打断；若将来改成多线程或多进程写入，必须自行加锁串行化。
+4. **同步阻塞调用进线程**：`md_to_pdf`、`image_to_base64` 都通过 `asyncio.to_thread` 执行，避免卡住事件循环。
+5. **路径沙箱**：所有手输路径都经 `ensure_in_workspace`，越界抛 `ValueError` 由上层提示；派生路径一律从 `infra.paths` 取，不在业务层拼字符串。
+6. **幂等优先**：打分跳过已有分数、故事名冲突自动追加序号，重复执行不覆盖也不重复付费。
+7. **两层容错**：任务级 `retry_failed`（整组请求失败重发）+ 对话级 `ask_json_with_retry`（条数/格式不合格重发），失败的词条保持未打分，下次自动补打。
+8. **单流程失败不退出**：`interact` 捕获异常打印后回到菜单，交互不中断。
+
+## 5. 并发与容错参数
+
+| 常量 | 位置 | 默认 | 作用 |
+| --- | --- | --- | --- |
+| `IMAGE_CONCURRENCY` | `flows/ocr.py` | 50 | 同时识别的图片数 |
+| `IMAGE_MAX_ATTEMPTS` | `flows/ocr.py` | 3 | 单张图片最大尝试次数（含首次） |
+| `BATCH_SIZE` | `flows/rank.py` | 25 | 一次打分请求的词条数 |
+| `ROUNDS` | `flows/rank.py` | 3 | 随机分组打分轮数，决定请求量与稳定性 |
+| `MAX_CONCURRENCY` | `flows/rank.py` | 50 | 同时进行的打分请求数 |
+| `MAX_ATTEMPTS` | `flows/rank.py` / `flows/dictation.py` | 3 | JSON 不合格或请求失败的最大尝试次数 |
+| `STORY_CONCURRENCY` | `flows/story.py` | 10 | 同时生成的故事数 |
+| `UNDERLINE_RATIO` / `MIN_UNDERLINE` | `flows/dictation.py` | 0.5 / 4 | 横线长度比例与最短长度 |
+| `max_tokens` / `model` | `llm/client.py` | 100000 / `deepseek-flash` | 模型输出上限与模型名 |
+
+遇到接口限流（429）时优先调小三个并发常量；提高 `ROUNDS` 会线性增加打分成本，但能压低单轮噪声。
+
+## 6. 本地开发
+
+### 6.1 环境
+
+```powershell
+pip install -r src/requirements.txt
+cd src
+$env:DEEPSEEK_API_KEY = "sk-xxxx"
+python main.py
+```
+
+macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `export DEEPSEEK_API_KEY="sk-xxxx"`，命令用 `python3`（`pip` 不可用时用 `python3 -m pip`）。下文命令均以 Windows 为例。
+
+必须在 `src` 下运行（模块以 `core` / `flows` 等顶层包名导入）；调试脚本通过 `sys.path.insert` 自行把 `src` 加入路径，因此可以用 `python src/test/ai.py` 直接跑。
+
+### 6.2 回归基线（不需要 API Key）
+
+```powershell
+python src/scripts/smoke.py                  # 只报告依赖层级问题
+python src/scripts/smoke.py --strict-layers  # 依赖违规直接失败，提交前用这个
+```
+
+`smoke.py` 会自注入 `openai` 的 stub，未装依赖也能跑；它检查五件事：
+
+1. `infra` / `core` / `llm` / `flows` 下所有模块加 `main` 都能导入；
+2. 导入后没把 `pdfpecker` 拖进来（懒加载未被破坏）；
+3. 纯函数行为：`new_item` / `has_score` / `loads_object` / `render` / `add_blanks` / `retry_failed` / `select_items`；
+4. 文件与词条库：`unique_path`、工作目录沙箱、`save/load` 往返、`find_latest_md`、`clear_scores`、空图片目录不发请求；
+5. 依赖方向：禁止反向依赖，`flows` 横向依赖必须在 `FLOWS_WHITELIST` 中。
+
+注意 `smoke.py` 只覆盖纯函数与基础设施，涉及模型的链路仍需手动验证。
+
+### 6.3 手动调试脚本（会真实调用模型）
+
+| 脚本 | 验证内容 |
+| --- | --- |
+| `src/test/ai.py` | 模型连通性与 `ask_ai_notool` 基本调用 |
+| `src/test/dsocr.py` | 识别同目录 `test.jpg` |
+| `src/test/word_jsoner.py` | 用 `samples.SAMPLE_OCR_TEXT` 验证拆词 JSON 输出 |
+| `src/test/samples.py` | 三个脚本共用的样例笔记文本 |
+
+三者都需要先设置 `DEEPSEEK_API_KEY`。
+
+## 7. 扩展指南
+
+**新增一个菜单流程**
+
+1. 在 `flows/` 对应文件（或新文件）实现入口，输入校验用 `infra/cli.py`，路径用 `infra/paths.py` 派生；
+2. `main.py` 的 `MENU` 与 `CHOICES` 同时加编号；
+3. `run_choice` 增加分支，只做"取输入 + 调用入口"，异常交给 `interact` 统一兜底；
+4. 若产生新文件，一律落在 `output/`，且遵守沙箱校验；
+5. 跑 `python src/scripts/smoke.py --strict-layers`。
+
+**新增一次模型调用**
+
+- 提示词写在 `llm/prompts.py`，JSON 契约与 `core/schema.py` 对齐；
+- 纯文本输出用 `ask_ai_notool`；需要结构化结果用 `ask_json_with_retry`（提供 `parse` 回调，让条数与字段校验统一）；
+- 批量并发时用 `Semaphore` 控并发 + `retry_failed` 控重试，别在业务里手写重试循环。
+
+**调整打分口径**
+
+只改 `ranker` 提示词即可，分数解析在 `_parse_score` 中固定夹到 1–10；若想扩大分数区间，需同步修改提示词、`_parse_score` 与用户文档。
+
+**调整故事篇幅**
+
+改 `story_maker`（注意：`_story_maker_source` 是历史保留版本，改了不生效）。
+
+**新增工作目录子目录**
+
+只在 `infra/paths.py` 增加派生函数，并在 `ask_workspace` 里按需 `makedirs`；不要在业务层拼路径。
+
+## 8. 代码约定
+
+- 每个文件首行 `# Copyright (C) 2026 Mason 朱懿`。
+- docstring 用中文说明"做什么、返回什么"；注释解释"为什么"，不复述代码。
+- 保留完整类型注解（`list[WordItem]`、`str | None` 等），`mypy` 友好。
+- 文件读写只走 `infra.io` / `infra.paths`，业务层不直接 `open()`；所有路径必须先过沙箱校验。
+- 常量集中放在模块顶部、全大写，并注释其对性能或成本的影响。
+- 不要为了"顺手"打破依赖方向；确需 `flows` 横向依赖时，显式加入 `FLOWS_WHITELIST` 并说明理由。
+
+## 9. 已知边界
+
+- **识别只追加不去重**：同一批图片重复识别会产生重复词条，需要去重得另写逻辑。
+- **全局单工作目录**：`_WORKSPACE` 是进程级状态，一个进程同时只能处理一个工作目录，跑完换目录需重启。
+- **单库单文件**：所有词条都在 `words.json`，词条量大时全量读写会成为瓶颈。
+- **多轮打分成本**：`ROUNDS=3` 意味着约 3 倍请求量，词条多时耗时与费用明显。
+- **无自动化测试框架**：只有 `smoke.py` 基线与手动脚本，模型链路的回归靠人工。
+
+## 10. 许可
+
+AGPL-3.0，详见仓库根目录 [LICENSE](../LICENSE)。Copyright (C) 2026 Mason 朱懿。
