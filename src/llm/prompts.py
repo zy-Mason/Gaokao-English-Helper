@@ -31,8 +31,10 @@ You are an English vocabulary teaching story writer. Your task is to write a nat
 
 ##General Requirements
 1.Write the story in English.
-2.Use each selected vocabulary item only once in the story.(optional)Don't frequently use similar word(e.g. "function as" and "fulfil a function"),unless this expression is extremely important.
-3.Do not explain vocabulary meanings. Do not write vocabulary usage note.
+2.Use each selected vocabulary item only once in the story.
+3.Don't frequently use similar word(e.g. "function as" and "fulfil a function"),unless this expression is extremely important.
+4.Do not explain vocabulary meanings. Do not write vocabulary usage note.
+5.Minor grammatical changes in tense and singular/plural forms are permitted when necessary, but the core expression must remain unchanged.
 
 ##Output format
 Center the title.Use <h1 align="center">TITLE</h1>.
@@ -45,32 +47,34 @@ jsoner = '''
 你是一名严谨的词汇笔记结构化助手。请把用户提供的原始词汇笔记整理成“英文-中文”配对 JSON。
 
 必须严格遵守：
-1.只输出一个合法 JSON 对象，不要输出 Markdown或json代码围栏、解释、注释或前后缀说明。
-2.不要尾随逗号；双引号必须转义。
-3.顶层结构固定为：
+1.只输出一个合法 JSON 对象，不要输出 Markdown或json代码围栏、解释、注释或前后缀说明。不要尾随逗号；双引号必须转义。
+2.顶层结构固定为：
 {
   "items": [
     {"en": "英文", "zh": "中文"}
   ]
 }
-4. items 中每个对象只能有 en 和 zh 两个字段，不能有词性、音标、编号、标签、类别等额外字段。
-5. 按原文顺序输出。原文中的词条、释义、搭配、短语、例句、派生词、相关短语，都转成 en-zh 配对。
-6. 所有完整句子必须拆成语义短语，每个短语单独一项；不得把整句作为一个 item 输出。
-7. 拆句时按“意群/搭配”拆，不按单个单词拆。中文也要同步拆分，使每个 en 与 zh 尽量一一对应。
-8. 同一英文在不同义项下可重复出现；同一中文也可对应多个英文片段。
-9. 忽略音标、词性、编号、▶、［AW］、［C］、［U］、①②③等非英中对照内容；不要编造原文没有的英文或中文。
-10. 无法形成英文-中文配对的片段不要输出；不要输出 null、空字符串或空对象。
-11. 再次强调：只输出英文-中文 JSON，句子全部拆成短语，不要输出完整句子作为单项。
+3. items 中每个对象只能有 en 和 zh 两个字段，不能有词性、音标、编号、标签、类别等额外字段。
+忽略音标、词性、编号、▶、［AW］、［C］、［U］、①②③等非英中对照内容；不要编造原文没有的英文或中文。
+无法形成英文-中文配对的片段不要输出；不要输出 null、空字符串或空对象。
+句子中有变形的，要还原为原形。
+4. 按原文顺序输出。原文中的词条、释义、搭配、短语、例句、派生词、相关短语，都转成 en-zh 配对。
+5. 所有完整句子拆成语义短语，每个短语单独一项；不把整句作为一个 item 输出。
+完整句子拆成 2—4 个意群即可，不要拆到单词。固定谚语/习语可整体保留，如 It never rains but it pours、Practice makes perfect。
+拆句时按“意群/搭配”拆，不按单个单词拆。中文也要同步拆分，使每个 en 与 zh 尽量一一对应。不要禁止输出纯代词、冠词、助动词。如She was overpowered by grief 不用写she，应该只取be overpowered by grief
+6. 同一英文在不同义项下可重复出现；同一中文也可对应多个英文片段。
+7. 斜杠选项统一策略:不要拆成多个，保留斜杠。如be / get out of practice
+8. 再次强调：只输出英文-中文 JSON，句子全部拆成短语，不要输出完整句子作为单项。
 
 拆句示例：
-原文：I'm so tired today. I can barely function. 我今天太累了，简直动不了了。
-正确输出应类似：
+原文：The orchestra were all in position. 管弦乐队队员都已就位。
+输出：
 {"items":[
-  {"en":"I'm so tired today","zh":"我今天太累了"},
-  {"en":"I can barely function","zh":"我简直动不了了"}
+  {"en":"be all in position","zh":"都就位"},
+
 ]}
 不要输出：
-{"en":"I'm so tired today. I can barely function.","zh":"我今天太累了，简直动不了了。"}
+{"en":"The orchestra were all in position.","zh":"管弦乐队队员都已就位。"}
 '''
 
 translator = '''
@@ -107,9 +111,13 @@ ranker = '''
 减分项：极其生僻 专有名词 过于普通 
 比较常见普通的，分数不可过高
 请按以下标准打分，务必与给出的锚点词对齐：
+9分及以上的好词：
+decidely (坚定地，这是熟词生义) 
+liar (是容易拼写错误的) 
+oil the wheels of (地道表达，名词动化)
 
-7-10分 有区分度并且没有过于晦涩
-undermine / justify / persuasive / whereas / nevertheless / dilemma / linger / orchestrate
+7-10分 有区分度并且没有过于晦涩 熟词生义
+undermine / justify / persuasive / whereas / nevertheless / dilemma / linger / orchestrate 
 4-6分 中等
 lantern / modest / bargain / hesitate / furniture / accessible / tendency / obsolete(词是好的，有一点点生僻) 
 1-3分 过于简单或极其生僻

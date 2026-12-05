@@ -22,6 +22,7 @@ def _get_client() -> AsyncOpenAI:
             api_key=os.getenv('DEEPSEEK_API_KEY'),
             base_url="https://api.deepseek.com/",
         )
+    # noinspection bad-return
     return _client
 
 
@@ -44,6 +45,36 @@ async def ask_ai_notool(messages: list[dict[str, Any]],
         response_format={"type": response_format},  # type: ignore[arg-type]
         max_tokens=100000,
         tool_choice="none",)
+
+    if os.environ.get("DEBUG") == "true":
+        usage = response.usage
+
+        hit = getattr(usage, "prompt_cache_hit_tokens", 0) or 0
+        miss = getattr(usage, "prompt_cache_miss_tokens", 0) or 0
+        total = getattr(usage, "total_tokens", 0) or 0
+
+        completion = getattr(usage, "completion_tokens", 0) or 0
+
+        details = getattr(usage, "completion_tokens_details", None)
+        reasoning = getattr(details, "reasoning_tokens", 0) if details else 0
+        reasoning = reasoning or 0
+
+        safety = getattr(details, "safety_tokens", 0) if details else 0
+        safety = safety or 0
+
+        answer = completion - reasoning - safety
+        answer = max(answer, 0)  # 防止异常数据出现负数
+
+        print(f"缓存命中：{hit} tokens")
+        print(f"缓存未命中：{miss} tokens")
+        print(f"总：{total} tokens")
+        print(f"推理：{reasoning} tokens")
+        print(f"安全审核：{safety} tokens")
+        print(f"正式回答：{answer} tokens")
+        print(f"completion 总输出：{completion} tokens")
+        print(f"回答：{usage.completion_tokens} tokens")
+        reason = response.choices[0].message.reasoning_content
+        print(f"推理内容：{reason}")
     return response.choices[0].message
 
 
