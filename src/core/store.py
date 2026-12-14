@@ -12,12 +12,22 @@ from .schema import ITEMS_KEY, SCORE_KEY, WordItem, has_score
 
 
 def load_items(path: str) -> list[WordItem]:
-    """读取指定词条库文件并返回词条列表；文件为空时视为还没有任何词条。"""
+    """读取指定词条库文件并返回词条列表；文件为空时视为还没有任何词条。
+
+    内容不是 {"items": [ {...}, ... ]} 结构时抛 ValueError：畸形文件不能让调用方
+    拿到非列表结果（否则下游遍历时会以 AttributeError 之类的异常炸掉，Web 首页直接 500）。
+    """
     with get_file_object(path, "r") as datafile:
         text = datafile.read()
     if not text.strip():
         return []
-    return cast(list[WordItem], json.loads(text)[ITEMS_KEY])
+    try:
+        items = json.loads(text)[ITEMS_KEY]
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f"词条库缺少 {ITEMS_KEY} 列表：{path}") from exc
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ValueError(f"词条库格式不合法，{ITEMS_KEY} 应是词条对象列表：{path}")
+    return cast(list[WordItem], items)
 
 
 def save_items(items: list[WordItem], path: str) -> str:

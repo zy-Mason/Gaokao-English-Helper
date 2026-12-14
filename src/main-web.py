@@ -194,8 +194,9 @@ class WebUI:
         if os.path.isfile(path):
             try:
                 items = load_items(path)
-            except (ValueError, KeyError, TypeError) as exc:
-                # 词条库被写坏时只降级显示：这里在页面构建路径上，抛出去会让整个界面 500 打不开
+            except ValueError as exc:
+                # load_items 已把 JSON 语法错、缺 items、items 不是对象列表统一成 ValueError；
+                # 这里在页面构建路径上，抛出去会让整个界面 500 打不开，所以只降级显示
                 self.words_label.text = f"词条库：{path}（读取失败：{exc}，请修复或删除该文件）"
             else:
                 scored = sum(1 for item in items if has_score(item))
@@ -363,13 +364,16 @@ class WebUI:
         self.md_input.value = latest
 
     def _resolve_md(self) -> str | None:
-        """读取 md 路径：留空时回退到最新故事，并做工作目录沙箱与存在性校验。"""
+        """读取 md 路径：留空时回退到最新故事，并做工作目录沙箱、扩展名与存在性校验。"""
         raw = (self.md_input.value or "").strip().strip('"')
         if raw:
             try:
                 mdpath = ensure_in_workspace(raw, "md 路径")
             except ValueError as exc:
                 ui.notify(str(exc), type="negative")
+                return None
+            if not mdpath.lower().endswith(".md"):
+                ui.notify(f"md 路径必须是 .md 文件：{mdpath}", type="negative")
                 return None
         else:
             latest = find_latest_md()

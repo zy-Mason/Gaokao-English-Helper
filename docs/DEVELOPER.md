@@ -50,10 +50,10 @@ NiceGUI 页面入口，和 `main-cli.py` 共用同一套 flows，不重复实现
 | `WebUI._build` | 页面骨架：工作目录 → 词条库 → 写故事 → 默写版与 PDF → 运行日志 |
 | `WebUI.start_flow` / `_execute` | `asyncio.create_task` 跑流程：点击立即返回、页面不卡；进程内 `_RUNNING` 保证同时只跑一个流程，异常只记日志不中断服务 |
 | `WebUI._notify` | 包一层 `ui.notify`，页面已关闭（无 slot 上下文）时抛的 `RuntimeError` 直接吞掉，避免未捕获异常刷服务端日志 |
-| `WebUI.refresh_status` | 刷新工作目录、词条统计与最新故事；它跑在页面构建路径上，所以 `load_items` 解析失败只降级成一行提示，不抛出去（否则整页 500 打不开） |
+| `WebUI.refresh_status` | 刷新工作目录、词条统计与最新故事；它跑在页面构建路径上，所以 `load_items` 抛的 `ValueError` 只降级成一行提示，不抛出去（否则整页 500 打不开） |
 | `WebUI._flush_log` | `ui.timer(0.5)` 按序号把新日志推给页面，多个标签页各自维护进度；同时把进程级 `_RUNNING` 同步到本页状态，别的标签页发起流程时本页也能看到“正在运行” |
 | `WebUI.on_set_workspace` | 设置工作目录；`_RUNNING` 非空时拒绝切换，避免正在跑的流程把产物写到新目录 |
-| 按钮回调 | 只做“读输入 + `_positive_int` / `_resolve_md` 校验 + 调用 flow 入口”，与 `run_choice` 的分工一致 |
+| 按钮回调 | 只做“读输入 + `_positive_int` / `_resolve_md` 校验 + 调用 flow 入口”，与 `run_choice` 的分工一致；`_resolve_md` 依次校验沙箱、`.md` 扩展名与文件存在 |
 
 `ui.run` 固定 `reload=False`：入口里持有全局日志、工作目录与 `AsyncOpenAI` 单例，热重载会把它们放进子进程而失效。工作目录仍是进程级状态，Web 服务同时只服务一个工作目录。
 运行中（`_RUNNING` 非空）`on_set_workspace` 直接拒绝切换；空闲时切换只刷新当前页，其它已打开标签页的路径显示要等它下一次刷新（流程结束或重开页面）才更新。
@@ -73,7 +73,7 @@ NiceGUI 页面入口，和 `main-cli.py` 共用同一套 flows，不重复实现
 | 模块 | 关键点 |
 | --- | --- |
 | `schema.py` | 数据契约唯一定义点：`ITEMS_KEY` / `EN_KEY` / `ZH_KEY` / `SCORE_KEY` 均为 `Final` 常量，`WordItem` 为 `TypedDict`；`new_item` 初始 `score=None`；`has_score` 判断合法分数（rank 跳过与 clear 统计共用）；`loads_object` 截取最外层 `{}`，兼容模型返回的代码围栏 |
-| `store.py` | `load_items`（空文件视为 `[]`）、`save_items`（`indent=4`、`ensure_ascii=False`）、`clear_scores`（置 `None` 并返回清除个数）；路径全部由调用方传入 |
+| `store.py` | `load_items`（空文件视为 `[]`；缺 `items`、`items` 不是对象列表、JSON 语法错统一抛 `ValueError`，保证调用方拿到的一定是 `list[dict]`）、`save_items`（`indent=4`、`ensure_ascii=False`）、`clear_scores`（置 `None` 并返回清除个数）；路径全部由调用方传入 |
 | `select.py` | `select_items(items, word_num, pool_num=None)`：`pool_num` 为空取分数最高 N 个；指定则交给 `pick_by_score` 做分数加权不放回抽样，全 0 分退化为等概率，结果统一按分数降序 |
 | `render.py` | `render({"items": [...]})` → 每行 `英文 中文 分数`，作为写故事的 user 消息 |
 
