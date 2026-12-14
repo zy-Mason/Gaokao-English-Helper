@@ -22,6 +22,23 @@ def ask_word_num() -> int:
     return ask_positive_int("请输入要取出的单词数量：")
 
 
-def ask_story_count() -> int:
-    """交互读取要并发生成的故事数量，保证是正整数。"""
-    return ask_positive_int("请输入要并发生成的故事数量 n：")
+def ask_yes_no(prompt: str) -> bool:
+    """交互确认 yes/no：只认 y / yes / 是，其余（含直接回车）都算否。"""
+    answer = normalize_digits(input(f"{prompt} [y/N]：")).lower()
+    return answer in {"y", "yes", "是"}
+
+
+def ask_story_count(limit: int) -> int:
+    """交互读取要并发生成的故事数量，保证是正整数。
+
+    超过并发上限 limit 时要求二次确认，拒绝则重新输入：超出的篇数只能排队
+    分批生成并产生相应费用，别让一次误输入直接跑出大量模型调用。
+    :param limit: 并发上限，由调用方传入（infra 层不反向依赖 flows）
+    """
+    while True:
+        count = ask_positive_int("请输入要并发生成的故事数量 n：")
+        if count <= limit:
+            return count
+        print(f"并发上限 {limit} 篇，{count} 篇会排队分批生成，并产生相应费用")
+        if ask_yes_no("确定继续吗？"):
+            return count

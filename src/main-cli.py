@@ -5,7 +5,7 @@ from core.store import clear_scores
 from flows.dictation import dictation, dictation_zh
 from flows.ocr import recognize_images
 from flows.rank import rank_words
-from flows.story import story_to_pdf
+from flows.story import STORY_CONCURRENCY, story_to_pdf
 from infra.cli import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
 from infra.io import find_latest_md
 from infra.paths import (data_dir, ensure_in_workspace, output_dir,
@@ -63,7 +63,7 @@ async def run_full_pipeline() -> None:
     if not await recognize_images():
         return
     await rank_words()
-    await story_to_pdf(ask_word_num(), count=ask_story_count())
+    await story_to_pdf(ask_word_num(), count=ask_story_count(STORY_CONCURRENCY))
 
 
 async def run_choice(choice: str) -> None:
@@ -73,7 +73,7 @@ async def run_choice(choice: str) -> None:
     elif choice == "2":
         await rank_words()
     elif choice == "3":
-        await story_to_pdf(ask_word_num(), count=ask_story_count())
+        await story_to_pdf(ask_word_num(), count=ask_story_count(STORY_CONCURRENCY))
     elif choice == "4":
         clear_scores(words_json_path())
     elif choice == "5":
@@ -106,7 +106,7 @@ async def run_choice(choice: str) -> None:
     elif choice == "9":
         pool_num = ask_positive_int("请输入候选词条数量 x（从分数最高的前 x 个里抽）：")
         word_num = ask_positive_int("请输入要抽取的单词数量 y：")
-        await story_to_pdf(word_num, pool_num, count=ask_story_count())
+        await story_to_pdf(word_num, pool_num, count=ask_story_count(STORY_CONCURRENCY))
 
 
 def ask_workspace() -> str:

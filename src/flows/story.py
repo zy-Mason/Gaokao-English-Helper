@@ -15,8 +15,8 @@ from llm.prompts import story_maker
 
 from .rank import rank_words
 
-# 同时生成的故事数上限，太高容易触发接口限流
-STORY_CONCURRENCY = 10
+# 同时生成的故事数上限，太高容易触发接口限流；篇数超过它时 CLI / Web 入口会要求二次确认
+STORY_CONCURRENCY = 5
 
 
 async def draft_story(top_items: list[WordItem], tag: str = "") -> str:

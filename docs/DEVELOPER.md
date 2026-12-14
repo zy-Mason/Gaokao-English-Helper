@@ -53,6 +53,7 @@ NiceGUI 页面入口，和 `main-cli.py` 共用同一套 flows，不重复实现
 | `WebUI.refresh_status` | 刷新工作目录、词条统计与最新故事；它跑在页面构建路径上，所以 `load_items` 抛的 `ValueError` 只降级成一行提示，不抛出去（否则整页 500 打不开） |
 | `WebUI._flush_log` | `ui.timer(0.5)` 按序号把新日志推给页面，多个标签页各自维护进度；同时把进程级 `_RUNNING` 同步到本页状态，别的标签页发起流程时本页也能看到“正在运行” |
 | `WebUI.on_set_workspace` | 设置工作目录；`_RUNNING` 非空时拒绝切换，避免正在跑的流程把产物写到新目录 |
+| `WebUI._confirm_story_count` | 篇数不超过 `STORY_CONCURRENCY` 直接执行；超过时弹 `ui.dialog` 确认，点“确定”才真正 `start_flow` |
 | 按钮回调 | 只做“读输入 + `_positive_int` / `_resolve_md` 校验 + 调用 flow 入口”，与 `run_choice` 的分工一致；`_resolve_md` 依次校验沙箱、`.md` 扩展名与文件存在 |
 
 `ui.run` 固定 `reload=False`：入口里持有全局日志、工作目录与 `AsyncOpenAI` 单例，热重载会把它们放进子进程而失效。工作目录仍是进程级状态，Web 服务同时只服务一个工作目录。
@@ -66,7 +67,7 @@ NiceGUI 页面入口，和 `main-cli.py` 共用同一套 flows，不重复实现
 | `paths.py` | 模块级 `_WORKSPACE` 保存当前工作目录，**全进程唯一**；`set_workspace` 校验目录存在且含 `images/`；`words_json_path()` 等派生路径必须在 `set_workspace` 之后调用，不能存成常量；`is_in_workspace` 用 `normcase` 前缀比较（Windows 大小写不敏感）；`ensure_in_workspace` 越界抛 `ValueError` |
 | `io.py` | `get_file_object` 自动建目录与空文件（默认追加模式）；`find_images` 只看一层、按后缀白名单过滤；`find_latest_md` 递归扫描、默认排除文件名含 `_dictation` 的产物、按 `(mtime, path)` 取最大以保证结果稳定；`unique_path` 冲突时追加 `_2`、`_3` |
 | `pdf.py` | `md_to_pdf` 先做沙箱校验，再 `import pdfpecker`（**函数内懒加载**），用字体栈 `cjk_style_sheet` 让正文与 code/pre 都能命中中文字体；输出与源 md 同目录同名 |
-| `cli.py` | `normalize_digits`（NFKC + strip）、`ask_positive_int` 循环校验、`ask_word_num` / `ask_story_count` 语义化封装 |
+| `cli.py` | `normalize_digits`（NFKC + strip）、`ask_positive_int` 循环校验、`ask_yes_no`（只认 y / yes / 是，回车算否）、`ask_word_num` / `ask_story_count(limit)` 语义化封装；篇数超过 `limit` 时用 `ask_yes_no` 二次确认，拒绝则重新输入（`limit` 由 `main-cli.py` 传 `STORY_CONCURRENCY`，infra 不反向依赖 flows） |
 
 ### 2.4 `core/`（领域层，无 IO）
 
@@ -130,7 +131,7 @@ class WordItem(TypedDict):
 | `ROUNDS` | `flows/rank.py` | 3 | 随机分组打分轮数，决定请求量与稳定性 |
 | `MAX_CONCURRENCY` | `flows/rank.py` | 50 | 同时进行的打分请求数 |
 | `MAX_ATTEMPTS` | `flows/rank.py` / `flows/dictation.py` | 3 | JSON 不合格或请求失败的最大尝试次数 |
-| `STORY_CONCURRENCY` | `flows/story.py` | 10 | 同时生成的故事数 |
+| `STORY_CONCURRENCY` | `flows/story.py` | 5 | 同时生成的故事数上限；篇数超过它时 CLI / Web 入口先要求二次确认 |
 | `UNDERLINE_RATIO` / `MIN_UNDERLINE` | `flows/dictation.py` | 0.5 / 4 | 横线长度比例与最短长度 |
 | `max_tokens` / `model` | `llm/client.py` | 100000 / `deepseek-flash` | 模型输出上限与模型名 |
 

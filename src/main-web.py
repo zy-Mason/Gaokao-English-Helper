@@ -24,7 +24,7 @@ from core.store import clear_scores, load_items
 from flows.dictation import dictation, dictation_zh
 from flows.ocr import recognize_images
 from flows.rank import rank_words
-from flows.story import story_to_pdf
+from flows.story import STORY_CONCURRENCY, story_to_pdf
 from infra.io import find_latest_md
 from infra.paths import (ensure_in_workspace, output_dir, prepare_workspace,
                          words_json_path, workspace_dir)
@@ -141,7 +141,8 @@ class WebUI:
                 ui.button("写故事并转 PDF", on_click=self.on_story)
                 ui.button("完整流程（识别→打分→写故事）",
                           on_click=self.on_full_pipeline).props("outline")
-            ui.label("取分数最高的若干个词写故事；篇数大于 1 时并发生成多篇，文件名带序号。").classes(
+            ui.label(f"取分数最高的若干个词写故事；篇数大于 1 时并发生成多篇，文件名带序号；"
+                     f"同时最多写 {STORY_CONCURRENCY} 篇，超过会先弹出确认。").classes(
                 "text-xs text-gray-500")
 
             ui.separator()
@@ -318,6 +319,22 @@ class WebUI:
 
         self.start_flow("清除分数", job)
 
+    def _confirm_story_count(self, count: int, start: Callable[[], None]) -> None:
+        """篇数不超过并发上限直接执行；超过时弹确认框，点“确定”才执行 start。
+
+        超出的篇数只能排队分批生成并产生相应费用，先确认一次，避免误填几十上百篇。
+        """
+        if count <= STORY_CONCURRENCY:
+            start()
+            return
+        dialog = ui.dialog()
+        with dialog, ui.card():
+            ui.label(f"并发上限 {STORY_CONCURRENCY} 篇，{count} 篇会排队分批生成，并产生相应费用。")
+            with ui.row():
+                ui.button("取消", on_click=dialog.close).props("flat")
+                ui.button("确定", on_click=lambda: (dialog.close(), start()))
+        dialog.open()
+
     def on_story(self) -> None:
         if not self._require_workspace():
             return
@@ -325,7 +342,8 @@ class WebUI:
         count = _positive_int(self.story_count, "故事篇数")
         if word_num is None or count is None:
             return
-        self.start_flow("写故事", lambda: story_to_pdf(word_num, count=count))
+        self._confirm_story_count(
+            count, lambda: self.start_flow("写故事", lambda: story_to_pdf(word_num, count=count)))
 
     def on_pool_story(self) -> None:
         if not self._require_workspace():
@@ -335,8 +353,8 @@ class WebUI:
         count = _positive_int(self.pool_count, "故事篇数 n")
         if pool_num is None or word_num is None or count is None:
             return
-        self.start_flow("抽词写故事",
-                        lambda: story_to_pdf(word_num, pool_num, count=count))
+        self._confirm_story_count(count, lambda: self.start_flow(
+            "抽词写故事", lambda: story_to_pdf(word_num, pool_num, count=count)))
 
     def on_full_pipeline(self) -> None:
         if not self._require_workspace():
@@ -354,7 +372,7 @@ class WebUI:
             await rank_words()
             await story_to_pdf(word_num, count=count)
 
-        self.start_flow("完整流程", job)
+        self._confirm_story_count(count, lambda: self.start_flow("完整流程", job))
 
     def on_fill_latest(self) -> None:
         latest = find_latest_md()
