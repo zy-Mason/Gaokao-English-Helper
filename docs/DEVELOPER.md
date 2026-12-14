@@ -49,10 +49,15 @@ NiceGUI 页面入口，和 `main-cli.py` 共用同一套 flows，不重复实现
 | `_Tee` | 接管 `sys.stdout`，把 flows 里的 `print` 同时写进网页日志和后台输出；`__getattr__` 透传 `isatty` 等属性，uvicorn 配置日志时会用到 |
 | `WebUI._build` | 页面骨架：工作目录 → 词条库 → 写故事 → 默写版与 PDF → 运行日志 |
 | `WebUI.start_flow` / `_execute` | `asyncio.create_task` 跑流程：点击立即返回、页面不卡；进程内 `_RUNNING` 保证同时只跑一个流程，异常只记日志不中断服务 |
-| `WebUI._flush_log` | `ui.timer(0.5)` 按序号把新日志推给页面，多个标签页各自维护进度 |
+| `WebUI._notify` | 包一层 `ui.notify`，页面已关闭（无 slot 上下文）时抛的 `RuntimeError` 直接吞掉，避免未捕获异常刷服务端日志 |
+| `WebUI.refresh_status` | 刷新工作目录、词条统计与最新故事；它跑在页面构建路径上，所以 `load_items` 解析失败只降级成一行提示，不抛出去（否则整页 500 打不开） |
+| `WebUI._flush_log` | `ui.timer(0.5)` 按序号把新日志推给页面，多个标签页各自维护进度；同时把进程级 `_RUNNING` 同步到本页状态，别的标签页发起流程时本页也能看到“正在运行” |
+| `WebUI.on_set_workspace` | 设置工作目录；`_RUNNING` 非空时拒绝切换，避免正在跑的流程把产物写到新目录 |
 | 按钮回调 | 只做“读输入 + `_positive_int` / `_resolve_md` 校验 + 调用 flow 入口”，与 `run_choice` 的分工一致 |
 
 `ui.run` 固定 `reload=False`：入口里持有全局日志、工作目录与 `AsyncOpenAI` 单例，热重载会把它们放进子进程而失效。工作目录仍是进程级状态，Web 服务同时只服务一个工作目录。
+运行中（`_RUNNING` 非空）`on_set_workspace` 直接拒绝切换；空闲时切换只刷新当前页，其它已打开标签页的路径显示要等它下一次刷新（流程结束或重开页面）才更新。
+关掉浏览器标签页不会中断正在跑的流程：`_execute` 的收尾先复位 `_RUNNING` 与日志，UI 更新失败被吞掉，下一个流程照样能启动。
 
 ### 2.3 `infra/`（基础设施）
 
@@ -215,7 +220,7 @@ python src/scripts/smoke.py --strict-layers  # 依赖违规直接失败，提交
 ## 9. 已知边界
 
 - **识别只追加不去重**：同一批图片重复识别会产生重复词条，需要去重得另写逻辑。
-- **全局单工作目录**：`_WORKSPACE` 是进程级状态，一个进程同时只能处理一个工作目录，跑完换目录需重启。
+- **全局单工作目录**：`_WORKSPACE` 是进程级状态，一个进程同时只能处理一个工作目录；Web 端运行中会拒绝切换（`on_set_workspace` 检查 `_RUNNING`），`main-cli.py` 只在开头设置一次，换目录需重启。
 - **单库单文件**：所有词条都在 `words.json`，词条量大时全量读写会成为瓶颈。
 - **多轮打分成本**：`ROUNDS=3` 意味着约 3 倍请求量，词条多时耗时与费用明显。
 - **无自动化测试框架**：只有 `smoke.py` 基线与手动脚本，模型链路的回归靠人工。

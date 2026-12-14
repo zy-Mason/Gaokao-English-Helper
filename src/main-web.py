@@ -192,21 +192,46 @@ class WebUI:
             return
         path = words_json_path()
         if os.path.isfile(path):
-            items = load_items(path)
-            scored = sum(1 for item in items if has_score(item))
-            self.words_label.text = f"词条库：{path}（{len(items)} 条，其中 {scored} 条已打分）"
+            try:
+                items = load_items(path)
+            except (ValueError, KeyError, TypeError) as exc:
+                # 词条库被写坏时只降级显示：这里在页面构建路径上，抛出去会让整个界面 500 打不开
+                self.words_label.text = f"词条库：{path}（读取失败：{exc}，请修复或删除该文件）"
+            else:
+                scored = sum(1 for item in items if has_score(item))
+                self.words_label.text = (
+                    f"词条库：{path}（{len(items)} 条，其中 {scored} 条已打分）")
         else:
             self.words_label.text = f"词条库：{path}（还没有，请先识别图片）"
         latest = find_latest_md()
         self.latest_label.text = f"留空时使用最新故事：{latest or '（无，请先生成故事）'}"
 
     def _flush_log(self) -> None:
-        """定时把新日志推给页面；按序号取，多个标签页各自维护自己的进度。"""
+        """定时把新日志推给页面；按序号取，多个标签页各自维护自己的进度。
+
+        顺带把进程级 _RUNNING 同步到本页状态：别的标签页发起流程时，
+        本页也能看到“正在运行”，而不是一直显示空闲。
+        """
         with _LOG_LOCK:
             pending = [(seq, line) for seq, line in _LOG_LINES if seq >= self._seen]
-        for seq, line in pending:
-            self.log.push(line)
-            self._seen = seq + 1
+        try:
+            for seq, line in pending:
+                self.log.push(line)
+                self._seen = seq + 1
+            status_text = f"正在运行：{_RUNNING}" if _RUNNING else "空闲"
+            if self.status.text != status_text:
+                self.status.text = status_text
+        except RuntimeError:
+            # 页面已关闭：timer 一般会随 client 销毁，这里兜底避免反复抛错刷日志
+            pass
+
+    @staticmethod
+    def _notify(message: str, kind: str = "info") -> None:
+        """页面已关闭时 ui.notify 找不到 slot 会抛 RuntimeError，这里吞掉，避免污染服务端日志。"""
+        try:
+            ui.notify(message, type=kind)
+        except RuntimeError:
+            pass
 
     def _require_workspace(self) -> bool:
         """没设置工作目录时提示并返回 False；路径都相对工作目录，必须先设定。"""
@@ -238,19 +263,28 @@ class WebUI:
         except Exception as exc:  # 单个流程失败不退出服务，只提示并记录堆栈
             _append_log(f"执行出错：{exc}")
             _append_log(traceback.format_exc())
-            ui.notify(f"{name}失败：{exc}", type="negative")
+            self._notify(f"{name}失败：{exc}", "negative")
         else:
-            ui.notify(f"{name}完成", type="positive")
+            self._notify(f"{name}完成", "positive")
         finally:
+            # 收尾先复位进程级状态与日志：即使页面已关闭导致 UI 更新失败，
+            # 下一个流程也不会被 _RUNNING 挡住
             _RUNNING = ""
-            self.status.text = "空闲"
             _append_log(f"===== 结束：{name} =====")
-            self.refresh_status()
+            try:
+                self.status.text = "空闲"
+                self.refresh_status()
+            except RuntimeError:
+                pass
 
     # ---------- 按钮回调 ----------
 
     def on_set_workspace(self) -> None:
         """读取输入并设置工作目录，data、output 一并创建。"""
+        if _RUNNING:
+            # 工作目录是进程级状态，运行中切换会让正在跑的流程把产物写到新目录
+            ui.notify(f"「{_RUNNING}」正在运行，结束前不能切换工作目录", type="warning")
+            return
         path = (self.workspace_input.value or "").strip().strip('"')
         if not path:
             ui.notify("请输入工作目录", type="warning")
