@@ -9,7 +9,7 @@
 ```
 main-cli.py / main-web.py   入口：命令行菜单 / NiceGUI 网页
   └── flows/                业务流程（ocr → rank → story → dictation）
-        ├── llm/            模型调用、提示词、重试
+        ├── llm/            模型调用、提示词、内容纠正重试
         │     └── core/     数据契约、词条库、选词、渲染
         │           └── infra/   路径、文件 IO、PDF、命令行输入
 ```
@@ -82,14 +82,13 @@ NiceGUI 页面入口，和 `main-cli.py` 共用同一套 flows，不重复实现
 
 | 模块 | 关键点 |
 | --- | --- |
-| `client.py` | `_client` 模块级单例 `AsyncOpenAI`（`base_url=https://api.deepseek.com/`，key 取 `DEEPSEEK_API_KEY`）；`ask_ai_notool` 固定模型 `deepseek-flash`、`stream=False`、`max_tokens=100000`、`tool_choice="none"`、`extra_body={"thinking": {"type": "enabled"}}`，`reasoning_effort` 由调用方给（默认 `high`，故事用 `max`，OCR/打分/翻译用 `low`） |
-| `client.py` | `ask_json_with_retry`：取 JSON → 校验 `items` 条数 → 执行 `parse` 回调 → 不合格则把模型回答接回对话并要求重发（最多 `max_attempts` 次），捕获 `ValueError` / `KeyError` / `AttributeError`；打分与翻译共用这一套，只各自提供 `parse` |
+| `client.py` | `_client` 模块级单例 `AsyncOpenAI`（`base_url=https://api.deepseek.com/`，key 取 `DEEPSEEK_API_KEY`，`max_retries=2` 让 SDK 退避重试传输类故障：断连/超时/408/409/429/5xx，总尝试 3 次，不重试 4xx）；`ask_ai_notool` 固定模型 `deepseek-flash`、`stream=False`、`max_tokens=100000`、`tool_choice="none"`、`extra_body={"thinking": {"type": "enabled"}}`，`reasoning_effort` 由调用方给（默认 `high`，故事用 `max`，OCR/打分/翻译用 `low`） |
+| `client.py` | `ask_json_with_retry`：取 JSON → 校验 `items` 是列表、条数等于 `expected`（`expected=None` 时跳过条数校验，供 OCR 用）→ 执行 `parse` 回调 → 不合格则把模型回答接回**同一对话**要求重发（最多 `max_attempts` 次），捕获 `ValueError` / `KeyError` / `AttributeError`；打分、翻译与 OCR 词条整理共用这一套，只各自提供 `parse`。传输类异常不在此捕获，原样上抛给 SDK 已重试后的结果 |
 | `prompts.py` | `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker` 五个提示词；`_story_maker_source` 是保留的旧版，不对外使用；提示词里的 JSON 结构说明**必须与 `core/schema.py` 人工同步** |
-| `retry.py` | `retry_failed(items, run, max_attempts, ...)`：任务级并发重试，成功项不重复执行，返回 `[(item, result), ...]`；并发上限由传入的 `run` 内部信号量控制 |
 
 ### 2.6 `flows/`（业务流程层）
 
-**`ocr.py`**：`dsocr`（读图 → base64 → `ocrer`）与 `aijsoner`（文本 → `jsoner` + `json_object`）各是一次模型调用；`process_images` 串成两步并把结果转成 `score=None` 的新词条；`save_words` 做"读-追加-写"；`recognize_dir` 用信号量并发、`retry_failed` 重试，**每张图识别完立即落盘**；`recognize_images` 是入口，无产出返回 `None`。
+**`ocr.py`**：`dsocr`（读图 → base64 → `ocrer`）是一次模型调用；`aijsoner`（文本 → `jsoner` + `json_object`）走 `ask_json_with_retry`（`parse=_to_words`，缺 `en`/`zh` 触发同对话追问，不再重跑 OCR）；`process_images` 串成两步得到 `score=None` 的新词条；`save_words` 做"读-追加-写"；`recognize_dir` 用信号量并发、`gather(return_exceptions=True)` 收集结果，失败图片打印后跳过，**每张图识别完立即落盘**；`recognize_images` 是入口，无产出返回 `None`。
 
 **`rank.py`**：`_score_batch` 把一批词条交给 `ranker` 打分，`_parse_score` 把分数夹到 1–10 整数；`score_items` 每轮重新 `shuffle` 后按 `BATCH_SIZE` 切组，所有轮次所有组一起入队，成功轮次求平均并 `round(..., 1)`，**一轮都没成功的词条保留原分数**（通常是 `None`，下次补打），且不修改入参；`rank_json` 只挑未打分词条请求并写回；`rank_words` 是对 `words.json` 的薄封装。
 
@@ -118,7 +117,7 @@ class WordItem(TypedDict):
 4. **同步阻塞调用进线程**：`md_to_pdf`、`image_to_base64` 都通过 `asyncio.to_thread` 执行，避免卡住事件循环。
 5. **路径沙箱**：所有手输路径都经 `ensure_in_workspace`，越界抛 `ValueError` 由上层提示；派生路径一律从 `infra.paths` 取，不在业务层拼字符串。
 6. **幂等优先**：打分跳过已有分数、故事名冲突自动追加序号，重复执行不覆盖也不重复付费。
-7. **两层容错**：任务级 `retry_failed`（整组请求失败重发）+ 对话级 `ask_json_with_retry`（条数/格式不合格重发），失败的词条保持未打分，下次自动补打。
+7. **两层容错、职责正交**：传输类故障交给 `AsyncOpenAI(max_retries=2)` 由 SDK 退避重试（不改对话、不重试 4xx）；模型已答但内容不合格由 `ask_json_with_retry` 在同一对话里追问（最多 3 次）。两者不叠加；内容 3 次仍不合格即放弃该组，相关词条保持未打分，下次自动补打。
 8. **单流程失败不退出**：`interact` 捕获异常打印后回到菜单，交互不中断。
 
 ## 5. 并发与容错参数
@@ -126,11 +125,11 @@ class WordItem(TypedDict):
 | 常量 | 位置 | 默认 | 作用 |
 | --- | --- | --- | --- |
 | `IMAGE_CONCURRENCY` | `flows/ocr.py` | 50 | 同时识别的图片数 |
-| `IMAGE_MAX_ATTEMPTS` | `flows/ocr.py` | 3 | 单张图片最大尝试次数（含首次） |
 | `BATCH_SIZE` | `flows/rank.py` | 25 | 一次打分请求的词条数 |
 | `ROUNDS` | `flows/rank.py` | 3 | 随机分组打分轮数，决定请求量与稳定性 |
 | `MAX_CONCURRENCY` | `flows/rank.py` | 50 | 同时进行的打分请求数 |
-| `MAX_ATTEMPTS` | `flows/rank.py` / `flows/dictation.py` | 3 | JSON 不合格或请求失败的最大尝试次数 |
+| `MAX_ATTEMPTS` | `flows/rank.py` / `flows/ocr.py` / `flows/dictation.py` | 3 | 模型返回内容不合格时同一对话追问的最大尝试次数（含首次） |
+| `max_retries` | `llm/client.py` | 2 | 传输类故障由 SDK 重试的次数（总尝试 3 次），含退避并遵循 `Retry-After` |
 | `STORY_CONCURRENCY` | `flows/story.py` | 5 | 同时生成的故事数上限；篇数超过它时 CLI / Web 入口先要求二次确认 |
 | `UNDERLINE_RATIO` / `MIN_UNDERLINE` | `flows/dictation.py` | 0.5 / 4 | 横线长度比例与最短长度 |
 | `max_tokens` / `model` | `llm/client.py` | 100000 / `deepseek-flash` | 模型输出上限与模型名 |
@@ -164,7 +163,7 @@ python src/scripts/smoke.py --strict-layers  # 依赖违规直接失败，提交
 
 1. `infra` / `core` / `llm` / `flows` 下所有模块加 `main-cli.py`、`main-web.py` 两个入口都能导入；
 2. 导入后没把 `pdfpecker` 拖进来（懒加载未被破坏）；
-3. 纯函数行为：`new_item` / `has_score` / `loads_object` / `render` / `add_blanks` / `retry_failed` / `select_items`；
+3. 纯函数行为：`new_item` / `has_score` / `loads_object` / `render` / `add_blanks` / `select_items`；
 4. 文件与词条库：`unique_path`、工作目录沙箱、`save/load` 往返、`find_latest_md`、`clear_scores`、空图片目录不发请求；
 5. 依赖方向：禁止反向依赖，`flows` 横向依赖必须在 `FLOWS_WHITELIST` 中。
 
@@ -195,7 +194,7 @@ python src/scripts/smoke.py --strict-layers  # 依赖违规直接失败，提交
 
 - 提示词写在 `llm/prompts.py`，JSON 契约与 `core/schema.py` 对齐；
 - 纯文本输出用 `ask_ai_notool`；需要结构化结果用 `ask_json_with_retry`（提供 `parse` 回调，让条数与字段校验统一）；
-- 批量并发时用 `Semaphore` 控并发 + `retry_failed` 控重试，别在业务里手写重试循环。
+- 批量并发用 `Semaphore` 控并发，用 `gather(..., return_exceptions=True)` 收集结果，别在业务里手写重试循环；传输故障交给 SDK（`max_retries=2`），内容不合格交给 `ask_json_with_retry`。
 
 **调整打分口径**
 

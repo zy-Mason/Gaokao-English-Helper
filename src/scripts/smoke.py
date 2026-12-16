@@ -125,7 +125,7 @@ def import_all() -> dict[str, types.ModuleType]:
 def check_pure(mods: dict[str, types.ModuleType]) -> None:
     """纯函数行为：无 IO、无网络，重构中最容易被静默改坏的部分。"""
     schema, render_mod = mods["schema"], mods["render"]
-    dictation_mod, retry = mods["dictation"], mods["retry"]
+    dictation_mod = mods["dictation"]
 
     item = schema.new_item("apple", "苹果")
     check("new_item 初始未打分", item[schema.SCORE_KEY] is None)
@@ -148,18 +148,6 @@ def check_pure(mods: dict[str, types.ModuleType]) -> None:
 
     blanked = dictation_mod.add_blanks("**Crowds jammed the entrance** to the door.")
     check("add_blanks 追加序号与横线", "1." in blanked and "__" in blanked, blanked[:60])
-
-    calls = {"a": 0, "b": 0}
-
-    async def run(key: str) -> str:
-        calls[key] += 1
-        if key == "b" and calls[key] < 2:
-            raise ValueError("模拟失败")
-        return key.upper()
-
-    result = asyncio.run(retry.retry_failed(["a", "b"], run, 3, label="测试"))
-    check_eq("retry_failed 返回全部成功项", sorted(r for _, r in result), ["A", "B"])
-    check_eq("retry_failed 只重试失败项", calls, {"a": 1, "b": 2})
 
     items = [{**schema.new_item(f"w{i}", f"词{i}"), schema.SCORE_KEY: float(i)}
              for i in range(1, 6)]

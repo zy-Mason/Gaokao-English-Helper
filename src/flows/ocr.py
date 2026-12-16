@@ -1,24 +1,23 @@
 # Copyright (C) 2026 Mason 朱懿
 """图片识别流程：图片 → 文字 → 词条 → 写入唯一词条库。
 
-dsocr 把图片转成文字，aijsoner 把文字转成词条 JSON，两步都是单次模型调用；
-process_images 把两步串成一条链，recognize_images 负责并发、重试与落盘。
+dsocr 把图片转成文字，aijsoner 把文字转成词条（内容不合格在同对话追问）；
+process_images 把两步串成一条链，recognize_images 负责并发与落盘。
 """
 import asyncio
 from typing import Any
 
-from core.schema import EN_KEY, ITEMS_KEY, ZH_KEY, WordItem, loads_object, new_item
+from core.schema import EN_KEY, ZH_KEY, WordItem, new_item
 from core.store import load_items, save_items
 from infra.io import find_images
 from infra.paths import images_dir, words_json_path
-from llm.client import ask_ai_notool, image_to_base64
+from llm.client import ask_ai_notool, ask_json_with_retry, image_to_base64
 from llm.prompts import jsoner, ocrer
-from llm.retry import retry_failed
 
 # 同时处理的图片数，避免一次性发出过多请求
 IMAGE_CONCURRENCY = 50
-# 单张图片识别的最大尝试次数（含首次），失败的图片会自动重试
-IMAGE_MAX_ATTEMPTS = 3
+# 模型返回不合格时同一对话内追问的最大尝试次数（含首次）
+MAX_ATTEMPTS = 3
 
 
 async def dsocr(image_path: str) -> str:
@@ -40,12 +39,24 @@ async def dsocr(image_path: str) -> str:
     return answer.content or ""
 
 
-async def aijsoner(text: str) -> str:
-    """返回一个字符串，为 {"items": [{"en", "zh"}, ...]} 的 JSON；结构定义见 core/schema.py"""
+def _to_words(items: list[dict[str, Any]]) -> list[WordItem]:
+    """把模型返回的 items 转成新词条；缺 en 或 zh 时抛 ValueError 触发同对话追问。"""
+    words: list[WordItem] = []
+    for index, item in enumerate(items, 1):
+        en = str(item.get(EN_KEY) or "").strip()
+        zh = str(item.get(ZH_KEY) or "").strip()
+        if not en or not zh:
+            raise ValueError(f"第 {index} 项缺少 en 或 zh")
+        words.append(new_item(en, zh))
+    return words
+
+
+async def aijsoner(text: str) -> list[WordItem]:
+    """把 OCR 文本转成新词条列表（score 为 None），结构见 core/schema.py"""
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": jsoner}, {"role": "user", "content": text}]
-    answer = await ask_ai_notool(messages, response_format="json_object", reasoning_effort="low")
-    return answer.content or ""
+    return await ask_json_with_retry(
+        messages, None, "词条整理", "en、zh", MAX_ATTEMPTS, parse=_to_words)
 
 
 async def process_images(picpath: str) -> list[WordItem]:
@@ -53,13 +64,8 @@ async def process_images(picpath: str) -> list[WordItem]:
     print(f"开始识别图片：{picpath}")
     raw_word: str = await dsocr(picpath)
     print(f"开始转为json：{picpath}")
-    json_word: str = await aijsoner(raw_word)
     # 新词条先标记为未打分（score 为 None），交给 flows.rank 统一打分，保持词条结构一致
-    json_words: list[WordItem] = [new_item(item[EN_KEY], item[ZH_KEY])
-                                  for item in loads_object(json_word)[ITEMS_KEY]]
-    # loads_object(json_word)[ITEMS_KEY] 是 json_word 的 items 键的值，是一个列表
-    # {"items": [{"en": "apple", "zh": "苹果"}, {"en": "banana", "zh": "香蕉"}]}
-
+    json_words: list[WordItem] = await aijsoner(raw_word)
     print(f"{picpath} 识别出 {len(json_words)} 条词条")
     return json_words
 
@@ -77,9 +83,10 @@ def save_words(json_words: list[WordItem], path: str) -> str:
 async def recognize_dir(image_dir: str, jsonpath: str) -> int:
     """识别单个图片文件夹里的全部图片，每张识别完立即追加写入 json。
 
-    单张图片失败会自动重试，最多 IMAGE_MAX_ATTEMPTS 次；仍失败的跳过，
-    不影响其它图片。save_words 是同步阻塞调用、中间没有 await，
-    事件循环不会在“读-追加-写”中间切换，写入天然串行，无需加锁。
+    每张图独立处理：传输故障由 SDK 重试（max_retries=2），内容不合格由
+    aijsoner 在同一对话里追问；最终失败的图片跳过并打印，不影响其它图片。
+    save_words 是同步阻塞调用、中间没有 await，事件循环不会在“读-追加-写”
+    中间切换，写入天然串行，无需加锁。
     :return: 本次写入的词条总数
     """
     piclist: list[str] = find_images(image_dir)  # 图片路径列表
@@ -97,13 +104,17 @@ async def recognize_dir(image_dir: str, jsonpath: str) -> int:
         print(f"[{index}/{total}] 已写入 {len(json_words)} 条词条：{jsonpath}")
         return len(json_words)
 
-    # 多张图片并发识别，识别完一张立即落盘；失败的收集后重试
-    successes = await retry_failed(
-        list(enumerate(piclist, 1)),
-        lambda task: recognize(*task),
-        IMAGE_MAX_ATTEMPTS, label="识别",
-        describe=lambda task: f"[{task[0]}/{total}] {task[1]}")
-    return sum(result for _, result in successes)
+    # 多张图片并发识别，识别完一张立即落盘；失败的图片跳过，不拖累其它图片
+    results = await asyncio.gather(
+        *(recognize(index, picpath) for index, picpath in enumerate(piclist, 1)),
+        return_exceptions=True)
+    saved = 0
+    for (index, picpath), result in zip(enumerate(piclist, 1), results):
+        if isinstance(result, BaseException):
+            print(f"[{index}/{total}] 图片识别失败，跳过：{picpath}：{result}")
+        else:
+            saved += result
+    return saved
 
 
 async def recognize_images() -> str | None:

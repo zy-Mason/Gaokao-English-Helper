@@ -10,7 +10,6 @@ from core.store import load_items, save_items
 from infra.paths import words_json_path
 from llm.client import ask_json_with_retry
 from llm.prompts import ranker
-from llm.retry import retry_failed
 
 # 每组词条数，一次问太多模型容易迷失
 BATCH_SIZE = 25
@@ -18,7 +17,7 @@ BATCH_SIZE = 25
 ROUNDS = 3
 # 同时进行的打分请求数，太高容易触发接口限流
 MAX_CONCURRENCY = 50
-# 模型返回条数不符时的最大尝试次数（含首次请求），避免无限重发
+# 模型返回不合格时同一对话内追问的最大尝试次数（含首次）
 MAX_ATTEMPTS = 3
 
 
@@ -54,8 +53,9 @@ async def score_items(items: list[WordItem]) -> list[WordItem]:
     随机分组、重复 ROUNDS 轮打分后取平均，返回带一位小数 score 的新列表。
     每轮把所有词条重新随机打乱后按 BATCH_SIZE 切组，所有组并发请求（受
     MAX_CONCURRENCY 限制），各轮分数求平均；不改动传入的列表。
-    请求本身出错的组会自动重试（最多 MAX_ATTEMPTS 次）；一轮都没成功的
-    词条保留原分数（通常仍是 None），下次运行会补打。
+    传输故障由 SDK 重试（max_retries=2），内容不合格由 ask_json_with_retry
+    在同一对话里追问（最多 MAX_ATTEMPTS 次）；仍失败的组跳过、该轮这些词条
+    不计分，保留原分数（通常仍是 None），下次运行会补打。
     """
     if not items:
         return []
@@ -72,21 +72,19 @@ async def score_items(items: list[WordItem]) -> list[WordItem]:
             groups.append((round_index, group_index, group_count,
                            order[start:start + BATCH_SIZE]))
 
-    async def run(round_index: int, group_index: int, group_count: int,
-                  group: list[int]) -> list[int]:
+    async def run(group: tuple[int, int, int, list[int]]) -> list[int]:
+        round_index, group_index, group_count, indices = group
         async with semaphore:
-            print(f"  第 {round_index} 轮 {group_index}/{group_count} 组（{len(group)} 个）……")
-            return await _score_batch([items[i] for i in group])
+            print(f"  第 {round_index} 轮 {group_index}/{group_count} 组（{len(indices)} 个）……")
+            return await _score_batch([items[i] for i in indices])
 
-    # 所有轮次、所有组一起入队，信号量控制实际并发数；失败的组重试，不拖累其它组
-    # run 接收一个 group 元组，内部解包后发起请求
-    async def run_one(group: tuple[int, int, int, list[int]]) -> list[int]:
-        return await run(*group)
-
-    successes = await retry_failed(
-        groups, run_one, MAX_ATTEMPTS, label="打分请求",
-        describe=lambda g: f"第 {g[0]} 轮 {g[1]}/{g[2]} 组")
-    for group, scores in successes:
+    # 所有轮次、所有组一起入队，信号量控制实际并发数；单组最终失败不拖累其它组
+    results = await asyncio.gather(
+        *(run(group) for group in groups), return_exceptions=True)
+    for group, scores in zip(groups, results):
+        if isinstance(scores, BaseException):
+            print(f"  打分请求失败，跳过：第 {group[0]} 轮 {group[1]}/{group[2]} 组：{scores}")
+            continue
         for i, score in zip(group[3], scores):
             totals[i] += score
             counts[i] += 1

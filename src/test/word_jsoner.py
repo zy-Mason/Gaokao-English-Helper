@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""手动调试：把一段 OCR 文本转成词条 JSON，验证 aijsoner 的输出格式。
+"""手动调试：把一段 OCR 文本转成词条列表，验证 aijsoner 的输出格式。
 
 需要环境变量 DEEPSEEK_API_KEY。运行：python src/test/word_jsoner.py
 """
