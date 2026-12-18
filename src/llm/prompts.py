@@ -144,3 +144,31 @@ anthropology / quartz / trapezoid / big / interesting
 
 ocrer = "用户会上传图片，你的任务是识别图片中的文字并返回。请只返回识别出的文字内容，不要输出其他任何文字。忽略手写内容。忽略页码。"
 
+# 可配置提示词的名称与内置文本；_story_maker_source 是历史保留版本，不暴露
+PROMPT_DEFAULTS: dict[str, str] = {
+    "ocrer": ocrer,
+    "jsoner": jsoner,
+    "ranker": ranker,
+    "translator": translator,
+    "story_maker": story_maker,
+}
+_ACTIVE_PROMPTS: dict[str, str] = dict(PROMPT_DEFAULTS)
+
+
+def configure_prompts(overrides: dict[str, str]) -> None:
+    """按名称重置并应用提示词覆盖：每个键独立判断，空串或缺失使用内置文本。
+
+    未知键抛 ValueError；每次调用先回到内置文本，避免上一次配置的覆盖残留。
+    """
+    unknown = sorted(set(overrides) - set(PROMPT_DEFAULTS))
+    if unknown:
+        raise ValueError(f"未知的提示词名称：{'、'.join(unknown)}")
+    for name, builtin in PROMPT_DEFAULTS.items():
+        value = overrides.get(name, "")
+        _ACTIVE_PROMPTS[name] = builtin if not value.strip() else value
+
+
+def get_prompt(name: str) -> str:
+    """返回当前生效的提示词文本；未知名称抛 KeyError。"""
+    return _ACTIVE_PROMPTS[name]
+

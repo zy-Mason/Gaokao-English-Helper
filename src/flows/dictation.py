@@ -9,7 +9,7 @@ from typing import Any
 from ..core.schema import EN_KEY, ZH_KEY
 from ..infra.io import get_file_object
 from ..infra.pdf import md_to_pdf
-from ..llm.prompts import translator
+from ..llm.prompts import get_prompt
 
 from .json_retry import ask_json_with_retry
 
@@ -85,7 +85,7 @@ async def _translate(phrases: list[str]) -> dict[str, str]:
     """
     payload: list[dict[str, str]] = [{EN_KEY: phrase} for phrase in phrases]
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": translator},
+        {"role": "system", "content": get_prompt("translator")},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
     ]
     return await ask_json_with_retry(

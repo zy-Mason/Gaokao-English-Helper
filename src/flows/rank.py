@@ -8,7 +8,7 @@ from typing import Any, cast
 from ..core.schema import EN_KEY, SCORE_KEY, ZH_KEY, WordItem, has_score
 from ..core.store import load_items, save_items
 from ..infra.paths import words_json_path
-from ..llm.prompts import ranker
+from ..llm.prompts import get_prompt
 
 from .json_retry import ask_json_with_retry
 
@@ -40,7 +40,7 @@ async def _score_batch(batch: list[WordItem]) -> list[int]:
     payload: list[dict[str, str]] = [
         {EN_KEY: item[EN_KEY], ZH_KEY: item[ZH_KEY]} for item in batch]
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": ranker},
+        {"role": "system", "content": get_prompt("ranker")},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
     ]
     return await ask_json_with_retry(

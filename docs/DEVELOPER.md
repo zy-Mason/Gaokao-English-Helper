@@ -26,6 +26,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 - 该规则由 `src/scripts/smoke.py` 用 AST 扫描全部 import 强制执行，加 `--strict-layers` 时违规直接判定失败。
 - `core` 不碰文件系统，`select` / `render` / `schema` 是纯逻辑；所有路径都由调用方传入或从 `infra.paths` 取。
 - **导入一律用相对导入**：`src` 是唯一的包根（`src/__init__.py`），同层用 `.schema`、跨包用 `..core.schema`（入口在包根，用 `.core.store`）；不写 `sys.path` 补丁，也不用 `core.x` 这类顶层绝对名，避免依赖启动目录或与第三方包重名。
+- **入口两段式检查**：`main_cli.py` / `main_web.py` 只在作为 `__main__` 运行时、且在任何会导入第三方依赖的业务 import 之前调用 `infra.preflight.run_dependency_check("cli" | "web")`，只检查第三方依赖（依赖缺失时也能给出可读提示）；被 `smoke.py` 导入时不触发。Key 与配置依赖工作目录，在选定工作目录后由 `infra.config.check_workspace_config` 完成，通过后入口调用 `llm.client.configure` 与 `llm.prompts.configure_prompts` 应用生效配置。
 
 ## 2. 模块职责
 
@@ -33,13 +34,14 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 
 | 函数                  | 职责                                               |
 | ------------------- | ------------------------------------------------ |
-| `MENU` / `CHOICES`  | 菜单文案与合法编号，**两处必须同步**；新增选项两处都要改                   |
+| `MENU` / `CHOICES`  | 菜单文案与合法编号（含选项 10 生成配置模板），**两处必须同步**；新增选项两处都要改                   |
 | `read_choice`       | NFKC 归一化输入（全角 `９` → `9`）                         |
 | `ask_md_path`       | 询问 md 路径，回车则用 `find_latest_md()` 的默认值，并做工作目录沙箱校验 |
+| `create_config_template` | 选项 10：调用 `infra.config.create_template(workspace_dir())`，报告模板路径；上层已有配置时打印“新模板优先生效”提示；已存在时打印拒绝原因 |
 | `run_full_pipeline` | 完整流程：识别无产出则提前结束 → 打分 → 询问取词数与故事数 → 生成并转 PDF      |
 | `run_choice`        | 单个选项的分发；每个分支只做"取输入 + 调用一个 flow 入口"               |
-| `ask_workspace`     | 设置工作目录并创建 `data/`、`output/`；`images/` 必须已存在      |
-| `interact`          | 主循环：先确认工作目录，之后每个流程执行完都回到菜单；单流程异常只打印并继续           |
+| `ask_workspace`     | 校验并设置工作目录、创建 `data/`、`output/`；`images/` 必须已存在      |
+| `interact`          | 先确认工作目录 → `check_workspace_config` 校验配置与 Key → 失败打印原因与 `guide_text` 并 `SystemExit(1)`；通过后 `_apply_settings` 应用到 llm 客户端与提示词，之后每个流程执行完都回到菜单，单流程异常只打印并继续 |
 
 `__main__` 中只有一个 `asyncio.run(interact())`：整个进程共用一个事件循环，`AsyncOpenAI` 客户端的连接池才能跨流程复用。
 
@@ -55,22 +57,26 @@ NiceGUI 页面入口，和 `main_cli.py` 共用同一套 flows，不重复实现
 | `WebUI._notify`                 | 包一层 `ui.notify`，页面已关闭（无 slot 上下文）时抛的 `RuntimeError` 直接吞掉，避免未捕获异常刷服务端日志                                             |
 | `WebUI.refresh_status`          | 刷新工作目录、词条统计与最新故事；它跑在页面构建路径上，所以 `load_items` 抛的 `ValueError` 只降级成一行提示，不抛出去（否则整页 500 打不开）                            |
 | `WebUI._flush_log`              | `ui.timer(0.5)` 按序号把新日志推给页面，多个标签页各自维护进度；同时把进程级 `_RUNNING` 同步到本页状态，别的标签页发起流程时本页也能看到“正在运行”                           |
-| `WebUI.on_set_workspace`        | 设置工作目录；`_RUNNING` 非空时拒绝切换，避免正在跑的流程把产物写到新目录                                                                         |
+| `WebUI.on_set_workspace` / `_validate_candidate` | 校验异步执行（`asyncio.to_thread`）：先 `validate_workspace` 校验目录，再 `check_workspace_config` 查找配置并联网校验 Key；全部通过后才 `prepare_workspace` 设置全局工作目录并应用配置。校验期间禁用设置与模板按钮；`_RUNNING` 非空拒绝切换，等待网络返回后会再次检查 `_RUNNING` 防止校验期间有流程启动 |
+| `WebUI._show_config_error`      | 校验失败弹出 `ui.dialog`：显示错误原因与 `guide_text`，按钮为“取消”和异步“重新校验”；重新校验使用同一候选目录重新读取磁盘配置并联网校验，失败则刷新弹窗内容，通过后按成功分支应用工作目录 |
+| `WebUI.on_create_template`      | 当前工作目录按钮：写入 `geh_settings.json` 模板；已存在时通知拒绝原因；上层已有配置时仍生成并提示新模板优先生效 |
 | `WebUI._confirm_story_count`    | 篇数不超过 `STORY_CONCURRENCY` 直接执行；超过时弹 `ui.dialog` 确认，点“确定”才真正 `start_flow`                                           |
 | 按钮回调                            | 只做“读输入 + `_positive_int` / `_resolve_md` 校验 + 调用 flow 入口”，与 `run_choice` 的分工一致；`_resolve_md` 依次校验沙箱、`.md` 扩展名与文件存在 |
 
 `ui.run` 固定 `reload=False`：入口里持有全局日志、工作目录与 `AsyncOpenAI` 单例，热重载会把它们放进子进程而失效。工作目录仍是进程级状态，Web 服务同时只服务一个工作目录。  
-运行中（`_RUNNING` 非空）`on_set_workspace` 直接拒绝切换；空闲时切换只刷新当前页，其它已打开标签页的路径显示要等它下一次刷新（流程结束或重开页面）才更新。  
+运行中（`_RUNNING` 非空）`on_set_workspace` 直接拒绝切换；空闲时切换只刷新当前页，其它已打开标签页的路径显示要等它下一次刷新（流程结束或重开页面）才更新。校验失败不会切换工作目录，弹窗中修改配置文件后点“重新校验”即可原地重试。  
 关掉浏览器标签页不会中断正在跑的流程：`_execute` 的收尾先复位 `_RUNNING` 与日志，UI 更新失败被吞掉，下一个流程照样能启动。
 
 ### 2.3 `infra/`（基础设施）
 
 | 模块         | 关键点                                                                                                                                                                                                                                                   |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `paths.py` | 模块级 `_WORKSPACE` 保存当前工作目录，**全进程唯一**；`set_workspace` 校验目录存在且含 `images/`；`words_json_path()` 等派生路径必须在 `set_workspace` 之后调用，不能存成常量；`is_in_workspace` 用 `normcase` 前缀比较（Windows 大小写不敏感）；`ensure_in_workspace` 越界抛 `ValueError`                            |
+| `paths.py` | 模块级 `_WORKSPACE` 保存当前工作目录，**全进程唯一**；`validate_workspace` 只校验目录存在且含 `images/` 并返回绝对路径（不改全局状态，Web 校验配置时先调用），`set_workspace` 在它之上写 `_WORKSPACE`，`prepare_workspace` 再创建 `data/`、`output/`；`words_json_path()` 等派生路径必须在 `set_workspace` 之后调用，不能存成常量；`is_in_workspace` 用 `normcase` 前缀比较（Windows 大小写不敏感）；`ensure_in_workspace` 越界抛 `ValueError` |
 | `io.py`    | `get_file_object` 自动建目录与空文件（默认追加模式）；`find_images` 只看一层、按后缀白名单过滤；`find_latest_md` 递归扫描、默认排除文件名含 `_dictation` 的产物、按 `(mtime, path)` 取最大以保证结果稳定；`unique_path` 冲突时追加 `_2`、`_3`                                                                            |
 | `pdf.py`   | `md_to_pdf` 先做沙箱校验，再 `import pdfpecker`（**函数内懒加载**），用字体栈 `cjk_style_sheet` 让正文与 code/pre 都能命中中文字体；输出与源 md 同目录同名                                                                                                                                       |
 | `cli.py`   | `normalize_digits`（NFKC + strip）、`ask_positive_int` 循环校验、`ask_yes_no`（只认 y / yes / 是，回车算否）、`ask_word_num` / `ask_story_count(limit)` 语义化封装；篇数超过 `limit` 时用 `ask_yes_no` 二次确认，拒绝则重新输入（`limit` 由 `main_cli.py` 传 `STORY_CONCURRENCY`，infra 不反向依赖 flows） |
+| `preflight.py` | 启动期依赖检查，仅用标准库（不 import 内部模块）：`check_dependencies(modules)` 实际逐个 `import` 检查依赖是否可导入（能发现缺失的传递依赖）；`run_dependency_check(entry)` 按入口依赖集（CLI：openai、pdfpecker；Web 另加 nicegui）检查，失败打印原因并 `SystemExit(1)`，不做任何网络请求 |
+| `config.py` | 配置文件模式，仅用标准库：`CONFIG_FILENAME = "geh_settings.json"`；`discover_config` 从工作目录逐级向上找到第一个文件即停止；`load_config` 拒绝未知顶层字段/未知 `prompts` 键/错误类型并报告语法错误行列；`resolve_settings` 合并空值与环境变量：`api_key` 空串回退 `DEEPSEEK_API_KEY`，`base_url`/`model` 空串用内置值，`prompts` 五个键各自独立、空白串不覆盖；`create_template` 在指定工作目录根写模板（不写 `version`），已存在拒绝覆盖，上层有配置时仍写入并返回上层路径；`check_api_key` 用 `urllib` 请求 `<base_url>models`，区分 `ok`/`missing`/`invalid`/`insufficient`/`http_error`/`network`（401/403 判无效、402 判余额不足、非 200 判服务异常、连接/超时判网络不可用）；`check_workspace_config` 在扫描不到配置且结果为 `missing` 或 `invalid` 时自动在工作目录根创建模板，已有配置或其他失败类型不创建；`guide_text` 生成统一中文引导 |
 
 ### 2.4 `core/`（领域层，无 IO）
 
@@ -87,8 +93,8 @@ NiceGUI 页面入口，和 `main_cli.py` 共用同一套 flows，不重复实现
 
 | 模块           | 关键点                                                                                                                                                                                                                                                                                                                                                                            |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `client.py`  | `_client` 模块级单例 `AsyncOpenAI`（`base_url=https://api.deepseek.com/`，key 取 `DEEPSEEK_API_KEY`，`max_retries=2` 让 SDK 退避重试传输类故障：断连/超时/408/409/429/5xx，总尝试 3 次，不重试 4xx）；`ask_ai_notool` 固定模型 `deepseek-flash`、`stream=False`、`max_tokens=100000`、`tool_choice="none"`、`extra_body={"thinking": {"type": "enabled"}}`，`reasoning_effort` 由调用方给（默认 `high`，故事用 `max`，OCR/打分/翻译用 `low`） |
-| `prompts.py` | `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker` 五个提示词；`_story_maker_source` 是保留的旧版，不对外使用；提示词里的 JSON 结构说明**必须与 `core/schema.py` 人工同步**                                                                                                                                                                                                                                     |
+| `client.py`  | 模块级生效配置 `_API_KEY` / `_BASE_URL` / `_MODEL`（初值取 `DEEPSEEK_API_KEY`、`https://api.deepseek.com/`、`deepseek-flash`，与 `infra/config.py` 同步）与 `_client` 单例 `AsyncOpenAI`（`max_retries=2` 让 SDK 退避重试传输类故障：断连/超时/408/409/429/5xx，总尝试 3 次，不重试 4xx）；`configure(api_key, base_url, model)` 更新配置并在变化时丢弃旧客户端；`ask_ai_notool` 使用 `_MODEL`、`stream=False`、`max_tokens=100000`、`tool_choice="none"`、`extra_body={"thinking": {"type": "enabled"}}`，`reasoning_effort` 由调用方给（默认 `high`，故事用 `max`，OCR/打分/翻译用 `low`） |
+| `prompts.py` | 五个内置提示词 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker` 与 `PROMPT_DEFAULTS` 注册表；`_story_maker_source` 是保留的旧版，不对外使用；`configure_prompts(overrides)` 每次先回内置文本再按 key 独立应用非空覆盖（空白串/缺失不覆盖），未知键抛 `ValueError`；`get_prompt(name)` 返回当前生效文本，flows 在调用时读取；提示词里的 JSON 结构说明**必须与 `core/schema.py` 人工同步** |
 
 ### 2.6 `flows/`（业务流程层）
 
@@ -115,9 +121,13 @@ class WordItem(TypedDict):
 
 修改字段时必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 里各提示词的 JSON 结构说明 → `scripts/smoke.py` 的纯函数断言。
 
+### 3.2 配置文件契约
+
+`geh_settings.json` 允许的字段只有 `api_key`、`base_url`、`model`、`prompts`，不写 `version`。`prompts` 只允许 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker` 五个键；任意层级的未知字段、类型错误都会在读取时抛 `ConfigError`。空字符串语义：`api_key` 空串时读取 `DEEPSEEK_API_KEY`；`base_url`、`model` 空串使用内置值；`prompts` 某键为空串或纯空白时不覆盖该项，非空值按原文使用。模板由 `infra.config.build_template()` 统一生成，字段顺序固定为 `api_key`、`base_url`、`model`、`prompts`。
+
 ## 4. 关键设计决策
 
-1. **pdfpecker 懒加载**：只有真正转 PDF 才导入，导入全部业务模块不会拖入重量级依赖；`smoke.py` 专门断言 `"pdfpecker" not in sys.modules`，防止有人把 import 挪回顶层。
+1. **pdfpecker 懒加载**：业务模块导入时不加载，只有入口启动预检校验依赖或真正转 PDF 时才导入；`smoke.py` 专门断言导入全部模块后 `"pdfpecker" not in sys.modules`，防止有人把 import 挪回顶层。
 2. **单事件循环 + 客户端单例**：避免 `AsyncOpenAI` 连接池被反复重建，所有 `asyncio.run` 只在 `__main__` 出现一次。
 3. **识别落盘不加锁**：`save_words` 的"读-追加-写"中间没有 `await`，在单个事件循环内不会被其他协程打断；若将来改成多线程或多进程写入，必须自行加锁串行化。
 4. **同步阻塞调用进线程**：`md_to_pdf`、`image_to_base64` 都通过 `asyncio.to_thread` 执行，避免卡住事件循环。
@@ -138,7 +148,7 @@ class WordItem(TypedDict):
 | `max_retries`                       | `llm/client.py`                                         | 2                         | 传输类故障由 SDK 重试的次数（总尝试 3 次），含退避并遵循 `Retry-After` |
 | `STORY_CONCURRENCY`                 | `flows/story.py`                                        | 5                         | 同时生成的故事数上限；篇数超过它时 CLI / Web 入口先要求二次确认          |
 | `UNDERLINE_RATIO` / `MIN_UNDERLINE` | `flows/dictation.py`                                    | 0.5 / 4                   | 横线长度比例与最短长度                                    |
-| `max_tokens` / `model`              | `llm/client.py`                                         | 100000 / `deepseek-flash` | 模型输出上限与模型名                                     |
+| `max_tokens` / `model`              | `llm/client.py`                                         | 100000 / `deepseek-flash` | 模型输出上限与模型名（模型名可由配置覆盖）                     |
 
 遇到接口限流（429）时优先调小三个并发常量；提高 `ROUNDS` 会线性增加打分成本，但能压低单轮噪声。
 
@@ -168,8 +178,8 @@ python -m src.scripts.smoke --strict-layers  # 依赖违规直接失败，提交
 
 1. `infra` / `core` / `llm` / `flows` 下所有模块加 `src.main_cli`、`src.main_web` 两个入口都能导入；
 2. 导入后没把 `pdfpecker` 拖进来（懒加载未被破坏）；
-3. 纯函数行为：`new_item` / `has_score` / `loads_object` / `render` / `add_blanks` / `select_items`；
-4. 文件与词条库：`unique_path`、工作目录沙箱、`save/load` 往返、`find_latest_md`、`clear_scores`、空图片目录不发请求；
+3. 纯函数行为：`new_item` / `has_score` / `loads_object` / `render` / `add_blanks` / `select_items` / `preflight` 依赖检查 / `prompts` 独立覆盖；
+4. 文件与词条库/配置：`unique_path`、工作目录沙箱、`save/load` 往返、`find_latest_md`、`clear_scores`、空图片目录不发请求、`config` 的向上查找、模板字段、未知字段报错、空值合并与 Key 本地判定（不发起网络请求）；
 5. 依赖方向：禁止反向依赖，`flows` 横向依赖必须在 `FLOWS_WHITELIST` 中。
 
 注意 `smoke.py` 只覆盖纯函数与基础设施，涉及模型的链路仍需手动验证。

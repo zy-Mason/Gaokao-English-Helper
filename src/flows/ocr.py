@@ -12,7 +12,7 @@ from ..core.store import load_items, save_items
 from ..infra.io import find_images
 from ..infra.paths import images_dir, words_json_path
 from ..llm.client import ask_ai_notool, image_to_base64
-from ..llm.prompts import jsoner, ocrer
+from ..llm.prompts import get_prompt
 
 from .json_retry import ask_json_with_retry
 
@@ -27,7 +27,7 @@ async def dsocr(image_path: str) -> str:
     # 读图是同步 IO，放线程里避免阻塞事件循环
     b64 = await asyncio.to_thread(image_to_base64, image_path)
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": ocrer},
+        {"role": "system", "content": get_prompt("ocrer")},
         {"role": "user",
         "content": [
             {"type": "text", "text": "这张图片里有什么？"},
@@ -56,7 +56,8 @@ def _to_words(items: list[dict[str, Any]]) -> list[WordItem]:
 async def aijsoner(text: str) -> list[WordItem]:
     """把 OCR 文本转成新词条列表（score 为 None），结构见 core/schema.py"""
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": jsoner}, {"role": "user", "content": text}]
+        {"role": "system", "content": get_prompt("jsoner")},
+        {"role": "user", "content": text}]
     return await ask_json_with_retry(
         messages, None, "词条整理", "en、zh", MAX_ATTEMPTS, parse=_to_words)
 

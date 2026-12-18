@@ -11,7 +11,7 @@ from ..infra.io import get_file_object, unique_path
 from ..infra.paths import output_dir
 from ..infra.pdf import md_to_pdf
 from ..llm.client import ask_ai_notool
-from ..llm.prompts import story_maker
+from ..llm.prompts import get_prompt
 
 from .rank import rank_words
 
@@ -29,7 +29,7 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
     # 渲染成扁平文本，交给模型写故事
     text = render({ITEMS_KEY: top_items})
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": story_maker},
+        {"role": "system", "content": get_prompt("story_maker")},
         {"role": "user", "content": text},
     ]
     print("正在让模型写故事……")

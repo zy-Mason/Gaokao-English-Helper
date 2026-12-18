@@ -5,16 +5,26 @@ import asyncio
 if __package__ in {None, ""}:
     raise SystemExit("请在仓库根目录用模块方式启动：python -m src.main_cli")
 
+# 依赖预检必须在业务导入之前执行：业务模块顶层会导入 openai，依赖缺失时那里只会抛
+# 原始 ImportError；只在作为入口运行时执行，被 smoke 导入时不触发
+if __name__ == "__main__":
+    from .infra.preflight import run_dependency_check
+    run_dependency_check("cli")
+
 from .core.store import clear_scores
 from .flows.dictation import dictation, dictation_zh
 from .flows.ocr import recognize_images
 from .flows.rank import rank_words
 from .flows.story import STORY_CONCURRENCY, story_to_pdf
 from .infra.cli import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
+from .infra.config import (ConfigError, Settings, check_workspace_config,
+                           create_template, guide_text)
 from .infra.io import find_latest_md
 from .infra.paths import (data_dir, ensure_in_workspace, output_dir,
                           prepare_workspace, words_json_path, workspace_dir)
 from .infra.pdf import md_to_pdf
+from .llm.client import configure as configure_client
+from .llm.prompts import configure_prompts
 
 MENU: str = """请选择要执行的流程：
   1. 识别 images 目录为 JSON（写入 data/json/words.json）
@@ -26,10 +36,11 @@ MENU: str = """请选择要执行的流程：
   7. 把指定 md 转成同目录 PDF
   8. 生成中文默写版（译文+横线）并转 PDF
   9. 按分数概率写故事并转 PDF（前 x 个中抽 y 个，可并发生成 n 个）
+  10. 生成配置文件模板（工作目录下 geh_settings.json）
   0. 退出"""
 
 # 菜单可选编号，必须与 MENU 保持一致；输入会先归一化，全角的 ９ 也算 9
-CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"}
+CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
 
 
 def read_choice() -> str:
@@ -68,6 +79,27 @@ async def run_full_pipeline() -> None:
         return
     await rank_words()
     await story_to_pdf(ask_word_num(), count=ask_story_count(STORY_CONCURRENCY))
+
+
+def _apply_settings(settings: Settings) -> None:
+    """把校验通过的配置应用到模型客户端与提示词。"""
+    configure_client(settings.api_key, settings.base_url, settings.model)
+    configure_prompts(settings.prompts)
+
+
+def create_config_template() -> None:
+    """在工作目录根生成 geh_settings.json 模板；已存在时拒绝覆盖并打印原因。"""
+    try:
+        template_path, upper = create_template(workspace_dir())
+    except ConfigError as exc:
+        print(exc)
+        return
+    print(f"配置文件模板已生成：{template_path}")
+    print("模板已填入 base_url 与 model；api_key 与各提示词为空字符串。")
+    if upper:
+        print(f"提示：上层已存在配置文件 {upper}；扫描从工作目录开始命中即停，"
+              f"之后优先生效的是新建模板：{template_path}")
+    print("修改配置文件后重启程序生效。")
 
 
 async def run_choice(choice: str) -> None:
@@ -111,6 +143,8 @@ async def run_choice(choice: str) -> None:
         pool_num = ask_positive_int("请输入候选词条数量 x（从分数最高的前 x 个里抽）：")
         word_num = ask_positive_int("请输入要抽取的单词数量 y：")
         await story_to_pdf(word_num, pool_num, count=ask_story_count(STORY_CONCURRENCY))
+    elif choice == "10":
+        create_config_template()
 
 
 def ask_workspace() -> str:
@@ -140,7 +174,18 @@ async def interact() -> None:
     保证 AsyncOpenAI 客户端的连接池跨流程复用，不会反复重建。
     """
     # 工作目录决定 data/output 的位置，必须在执行任何流程前设定
-    ask_workspace()
+    workspace = ask_workspace()
+    result = check_workspace_config(workspace)
+    if not result.ok:
+        print(f"配置校验未通过：{result.error}")
+        print(guide_text(result))
+        raise SystemExit(1)
+    if result.settings is None:
+        print("配置校验未通过：没有得到生效配置")
+        raise SystemExit(1)
+    _apply_settings(result.settings)
+    config_desc = result.settings.path or "未找到 geh_settings.json，使用内置配置与环境变量"
+    print(f"当前配置：{config_desc}")
     while True:
         print(MENU)
         choice = read_choice()

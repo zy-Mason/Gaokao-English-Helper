@@ -160,6 +160,21 @@ def check_pure(mods: dict[str, types.ModuleType]) -> None:
     check("select_items 概率抽样数量正确", len(sampled) == 2)
     check("select_items 结果按分数降序", scores == sorted(scores, reverse=True))
 
+    preflight = mods["preflight"]
+    check("preflight 依赖检查通过", preflight.check_dependencies(("json",)) == [])
+    missing = preflight.check_dependencies(("__no_such_module__",))
+    check("preflight 识别缺失依赖", len(missing) == 1 and "未安装" in missing[0])
+
+    prompts_mod = mods["prompts"]
+    prompts_mod.configure_prompts({"story_maker": "自定义故事提示词"})
+    check("prompts 按 key 独立覆盖",
+          prompts_mod.get_prompt("story_maker") == "自定义故事提示词")
+    check("prompts 未覆盖项保持内置",
+          prompts_mod.get_prompt("ranker") == prompts_mod.PROMPT_DEFAULTS["ranker"])
+    prompts_mod.configure_prompts({"story_maker": "  "})
+    check("prompts 空白不覆盖",
+          prompts_mod.get_prompt("story_maker") == prompts_mod.PROMPT_DEFAULTS["story_maker"])
+
 
 def check_io(mods: dict[str, types.ModuleType]) -> None:
     """文件、沙箱与词条库读写，全部在临时目录内完成。"""
@@ -210,6 +225,76 @@ def check_io(mods: dict[str, types.ModuleType]) -> None:
         # flows 编排：images 为空时应直接返回 None，不发任何模型请求
         check("recognize_images 空目录返回 None",
               asyncio.run(mods["ocr"].recognize_images()) is None)
+
+    config = mods["config"]
+    old_env = os.environ.get("DEEPSEEK_API_KEY")
+    try:
+        os.environ.pop("DEEPSEEK_API_KEY", None)
+        with tempfile.TemporaryDirectory() as cfg_tmp:
+            ws = os.path.join(cfg_tmp, "notes")
+            os.makedirs(ws)
+            path, upper = config.create_template(ws)
+            check_eq("模板写入工作目录根", os.path.basename(path),
+                     config.CONFIG_FILENAME)
+            check("工作目录无上层配置时无提示", upper is None)
+            data = config.load_config(path)
+            check("模板字段与约定一致",
+                  sorted(data) == sorted(config.TOP_LEVEL_KEYS)
+                  and data["base_url"] == config.DEFAULT_BASE_URL
+                  and data["model"] == config.DEFAULT_MODEL
+                  and data["api_key"] == ""
+                  and sorted(data["prompts"]) == sorted(config.PROMPT_KEYS)
+                  and all(v == "" for v in data["prompts"].values()))
+            try:
+                config.create_template(ws)
+                check("已有配置文件时拒绝覆盖模板", False)
+            except config.ConfigError:
+                check("已有配置文件时拒绝覆盖模板", True)
+
+            os.environ[config.API_KEY_ENV] = "sk-env"
+            raw = {"api_key": "", "base_url": "https://example.com/api",
+                   "model": "", "prompts": {"story_maker": "自定义故事",
+                                            "ranker": "", "jsoner": "   "}}
+            settings = config.resolve_settings(path, raw)
+            check("api_key 为空回退环境变量", settings.api_key == "sk-env")
+            check("base_url 规范化且 model 为空取内置值",
+                  settings.base_url == "https://example.com/api/"
+                  and settings.model == config.DEFAULT_MODEL)
+            check("提示词按 key 独立覆盖",
+                  settings.prompts == {"story_maker": "自定义故事"})
+            raw_key = {**raw, "api_key": "sk-file"}
+            check("配置 api_key 非空优先于环境变量",
+                  config.resolve_settings(path, raw_key).api_key == "sk-file")
+
+            bad = os.path.join(cfg_tmp, "bad.json")
+            with open(bad, "w", encoding="utf-8") as handle:
+                handle.write('{"unknown": 1}')
+            try:
+                config.load_config(bad)
+                check("未知字段抛 ConfigError", False)
+            except config.ConfigError:
+                check("未知字段抛 ConfigError", True)
+
+            parent_dir = os.path.join(cfg_tmp, "parent")
+            child_dir = os.path.join(parent_dir, "child")
+            os.makedirs(child_dir)
+            parent_cfg = os.path.join(parent_dir, config.CONFIG_FILENAME)
+            with open(parent_cfg, "w", encoding="utf-8") as handle:
+                handle.write('{"api_key": "sk-parent"}')
+            check_eq("向上查找命中最近的配置",
+                     config.discover_config(child_dir), parent_cfg)
+            _, upper = config.create_template(child_dir)
+            check_eq("上层有配置时生成模板并返回提示路径", upper, parent_cfg)
+
+            found_missing = config.check_api_key(config.DEFAULT_BASE_URL, "")
+            check("空 Key 判定为缺失", found_missing.kind == "missing")
+            found_invalid = config.check_api_key(config.DEFAULT_BASE_URL, "sk-a b")
+            check("含空白 Key 判定为无效", found_invalid.kind == "invalid")
+    finally:
+        if old_env is None:
+            os.environ.pop(config.API_KEY_ENV, None)
+        else:
+            os.environ[config.API_KEY_ENV] = old_env
 
 
 def resolve_module(current: str, level: int, module: str | None) -> str:

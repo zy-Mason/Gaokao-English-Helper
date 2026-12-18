@@ -6,7 +6,20 @@ from typing import Any
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessage
 
+# 与 infra/config.py 的初始值保持一致；入口加载配置后通过 configure 覆盖
+_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
+_BASE_URL = "https://api.deepseek.com/"
+_MODEL = "deepseek-flash"
 _client: AsyncOpenAI | None = None
+
+
+def configure(api_key: str, base_url: str, model: str) -> None:
+    """应用生效配置；值变化时丢弃旧客户端，下次调用按新配置重建连接池。"""
+    global _API_KEY, _BASE_URL, _MODEL, _client
+    if (api_key, base_url, model) == (_API_KEY, _BASE_URL, _MODEL):
+        return
+    _API_KEY, _BASE_URL, _MODEL = api_key, base_url, model
+    _client = None
 
 
 def _get_client() -> AsyncOpenAI:
@@ -15,8 +28,8 @@ def _get_client() -> AsyncOpenAI:
     if _client is None:
         # 传输类故障（断连、超时、408/409/429/5xx）由 SDK 退避重试 2 次（共 3 次尝试）
         _client = AsyncOpenAI(
-            api_key=os.getenv('DEEPSEEK_API_KEY'),
-            base_url="https://api.deepseek.com/",
+            api_key=_API_KEY,
+            base_url=_BASE_URL,
             max_retries=2,
         )
     # noinspection bad-return
@@ -34,7 +47,7 @@ async def ask_ai_notool(messages: list[dict[str, Any]],
     """
     client = _get_client()
     response = await client.chat.completions.create(
-        model="deepseek-flash",
+        model=_MODEL,
         messages=messages,  # type: ignore[arg-type]
         stream=False,
         reasoning_effort=reasoning_effort,  # type: ignore[arg-type]

@@ -6,18 +6,23 @@ import os
 _WORKSPACE = ""
 
 
-def set_workspace(path: str) -> str:
-    """设置工作目录并返回其绝对路径；目录不存在或缺 images 文件夹时抛异常，由调用方提示重输。
+def validate_workspace(path: str) -> str:
+    """校验工作目录存在且含 images 文件夹，返回其绝对路径；不修改全局状态。
 
     data、output 不要求预先存在，运行时由调用方创建。
-    :return: 绝对路径字符串
     """
-    global _WORKSPACE
     abs_path = os.path.abspath(path)
     if not os.path.isdir(abs_path):
         raise NotADirectoryError(f"目录不存在：{abs_path}")
     if not os.path.isdir(os.path.join(abs_path, "images")):
         raise FileNotFoundError(f"工作目录下没有 images 文件夹：{abs_path}，请先创建 images 文件夹")
+    return abs_path
+
+
+def set_workspace(path: str) -> str:
+    """校验并设置工作目录，返回其绝对路径；校验失败抛异常由调用方提示重输。"""
+    global _WORKSPACE
+    abs_path = validate_workspace(path)
     _WORKSPACE = abs_path
     return abs_path
 

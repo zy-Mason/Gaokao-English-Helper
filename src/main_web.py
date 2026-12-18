@@ -1,9 +1,9 @@
 # Copyright (C) 2026 Mason 朱懿
 """Web 入口：用 NiceGUI 把 flows 层的流程包装成网页界面，与 main_cli.py 共用同一套业务代码。
 
-启动（在 src 目录下）：
+启动（在仓库根目录）：
     $env:DEEPSEEK_API_KEY = "sk-xxxx"
-    python main_web.py
+    python -m src.main_web
 然后浏览器打开 http://127.0.0.1:8080 。
 
 工作目录是进程级状态（见 infra/paths.py），所以一个服务进程同时只处理一个工作目录；
@@ -15,11 +15,17 @@ import sys
 import threading
 import traceback
 from collections import deque
-from typing import Awaitable, Callable, TextIO
+from typing import Any, Awaitable, Callable, TextIO
 
 # 相对导入要求本文件作为 src 包的子模块导入；被当脚本直接跑时 __package__ 为空
 if __package__ in {None, ""}:
     raise SystemExit("请在仓库根目录用模块方式启动：python -m src.main_web")
+
+# 依赖预检必须在导入 nicegui 等第三方依赖之前执行，缺失时给出可读提示；
+# 被 smoke 导入时跳过，让自检可以注入 stub 验证导入链而不触发检查
+if __name__ == "__main__":
+    from .infra.preflight import run_dependency_check
+    run_dependency_check("web")
 
 from nicegui import ui
 
@@ -29,10 +35,14 @@ from .flows.dictation import dictation, dictation_zh
 from .flows.ocr import recognize_images
 from .flows.rank import rank_words
 from .flows.story import STORY_CONCURRENCY, story_to_pdf
+from .infra.config import (ConfigCheckResult, ConfigError, Settings,
+                           check_workspace_config, create_template, guide_text)
 from .infra.io import find_latest_md
 from .infra.paths import (ensure_in_workspace, output_dir, prepare_workspace,
-                          words_json_path, workspace_dir)
+                          validate_workspace, words_json_path, workspace_dir)
 from .infra.pdf import md_to_pdf
+from .llm.client import configure as configure_client
+from .llm.prompts import configure_prompts
 
 # 网页日志保留的行数，只影响页面显示，不影响控制台
 LOG_MAX_LINES = 2000
@@ -86,12 +96,20 @@ def _positive_int(field: ui.number, label: str) -> int | None:
     return value
 
 
+def _apply_settings(settings: Settings) -> None:
+    """把校验通过的配置应用到模型客户端与提示词。"""
+    configure_client(settings.api_key, settings.base_url, settings.model)
+    configure_prompts(settings.prompts)
+
+
 class WebUI:
     """一个浏览器页面的视图与交互；每个标签各建一份，流程统一由 start_flow 串行执行。"""
 
     def __init__(self) -> None:
         self._seen = 0  # 已经推送到本页面的日志序号
         self._tasks: set[asyncio.Task[None]] = set()
+        self._validating = False  # 正在异步校验工作目录与配置
+        self._fail_dialog: Any = None
         self._build()
         self.refresh_status()
         ui.timer(0.5, self._flush_log)
@@ -119,7 +137,9 @@ class WebUI:
             with ui.row().classes("w-full items-end gap-2"):
                 self.workspace_input = ui.input(
                     label="工作目录", placeholder=r"D:\笔记\第五单元").classes("flex-1")
-                ui.button("设置", on_click=self.on_set_workspace)
+                self.workspace_button = ui.button("设置", on_click=self.on_set_workspace)
+                self.template_button = ui.button(
+                    "生成配置文件模板", on_click=self.on_create_template).props("flat")
             self.workspace_label = ui.label("").classes("text-sm")
             self.words_label = ui.label("").classes("text-sm")
             self.output_label = ui.label("").classes("text-sm")
@@ -285,24 +305,128 @@ class WebUI:
 
     # ---------- 按钮回调 ----------
 
-    def on_set_workspace(self) -> None:
-        """读取输入并设置工作目录，data、output 一并创建。"""
+    def _set_form_busy(self, busy: bool) -> None:
+        """校验期间禁用工作目录相关按钮，避免重复提交。"""
+        if busy:
+            self.workspace_button.disable()
+            self.template_button.disable()
+        else:
+            self.workspace_button.enable()
+            self.template_button.enable()
+
+    async def on_set_workspace(self) -> None:
+        """读取输入并异步校验工作目录、配置文件与 API Key；通过后才应用。"""
         if _RUNNING:
             # 工作目录是进程级状态，运行中切换会让正在跑的流程把产物写到新目录
-            ui.notify(f"「{_RUNNING}」正在运行，结束前不能切换工作目录", type="warning")
+            self._notify(f"「{_RUNNING}」正在运行，结束前不能切换工作目录", "warning")
+            return
+        if self._validating:
             return
         path = (self.workspace_input.value or "").strip().strip('"')
         if not path:
-            ui.notify("请输入工作目录", type="warning")
+            self._notify("请输入工作目录", "warning")
+            return
+        await self._validate_candidate(path)
+
+    async def _validate_candidate(self, raw_path: str) -> None:
+        """在后台线程完成目录、配置与 Key 校验，成功才设置工作目录并应用配置。"""
+        if self._validating:
+            return
+        self._validating = True
+        self._set_form_busy(True)
+        _append_log(f"正在校验工作目录与配置：{raw_path}")
+
+        def run_check() -> tuple[str, ConfigCheckResult | None, str]:
+            try:
+                root = validate_workspace(raw_path)
+            except (NotADirectoryError, FileNotFoundError) as exc:
+                return "", None, str(exc)
+            return root, check_workspace_config(root), ""
+
+        try:
+            root, result, path_error = await asyncio.to_thread(run_check)
+        except Exception as exc:
+            _append_log(f"校验出错：{exc}")
+            self._notify(f"校验出错：{exc}", "negative")
+            return
+        finally:
+            self._validating = False
+            self._set_form_busy(False)
+
+        if path_error:
+            _append_log(f"工作目录校验失败：{path_error}")
+            self._notify(path_error, "negative")
+            return
+        if result is None or not result.ok:
+            assert result is not None
+            _append_log(f"配置校验未通过：{result.error}")
+            _append_log(guide_text(result))
+            self._show_config_error(result, root)
+            return
+        settings = result.settings
+        if settings is None:
+            return
+        if _RUNNING:
+            self._notify(f"「{_RUNNING}」正在运行，无法切换工作目录", "warning")
             return
         try:
-            root = prepare_workspace(path)
+            applied = prepare_workspace(root)
         except (NotADirectoryError, FileNotFoundError) as exc:
-            ui.notify(str(exc), type="negative")
+            self._notify(str(exc), "negative")
             return
-        _append_log(f"工作目录已设置为：{root}")
-        ui.notify("工作目录已设置", type="positive")
+        _apply_settings(settings)
+        config_desc = settings.path or "未找到 geh_settings.json，使用内置配置与环境变量"
+        _append_log(f"工作目录已设置为：{applied}")
+        _append_log(f"当前配置：{config_desc}")
+        self._notify("工作目录已设置，配置校验通过", "positive")
         self.refresh_status()
+
+    def _show_config_error(self, result: ConfigCheckResult, root: str) -> None:
+        """弹出配置校验失败提示；用户修改文件后点击“重新校验”原地重试。"""
+        if self._fail_dialog is not None:
+            try:
+                self._fail_dialog.close()
+            except Exception:
+                pass
+        dialog = ui.dialog()
+        self._fail_dialog = dialog
+
+        async def on_retry() -> None:
+            dialog.close()
+            self._fail_dialog = None
+            await self._validate_candidate(root)
+
+        def on_cancel() -> None:
+            dialog.close()
+            self._fail_dialog = None
+
+        with dialog, ui.card().classes("w-full max-w-xl"):
+            ui.label("配置校验未通过").classes("text-base font-semibold")
+            ui.label(result.error).classes("whitespace-pre-wrap")
+            ui.label(guide_text(result)).classes("whitespace-pre-wrap text-sm")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("取消", on_click=on_cancel).props("flat")
+                ui.button("重新校验", on_click=on_retry)
+        dialog.open()
+
+    def on_create_template(self) -> None:
+        """在当前工作目录根生成配置文件模板；已存在时拒绝覆盖。"""
+        if not self._require_workspace():
+            return
+        try:
+            template_path, upper = create_template(workspace_dir())
+        except ConfigError as exc:
+            self._notify(str(exc), "negative")
+            return
+        _append_log(f"配置文件模板已生成：{template_path}")
+        self._notify(f"配置文件模板已生成：{template_path}", "positive")
+        if upper:
+            hint = (f"上层已存在配置文件 {upper}；扫描从工作目录开始命中即停，"
+                    f"新建模板 {template_path} 会优先生效")
+            _append_log(f"提示：{hint}")
+            self._notify(hint, "warning")
+        _append_log("修改配置文件后，重新点击「设置」以重新读取并校验。")
+        self._notify("修改配置文件后请重新点击「设置」以重新校验", "info")
 
     def on_recognize(self) -> None:
         if not self._require_workspace():
