@@ -1,16 +1,16 @@
 # Copyright (C) 2026 Mason 朱懿
 """手动调试：识别同目录 test.jpg 里的文字，验证 OCR 链路。
 
-需要环境变量 DEEPSEEK_API_KEY。运行：python src/test/dsocr.py
+需要环境变量 DEEPSEEK_API_KEY。在仓库根目录运行：python -m src.test.dsocr
 """
 import asyncio
-import sys
 from pathlib import Path
 
-# 允许直接运行本文件：把 src 加入 sys.path，才能 import llm / flows / core
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# 相对导入要求本文件作为 src 包的子模块导入；被当脚本直接跑时 __package__ 为空
+if __package__ in {None, ""}:
+    raise SystemExit("请在仓库根目录用模块方式启动：python -m src.test.dsocr")
 
-from flows.ocr import dsocr  # noqa: E402
+from ..flows.ocr import dsocr
 
 IMAGE = Path(__file__).resolve().parent / "test.jpg"
 

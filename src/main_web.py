@@ -1,9 +1,9 @@
 # Copyright (C) 2026 Mason 朱懿
-"""Web 入口：用 NiceGUI 把 flows 层的流程包装成网页界面，与 main-cli.py 共用同一套业务代码。
+"""Web 入口：用 NiceGUI 把 flows 层的流程包装成网页界面，与 main_cli.py 共用同一套业务代码。
 
 启动（在 src 目录下）：
     $env:DEEPSEEK_API_KEY = "sk-xxxx"
-    python main-web.py
+    python main_web.py
 然后浏览器打开 http://127.0.0.1:8080 。
 
 工作目录是进程级状态（见 infra/paths.py），所以一个服务进程同时只处理一个工作目录；
@@ -17,18 +17,22 @@ import traceback
 from collections import deque
 from typing import Awaitable, Callable, TextIO
 
+# 相对导入要求本文件作为 src 包的子模块导入；被当脚本直接跑时 __package__ 为空
+if __package__ in {None, ""}:
+    raise SystemExit("请在仓库根目录用模块方式启动：python -m src.main_web")
+
 from nicegui import ui
 
-from core.schema import has_score
-from core.store import clear_scores, load_items
-from flows.dictation import dictation, dictation_zh
-from flows.ocr import recognize_images
-from flows.rank import rank_words
-from flows.story import STORY_CONCURRENCY, story_to_pdf
-from infra.io import find_latest_md
-from infra.paths import (ensure_in_workspace, output_dir, prepare_workspace,
-                         words_json_path, workspace_dir)
-from infra.pdf import md_to_pdf
+from .core.schema import has_score
+from .core.store import clear_scores, load_items
+from .flows.dictation import dictation, dictation_zh
+from .flows.ocr import recognize_images
+from .flows.rank import rank_words
+from .flows.story import STORY_CONCURRENCY, story_to_pdf
+from .infra.io import find_latest_md
+from .infra.paths import (ensure_in_workspace, output_dir, prepare_workspace,
+                          words_json_path, workspace_dir)
+from .infra.pdf import md_to_pdf
 
 # 网页日志保留的行数，只影响页面显示，不影响控制台
 LOG_MAX_LINES = 2000

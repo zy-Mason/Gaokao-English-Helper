@@ -1,9 +1,9 @@
 # Copyright (C) 2026 Mason 朱懿
 """重构回归基线：可反复运行，验证导入链、纯函数行为与模块依赖方向。
 
-用法：
-    python src/scripts/smoke.py                  # 检查行为，层级只报告不拦截
-    python src/scripts/smoke.py --strict-layers   # 依赖方向违规直接判定失败
+用法（在仓库根目录）：
+    python -m src.scripts.smoke                  # 检查行为，层级只报告不拦截
+    python -m src.scripts.smoke --strict-layers   # 依赖方向违规直接判定失败
 
 第三方依赖（openai / pdfpecker）未安装时自动注入最小 stub，因此本脚本
 在未装依赖的机器上也能跑，用于验证导入链本身是否被污染。
@@ -13,24 +13,25 @@ from __future__ import annotations
 import ast
 import asyncio
 import importlib
-import importlib.util
 import os
 import sys
 import tempfile
 import types
 from pathlib import Path
 
+# 业务模块位于包 src 下；把仓库根放进 sys.path，脚本才能从任意目录按 src.* 导入
 SRC = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(SRC))
+ROOT = SRC.parent
+sys.path.insert(0, str(ROOT))
 
 # 阶段迁移时改这里即可：模块分散在 infra / core / llm / flows 四个包下
 PACKAGES = ["infra", "core", "llm", "flows"]
-# 入口脚本：文件名带连字符，不能用 importlib.import_module，只能按路径导入
-ENTRIES = ["main-cli", "main-web"]
+# 入口脚本：位于包 src 下且文件名是合法模块名，可直接 import_module
+ENTRIES = ["src.main_cli", "src.main_web"]
 
 # 依赖分层：数字越小越底层，只能依赖同级或更低层
 LAYERS = {"infra": 0, "core": 1, "llm": 2, "flows": 3,
-          "main-cli": 4, "main-web": 4}
+          "main_cli": 4, "main_web": 4}
 # 项目内部包（含迁移期待删除的 tools）；其余首段视为标准库/第三方，不参与分层检查
 INTERNAL_PACKAGES = {"infra", "core", "llm", "flows", "tools"}
 # flows 层允许的同层横向依赖（其余横向依赖视为违规）
@@ -71,7 +72,7 @@ def install_stubs() -> None:
     try:
         import nicegui  # noqa: F401
     except ModuleNotFoundError:
-        # 只要求能让 main-web 导入成功：任何 ui.xxx 都当作可调用的占位组件
+        # 只要求能让 main_web 导入成功：任何 ui.xxx 都当作可调用的占位组件
         class _Stub:
             def __call__(self, *args: object, **kwargs: object) -> object:
                 return lambda func: func
@@ -98,14 +99,8 @@ def check_eq(name: str, actual: object, expected: object) -> None:
 
 
 def import_entry(name: str) -> types.ModuleType:
-    """按文件路径导入入口脚本：入口模块名与文件名不一致，只能走 spec 加载。"""
-    path = SRC / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"无法加载入口：{path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """导入入口模块：模块名与文件名一致，直接按模块名导入即可。"""
+    return importlib.import_module(name)
 
 
 def import_all() -> dict[str, types.ModuleType]:
@@ -116,7 +111,7 @@ def import_all() -> dict[str, types.ModuleType]:
         for path in sorted(package_dir.glob("*.py")):
             if path.stem == "__init__":
                 continue
-            loaded[path.stem] = importlib.import_module(f"{package}.{path.stem}")
+            loaded[path.stem] = importlib.import_module(f"src.{package}.{path.stem}")
     for name in ENTRIES:
         import_entry(name)
     return loaded

@@ -6,7 +6,7 @@ from typing import Any, Callable, TypeVar
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessage
 
-from core.schema import ITEMS_KEY, loads_object
+from ..core.schema import ITEMS_KEY, loads_object
 
 # parse 回调的返回类型：打分是 list[int]，翻译是 dict[str, str]
 R = TypeVar("R")

@@ -5,11 +5,11 @@ import os
 import random
 from typing import Any, cast
 
-from core.schema import EN_KEY, SCORE_KEY, ZH_KEY, WordItem, has_score
-from core.store import load_items, save_items
-from infra.paths import words_json_path
-from llm.client import ask_json_with_retry
-from llm.prompts import ranker
+from ..core.schema import EN_KEY, SCORE_KEY, ZH_KEY, WordItem, has_score
+from ..core.store import load_items, save_items
+from ..infra.paths import words_json_path
+from ..llm.client import ask_json_with_retry
+from ..llm.prompts import ranker
 
 # 每组词条数，一次问太多模型容易迷失
 BATCH_SIZE = 25

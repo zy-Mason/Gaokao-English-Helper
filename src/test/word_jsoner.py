@@ -1,18 +1,16 @@
 # Copyright (C) 2026 Mason 朱懿
 """手动调试：把一段 OCR 文本转成词条列表，验证 aijsoner 的输出格式。
 
-需要环境变量 DEEPSEEK_API_KEY。运行：python src/test/word_jsoner.py
+需要环境变量 DEEPSEEK_API_KEY。在仓库根目录运行：python -m src.test.word_jsoner
 """
 import asyncio
-import sys
-from pathlib import Path
 
-# 允许直接运行本文件：把 src 加入 sys.path，才能 import llm / flows / core
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# 相对导入要求本文件作为 src 包的子模块导入；被当脚本直接跑时 __package__ 为空
+if __package__ in {None, ""}:
+    raise SystemExit("请在仓库根目录用模块方式启动：python -m src.test.word_jsoner")
 
-from flows.ocr import aijsoner  # noqa: E402
-
-from samples import SAMPLE_OCR_TEXT  # noqa: E402
+from ..flows.ocr import aijsoner
+from .samples import SAMPLE_OCR_TEXT
 
 
 async def _main() -> None:

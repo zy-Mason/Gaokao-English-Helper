@@ -7,12 +7,12 @@ process_images 把两步串成一条链，recognize_images 负责并发与落盘
 import asyncio
 from typing import Any
 
-from core.schema import EN_KEY, ZH_KEY, WordItem, new_item
-from core.store import load_items, save_items
-from infra.io import find_images
-from infra.paths import images_dir, words_json_path
-from llm.client import ask_ai_notool, ask_json_with_retry, image_to_base64
-from llm.prompts import jsoner, ocrer
+from ..core.schema import EN_KEY, ZH_KEY, WordItem, new_item
+from ..core.store import load_items, save_items
+from ..infra.io import find_images
+from ..infra.paths import images_dir, words_json_path
+from ..llm.client import ask_ai_notool, ask_json_with_retry, image_to_base64
+from ..llm.prompts import jsoner, ocrer
 
 # 同时处理的图片数，避免一次性发出过多请求
 IMAGE_CONCURRENCY = 50

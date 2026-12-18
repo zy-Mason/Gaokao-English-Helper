@@ -6,7 +6,7 @@
 import json
 from typing import cast
 
-from infra.io import get_file_object
+from ..infra.io import get_file_object
 
 from .schema import ITEMS_KEY, SCORE_KEY, WordItem, has_score
 

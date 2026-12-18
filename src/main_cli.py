@@ -1,16 +1,20 @@
 # Copyright (C) 2026 Mason 朱懿
 import asyncio
 
-from core.store import clear_scores
-from flows.dictation import dictation, dictation_zh
-from flows.ocr import recognize_images
-from flows.rank import rank_words
-from flows.story import STORY_CONCURRENCY, story_to_pdf
-from infra.cli import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
-from infra.io import find_latest_md
-from infra.paths import (data_dir, ensure_in_workspace, output_dir,
-                         prepare_workspace, words_json_path, workspace_dir)
-from infra.pdf import md_to_pdf
+# 相对导入要求本文件作为 src 包的子模块导入；被当脚本直接跑时 __package__ 为空
+if __package__ in {None, ""}:
+    raise SystemExit("请在仓库根目录用模块方式启动：python -m src.main_cli")
+
+from .core.store import clear_scores
+from .flows.dictation import dictation, dictation_zh
+from .flows.ocr import recognize_images
+from .flows.rank import rank_words
+from .flows.story import STORY_CONCURRENCY, story_to_pdf
+from .infra.cli import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
+from .infra.io import find_latest_md
+from .infra.paths import (data_dir, ensure_in_workspace, output_dir,
+                          prepare_workspace, words_json_path, workspace_dir)
+from .infra.pdf import md_to_pdf
 
 MENU: str = """请选择要执行的流程：
   1. 识别 images 目录为 JSON（写入 data/json/words.json）
