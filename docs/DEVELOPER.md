@@ -7,21 +7,22 @@
 命令行走完一条"图片 → 词条 → 分数 → 故事 → PDF"的链路，代码按职责分为四层加一个入口：
 
 ```
-src/                        包根：内部导入全部是相对导入（启动用 python -m src.main_cli）
-main_cli.py / main_web.py   入口：命令行菜单 / NiceGUI 网页
-  └── flows/                业务流程（ocr → rank → story → dictation）
-        ├── llm/            模型调用、提示词、内容纠正重试
-        │     └── core/     数据契约、词条库、选词、渲染
-        │           └── infra/   路径、文件 IO、PDF、命令行输入
+src/                          包根：内部导入全部是相对导入（启动用 python -m src.main_cli）
+main_cli.py / main_web.py     入口：命令行菜单 / NiceGUI 网页
+  └── flows/                  业务流程（ocr → rank → story → dictation）与 JSON 容错
+        ├── core/             数据契约、词条库、选词、渲染
+        │     └── infra/      路径、文件 IO、PDF、命令行输入
+        └── llm/              模型调用与提示词（零内部依赖，与 infra 同为最底层适配器）
 ```
 
 **依赖方向严格自下而上单向**，只能依赖同级或更低层：
 
 ```
-infra(0) → core(1) → llm(2) → flows(3) → main(4)
+infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 ```
 
-- `flows` 之间的横向依赖必须显式列入白名单，目前只有 `flows.story → flows.rank`（写故事前会自动补打分）。
+- `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
+- `flows` 之间的横向依赖必须显式列入白名单：`flows.story → flows.rank`（写故事前自动补打分），以及 `rank` / `ocr` / `dictation` → `flows.json_retry`（共用 JSON 容错）。
 - 该规则由 `src/scripts/smoke.py` 用 AST 扫描全部 import 强制执行，加 `--strict-layers` 时违规直接判定失败。
 - `core` 不碰文件系统，`select` / `render` / `schema` 是纯逻辑；所有路径都由调用方传入或从 `infra.paths` 取。
 - **导入一律用相对导入**：`src` 是唯一的包根（`src/__init__.py`），同层用 `.schema`、跨包用 `..core.schema`（入口在包根，用 `.core.store`）；不写 `sys.path` 补丁，也不用 `core.x` 这类顶层绝对名，避免依赖启动目录或与第三方包重名。
@@ -80,15 +81,18 @@ NiceGUI 页面入口，和 `main_cli.py` 共用同一套 flows，不重复实现
 | `select.py` | `select_items(items, word_num, pool_num=None)`：`pool_num` 为空取分数最高 N 个；指定则交给 `pick_by_score` 做分数加权不放回抽样，全 0 分退化为等概率，结果统一按分数降序                                                                              |
 | `render.py` | `render({"items": [...]})` → 每行 `英文 中文 分数`，作为写故事的 user 消息                                                                                                                                                 |
 
-### 2.5 `llm/`（模型调用层）
+### 2.5 `llm/`（模型调用层，零内部依赖）
+
+本层只负责“发消息拿文本”，不 import 任何内部包（`core` / `infra` / `flows` 都不依赖），所以与 `infra` 并列最底层：
 
 | 模块           | 关键点                                                                                                                                                                                                                                                                                                                                                                            |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `client.py`  | `_client` 模块级单例 `AsyncOpenAI`（`base_url=https://api.deepseek.com/`，key 取 `DEEPSEEK_API_KEY`，`max_retries=2` 让 SDK 退避重试传输类故障：断连/超时/408/409/429/5xx，总尝试 3 次，不重试 4xx）；`ask_ai_notool` 固定模型 `deepseek-flash`、`stream=False`、`max_tokens=100000`、`tool_choice="none"`、`extra_body={"thinking": {"type": "enabled"}}`，`reasoning_effort` 由调用方给（默认 `high`，故事用 `max`，OCR/打分/翻译用 `low`） |
-| `client.py`  | `ask_json_with_retry`：取 JSON → 校验 `items` 是列表、条数等于 `expected`（`expected=None` 时跳过条数校验，供 OCR 用）→ 执行 `parse` 回调 → 不合格则把模型回答接回**同一对话**要求重发（最多 `max_attempts` 次），捕获 `ValueError` / `KeyError` / `AttributeError`；打分、翻译与 OCR 词条整理共用这一套，只各自提供 `parse`。传输类异常不在此捕获，原样上抛给 SDK 已重试后的结果                                                                                                   |
 | `prompts.py` | `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker` 五个提示词；`_story_maker_source` 是保留的旧版，不对外使用；提示词里的 JSON 结构说明**必须与 `core/schema.py` 人工同步**                                                                                                                                                                                                                                     |
 
 ### 2.6 `flows/`（业务流程层）
+
+**`json_retry.py`**：`ask_json_with_retry`：取 JSON → 校验 `items` 是列表、条数等于 `expected`（`expected=None` 时跳过条数校验，供 OCR 用）→ 执行 `parse` 回调 → 不合格则把模型回答接回**同一对话**要求重发（最多 `max_attempts` 次），捕获 `ValueError` / `KeyError` / `AttributeError`；打分、翻译与 OCR 词条整理共用这一套，只各自提供 `parse`。传输类异常不在此捕获，原样上抛给 SDK 已重试后的结果。它属于编排层的容错策略，因此放在 `flows` 而不是 `llm`——`llm` 不知道“什么算合格的业务 JSON”。
 
 **`ocr.py`**：`dsocr`（读图 → base64 → `ocrer`）是一次模型调用；`aijsoner`（文本 → `jsoner` + `json_object`）走 `ask_json_with_retry`（`parse=_to_words`，缺 `en`/`zh` 触发同对话追问，不再重跑 OCR）；`process_images` 串成两步得到 `score=None` 的新词条；`save_words` 做"读-追加-写"；`recognize_dir` 用信号量并发、`gather(return_exceptions=True)` 收集结果，失败图片打印后跳过，**每张图识别完立即落盘**；`recognize_images` 是入口，无产出返回 `None`。
 
@@ -119,7 +123,7 @@ class WordItem(TypedDict):
 4. **同步阻塞调用进线程**：`md_to_pdf`、`image_to_base64` 都通过 `asyncio.to_thread` 执行，避免卡住事件循环。
 5. **路径沙箱**：所有手输路径都经 `ensure_in_workspace`，越界抛 `ValueError` 由上层提示；派生路径一律从 `infra.paths` 取，不在业务层拼字符串。
 6. **幂等优先**：打分跳过已有分数、故事名冲突自动追加序号，重复执行不覆盖也不重复付费。
-7. **两层容错、职责正交**：传输类故障交给 `AsyncOpenAI(max_retries=2)` 由 SDK 退避重试（不改对话、不重试 4xx）；模型已答但内容不合格由 `ask_json_with_retry` 在同一对话里追问（最多 3 次）。两者不叠加；内容 3 次仍不合格即放弃该组，相关词条保持未打分，下次自动补打。
+7. **两层容错、职责正交**：传输类故障交给 `AsyncOpenAI(max_retries=2)` 由 SDK 退避重试（不改对话、不重试 4xx）；模型已答但内容不合格由 `flows/json_retry.py` 的 `ask_json_with_retry` 在同一对话里追问（最多 3 次）。两者不叠加；内容 3 次仍不合格即放弃该组，相关词条保持未打分，下次自动补打。
 8. **单流程失败不退出**：`interact` 捕获异常打印后回到菜单，交互不中断。
 
 ## 5. 并发与容错参数
@@ -195,7 +199,7 @@ python -m src.scripts.smoke --strict-layers  # 依赖违规直接失败，提交
 **新增一次模型调用**
 
 - 提示词写在 `llm/prompts.py`，JSON 契约与 `core/schema.py` 对齐；
-- 纯文本输出用 `ask_ai_notool`；需要结构化结果用 `ask_json_with_retry`（提供 `parse` 回调，让条数与字段校验统一）；
+- 纯文本输出用 `ask_ai_notool`（`llm/client.py`）；需要结构化结果用 `flows/json_retry.py` 的 `ask_json_with_retry`（提供 `parse` 回调，让条数与字段校验统一）；
 - 批量并发用 `Semaphore` 控并发，用 `gather(..., return_exceptions=True)` 收集结果，别在业务里手写重试循环；传输故障交给 SDK（`max_retries=2`），内容不合格交给 `ask_json_with_retry`。
 
 **调整打分口径**

@@ -9,8 +9,9 @@ from typing import Any
 from ..core.schema import EN_KEY, ZH_KEY
 from ..infra.io import get_file_object
 from ..infra.pdf import md_to_pdf
-from ..llm.client import ask_json_with_retry
 from ..llm.prompts import translator
+
+from .json_retry import ask_json_with_retry
 
 # 加粗片段（**...**），非贪婪匹配，逐个加横线
 BOLD_PATTERN = re.compile(r"\*\*(.+?)\*\*")

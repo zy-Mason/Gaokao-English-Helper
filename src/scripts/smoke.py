@@ -29,13 +29,19 @@ PACKAGES = ["infra", "core", "llm", "flows"]
 # 入口脚本：位于包 src 下且文件名是合法模块名，可直接 import_module
 ENTRIES = ["src.main_cli", "src.main_web"]
 
-# 依赖分层：数字越小越底层，只能依赖同级或更低层
-LAYERS = {"infra": 0, "core": 1, "llm": 2, "flows": 3,
-          "main_cli": 4, "main_web": 4}
+# 依赖分层：数字越小越底层，只能依赖同级或更低层。
+# llm 零内部依赖，与 infra 同属最底层的适配器；core 居中，flows 与入口依次向上
+LAYERS = {"infra": 0, "llm": 0, "core": 1, "flows": 2,
+          "main_cli": 3, "main_web": 3}
 # 项目内部包（含迁移期待删除的 tools）；其余首段视为标准库/第三方，不参与分层检查
 INTERNAL_PACKAGES = {"infra", "core", "llm", "flows", "tools"}
 # flows 层允许的同层横向依赖（其余横向依赖视为违规）
-FLOWS_WHITELIST = {("flows.story", "flows.rank")}
+FLOWS_WHITELIST = {
+    ("flows.story", "flows.rank"),        # 写故事前自动补打分
+    ("flows.rank", "flows.json_retry"),   # 共用 JSON 容错
+    ("flows.ocr", "flows.json_retry"),
+    ("flows.dictation", "flows.json_retry"),
+}
 
 FAILED: list[str] = []
 
