@@ -21,24 +21,23 @@ if __name__ == "__main__":
 from .core.store import clear_scores
 from .flows.dictation import dictation, dictation_zh
 from .flows.ocr import recognize_images
-from .flows.rank import rank_words
+from .flows.rank import rank_library
 from .flows.story import STORY_CONCURRENCY, story_to_pdf
 from .infra.cli import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
 from .infra.config import (ConfigError, Settings, check_workspace_config,
                            create_template, guide_text)
 from .infra.io import find_latest_md
-from .infra.paths import (data_dir, ensure_in_workspace, md_dir, output_dir,
-                          pdf_dir, prepare_workspace, words_json_path,
-                          workspace_dir)
+from .infra.paths import (ensure_in_workspace, json_dir, md_dir, output_dir,
+                          pdf_dir, prepare_workspace, workspace_dir)
 from .infra.pdf import md_dir_to_pdf, md_to_pdf
 from .llm.client import configure as configure_client
 from .llm.prompts import configure_prompts
 
 MENU: str = """请选择要执行的流程：
-  1. 识别 images 目录为 JSON（写入 data/json/words.json）
-  2. 给词条打分（words.json 中未打分的词条）
+  1. 识别 images 目录为 JSON（每张图片写入 data/json 下同名 json）
+  2. 给词条打分（全部图片 json 中未打分的词条，跨文件混合分组）
   3. 写故事并转 PDF（可并发生成 n 个）
-  4. 清除 words.json 中的分数（重新打分前使用）
+  4. 清除全部图片 json 中的分数（重新打分前使用）
   5. 走完整流程（识别 → 打分 → n 个故事 → PDF）
   6. 生成默写版 md（加横线）并转 PDF
   7. 把 output/md 下所有 md 转成 PDF（已有 PDF 的跳过）
@@ -85,7 +84,7 @@ async def run_full_pipeline() -> None:
     """
     if not await recognize_images():
         return
-    await rank_words()
+    await rank_library()
     await story_to_pdf(ask_word_num(), count=ask_story_count(STORY_CONCURRENCY))
 
 
@@ -115,11 +114,11 @@ async def run_choice(choice: str) -> None:
     if choice == "1":
         await recognize_images()
     elif choice == "2":
-        await rank_words()
+        await rank_library()
     elif choice == "3":
         await story_to_pdf(ask_word_num(), count=ask_story_count(STORY_CONCURRENCY))
     elif choice == "4":
-        clear_scores(words_json_path())
+        clear_scores(json_dir())
     elif choice == "5":
         await run_full_pipeline()
     elif choice == "6":
@@ -166,7 +165,7 @@ def ask_workspace() -> str:
             print(exc)
             continue
         print(f"工作目录：{workspace}")
-        print(f"词条库目录：{data_dir()}")
+        print(f"词条库目录：{json_dir()}")
         print(f"输出目录：{output_dir()}（md：{md_dir()}，pdf：{pdf_dir()}）")
         return workspace
 

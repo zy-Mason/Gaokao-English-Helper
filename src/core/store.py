@@ -1,16 +1,18 @@
 # Copyright (C) 2026 Mason 朱懿
-"""词条库读写：唯一词条库文件的读取、写回与分数清除。
+"""词条库读写：每张图片对应一个同名词条文件，支持单文件读写、目录汇总与分数清除。
 
 路径由调用方给出，本模块不持有默认路径，也不依赖工作目录状态。
 """
 import json
 from typing import cast
 
-from ..infra.io import get_file_object
+from ..infra.io import find_json_files, get_file_object
 
 from .schema import ITEMS_KEY, SCORE_KEY, WordItem, has_score
 
-__all__ = ["clear_scores", "load_items", "save_items"]
+__all__ = [
+    "clear_scores", "flatten_library", "load_items", "load_library", "save_items",
+]
 
 
 def load_items(path: str) -> list[WordItem]:
@@ -39,17 +41,40 @@ def save_items(items: list[WordItem], path: str) -> str:
     return path
 
 
-def clear_scores(path: str) -> int:
-    """把词条库中所有词条的分数置为 None，供重新打分；返回被清除的分数个数。"""
-    items = load_items(path)
-    if not items:
-        print(f"{path} 为空，没有需要清除的分数")
+def load_library(directory: str) -> list[tuple[str, list[WordItem]]]:
+    """读取目录下全部词条文件，按文件名排序返回 [(文件路径, 词条列表), ...]。
+
+    目录不存在时返回空列表（首次识别前还没有词条文件）。单个文件畸形时打印
+    原因并跳过，不让一张图片的坏文件挡住其它图片的词条。
+    """
+    groups: list[tuple[str, list[WordItem]]] = []
+    for path in find_json_files(directory):
+        try:
+            groups.append((path, load_items(path)))
+        except (ValueError, OSError) as exc:
+            print(f"跳过无法读取的词条文件：{path}：{exc}")
+    return groups
+
+
+def flatten_library(groups: list[tuple[str, list[WordItem]]]) -> list[WordItem]:
+    """把按文件分组的词条汇总成一份列表，供打分与写故事在全局范围内选词。"""
+    return [item for _, items in groups for item in items]
+
+
+def clear_scores(directory: str) -> int:
+    """把目录下全部词条文件的分数置为 None，供重新打分；返回被清除的分数个数。"""
+    groups = load_library(directory)
+    if not groups:
+        print(f"{directory} 下没有词条文件，没有需要清除的分数")
         return 0
     cleared = 0
-    for item in items:
-        if has_score(item):
-            cleared += 1
-        item[SCORE_KEY] = None
-    save_items(items, path)
-    print(f"已清除 {cleared} 个词条的分数，写回：{path}")
+    for path, items in groups:
+        if not items:
+            continue
+        for item in items:
+            if has_score(item):
+                cleared += 1
+            item[SCORE_KEY] = None
+        save_items(items, path)
+    print(f"已清除 {cleared} 个词条的分数，写回 {len(groups)} 个词条文件：{directory}")
     return cleared

@@ -14,7 +14,7 @@ from ..infra.pdf import md_to_pdf
 from ..llm.client import ask_ai_notool
 from ..llm.prompts import get_prompt
 
-from .rank import rank_words
+from .rank import rank_library
 
 __all__ = ["STORY_CONCURRENCY", "draft_story", "make_stories", "story_to_pdf"]
 
@@ -52,10 +52,11 @@ async def make_stories(word_num: int, pool_num: int | None = None,
 
     每个故事单独选词：pool_num 为空时都取分数最高的 word_num 个，
     指定时各自按分数概率从最高的 pool_num 个里抽取 word_num 个。
-    词条来自唯一词条库 words.json，还没有分数时会顺带补打分。
+    词条来自 data/json 下全部图片的词条文件，运行时汇总成一份全局列表再选词
+    （选词跨文件，不受单张图片限制）；还没有分数时会顺带补打分。
     单个故事失败只打印原因，不影响其它故事。
     """
-    items = await rank_words()
+    items = await rank_library()
     if not items:
         print("词条库里没有可用的词条，请先识别图片再生成故事")
         return []

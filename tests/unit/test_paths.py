@@ -78,3 +78,13 @@ def test_is_in_workspace_true_before_workspace_configured(monkeypatch):
 def test_ensure_in_workspace_returns_absolute_path_for_inside_file(workspace):
     target = os.path.join(workspace, "sub", "new.md")
     assert paths.ensure_in_workspace(target, "md 路径") == os.path.abspath(target)
+
+
+def test_item_json_path_uses_image_stem_in_json_dir(workspace):
+    image = os.path.join(workspace, "images", "unit1.jpg")
+    assert paths.item_json_path(image) == os.path.join(paths.json_dir(), "unit1.json")
+
+
+def test_item_json_path_accepts_explicit_out_dir(workspace, tmp_path):
+    assert paths.item_json_path("images/a.PNG", str(tmp_path)) == os.path.join(
+        str(tmp_path), "a.json")

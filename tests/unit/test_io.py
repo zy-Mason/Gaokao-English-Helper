@@ -55,6 +55,19 @@ def test_find_images_keeps_whitelisted_suffix_only(tmp_path):
         io.find_images(str(tmp_path / "missing"))
 
 
+def test_find_json_files_returns_sorted_json_only(tmp_path):
+    (tmp_path / "b.json").write_text("", encoding="utf-8")
+    (tmp_path / "a.JSON").write_text("", encoding="utf-8")
+    (tmp_path / "c.txt").write_text("", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    assert [os.path.basename(path) for path in io.find_json_files(str(tmp_path))] == [
+        "a.JSON", "b.json"]
+
+
+def test_find_json_files_returns_empty_when_dir_missing(tmp_path):
+    assert io.find_json_files(str(tmp_path / "missing")) == []
+
+
 def test_find_latest_md_ignores_non_md_files(workspace):
     md_root = Path(paths.md_dir())
     (md_root / "notes.txt").write_text("x", encoding="utf-8")

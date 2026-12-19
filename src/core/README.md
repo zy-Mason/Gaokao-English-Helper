@@ -15,7 +15,7 @@
 | 模块 | 职责（与模块 docstring 同源） | 公开接口 |
 | --- | --- | --- |
 | `schema.py` | 词条数据结构与 JSON 契约的唯一定义点 | `ITEMS_KEY`、`EN_KEY`、`ZH_KEY`、`SCORE_KEY`、`WordItem`、`new_item`、`has_score`、`loads_object` |
-| `store.py` | 词条库读写：唯一词条库文件的读取、写回与分数清除 | `load_items`、`save_items`、`clear_scores` |
+| `store.py` | 词条库读写：每张图片对应一个同名词条文件，支持单文件读写、目录汇总与分数清除 | `load_items`、`save_items`、`load_library`、`flatten_library`、`clear_scores` |
 | `select.py` | 按分数抽取词条：只处理内存中的列表，无 IO、无网络 | `pick_by_score`、`select_items` |
 | `render.py` | 把词条 JSON 渲染成给模型看的扁平文本（写故事的 user 消息） | `render` |
 
@@ -32,7 +32,9 @@
 
 - `load_items(path)`：空文件视为 `[]`；缺 `items`、`items` 不是对象列表、JSON 语法错统一抛 `ValueError`，保证调用方拿到的一定是 `list[dict]`。
 - `save_items(items, path)`：`indent=4`、`ensure_ascii=False`，返回写出的路径。
-- `clear_scores(path)`：把所有分数置 `None` 并返回清除个数。
+- `load_library(directory)`：读取目录下全部词条文件，按文件名排序返回 `[(文件路径, 词条列表), ...]`；单个畸形文件打印原因后跳过，不拖累其它图片的词条；目录不存在返回 `[]`。
+- `flatten_library(groups)`：把按文件分组的词条汇总成一份列表，供打分与写故事在全局范围选词。
+- `clear_scores(directory)`：把目录下全部词条文件的分数置 `None` 并返回清除个数。
 
 ### `select.py`
 
@@ -52,6 +54,6 @@
 | 测试文件 | 覆盖内容 |
 | --- | --- |
 | `tests/unit/test_schema.py` | 键名常量、`new_item` 初始值、`has_score` 判定、`loads_object` 容错 |
-| `tests/unit/test_store.py` | `load_items` / `save_items` 往返、畸形词条库报错、`clear_scores` 计数 |
+| `tests/unit/test_store.py` | `load_items` / `save_items` 往返、`load_library` 分组与坏文件跳过、`flatten_library` 汇总、畸形词条库报错、`clear_scores` 目录级计数 |
 | `tests/unit/test_select.py` | 高分取 N、加权抽样、全 0 分退化、排序稳定性 |
 | `tests/unit/test_render.py` | 渲染行格式 |

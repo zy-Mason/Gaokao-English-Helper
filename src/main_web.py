@@ -7,7 +7,7 @@
 然后浏览器打开 http://127.0.0.1:8080 。
 
 工作目录是进程级状态（见 infra/paths.py），所以一个服务进程同时只处理一个工作目录；
-同一时间只允许一个流程在跑，避免两个流程同时改写 words.json。
+同一时间只允许一个流程在跑，避免两个流程同时改写词条 json。
 """
 import asyncio
 import os
@@ -30,17 +30,17 @@ if __name__ == "__main__":
 from nicegui import ui
 
 from .core.schema import has_score
-from .core.store import clear_scores, load_items
+from .core.store import clear_scores, load_library
 from .flows.dictation import dictation, dictation_zh
 from .flows.ocr import recognize_images
-from .flows.rank import rank_words
+from .flows.rank import rank_library
 from .flows.story import STORY_CONCURRENCY, story_to_pdf
 from .infra.config import (ConfigCheckResult, ConfigError, Settings,
                            check_workspace_config, create_template, guide_text)
 from .infra.io import find_latest_md
-from .infra.paths import (ensure_in_workspace, md_dir, output_dir, pdf_dir,
-                          prepare_workspace, validate_workspace,
-                          words_json_path, workspace_dir)
+from .infra.paths import (ensure_in_workspace, json_dir, md_dir,
+                          output_dir, pdf_dir, prepare_workspace,
+                          validate_workspace, workspace_dir)
 from .infra.pdf import md_to_pdf
 from .llm.client import configure as configure_client
 from .llm.prompts import configure_prompts
@@ -222,20 +222,17 @@ class WebUI:
             self.words_label.text = "词条库：（未设置工作目录）"
             self.latest_label.text = "留空时使用最新故事：需要先设置工作目录"
             return
-        path = words_json_path()
-        if os.path.isfile(path):
-            try:
-                items = load_items(path)
-            except ValueError as exc:
-                # load_items 已把 JSON 语法错、缺 items、items 不是对象列表统一成 ValueError；
-                # 这里在页面构建路径上，抛出去会让整个界面 500 打不开，所以只降级显示
-                self.words_label.text = f"词条库：{path}（读取失败：{exc}，请修复或删除该文件）"
-            else:
-                scored = sum(1 for item in items if has_score(item))
-                self.words_label.text = (
-                    f"词条库：{path}（{len(items)} 条，其中 {scored} 条已打分）")
+        directory = json_dir()
+        # load_library 已把单个畸形文件降级成打印并跳过，页面不会因某个坏文件打不开
+        groups = load_library(directory)
+        if groups:
+            items = [item for _, group in groups for item in group]
+            scored = sum(1 for item in items if has_score(item))
+            self.words_label.text = (
+                f"词条库：{directory}（{len(groups)} 个文件，"
+                f"{len(items)} 条，其中 {scored} 条已打分）")
         else:
-            self.words_label.text = f"词条库：{path}（还没有，请先识别图片）"
+            self.words_label.text = f"词条库：{directory}（还没有，请先识别图片）"
         latest = find_latest_md()
         self.latest_label.text = f"留空时使用最新故事：{latest or '（无，请先生成故事）'}"
 
@@ -443,14 +440,14 @@ class WebUI:
     def on_rank(self) -> None:
         if not self._require_workspace():
             return
-        self.start_flow("打分", rank_words)
+        self.start_flow("打分", rank_library)
 
     def on_clear_scores(self) -> None:
         if not self._require_workspace():
             return
 
         async def job() -> None:
-            clear_scores(words_json_path())
+            clear_scores(json_dir())
 
         self.start_flow("清除分数", job)
 
@@ -509,7 +506,7 @@ class WebUI:
             if not await recognize_images():
                 print("识别没有产出词条，完整流程提前结束")
                 return
-            await rank_words()
+            await rank_library()
             await story_to_pdf(word_num, count=count)
 
         self._confirm_story_count(count, lambda: self.start_flow("完整流程", job))

@@ -6,7 +6,10 @@ from typing import TextIO, cast
 
 from .paths import md_dir, workspace_dir
 
-__all__ = ["find_images", "find_latest_md", "get_file_object", "unique_path"]
+__all__ = [
+    "find_images", "find_json_files", "find_latest_md", "get_file_object",
+    "unique_path",
+]
 
 
 def get_file_object(file_path: str,
@@ -52,6 +55,23 @@ def find_images(path: str) -> list[str]:
         for f in p.iterdir()
         if f.is_file() and f.suffix.lower() in img_exts
     ]
+
+
+def find_json_files(path: str) -> list[str]:
+    """返回 path 目录下一层的所有 .json 文件路径（不递归），按文件名排序。
+
+    目录不存在时返回空列表：首次识别前 data/json 还没建，调用方不必先判断。
+    :param path: 目录路径
+    :return: json 路径列表（字符串）
+    """
+    p = Path(path)
+    if not p.is_dir():
+        return []
+    return sorted(
+        str(f)
+        for f in p.iterdir()
+        if f.is_file() and f.suffix.lower() == ".json"
+    )
 
 
 def find_latest_md(exclude_dictation: bool = True) -> str | None:

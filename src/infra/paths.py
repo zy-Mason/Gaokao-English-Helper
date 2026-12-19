@@ -4,8 +4,8 @@ import os
 
 __all__ = [
     "data_dir", "ensure_in_workspace", "images_dir", "is_in_workspace",
-    "json_dir", "md_dir", "output_dir", "pdf_dir", "prepare_workspace",
-    "set_workspace", "validate_workspace", "words_json_path", "workspace_dir",
+    "item_json_path", "json_dir", "md_dir", "output_dir", "pdf_dir",
+    "prepare_workspace", "set_workspace", "validate_workspace", "workspace_dir",
 ]
 
 # 工作目录：main 启动时交互设置，images/data/output 都归到它下面
@@ -49,16 +49,21 @@ def data_dir() -> str:
 
 
 def json_dir() -> str:
-    """词条库目录：data/json，只存放唯一的 words.json。"""
+    """词条库目录：data/json，每张图片对应一个同名词条文件。"""
     return os.path.join(data_dir(), "json")
 
 
-def words_json_path() -> str:
-    """唯一词条库路径：data/json/words.json。
+def item_json_path(image_path: str, out_dir: str | None = None) -> str:
+    """图片对应的词条文件路径：data/json/<图片同名>.json，对应关系只由文件名决定。
 
     必须在 set_workspace 之后调用：路径随工作目录变化，不能存成模块级常量。
+    :param image_path: 图片路径，如 images/unit1.jpg
+    :param out_dir: 词条文件所在目录，为空时取当前工作目录的 data/json；
+        批量识别时可显式传入，便于测试或指定输出位置
     """
-    return os.path.join(json_dir(), "words.json")
+    directory = json_dir() if out_dir is None else out_dir
+    stem = os.path.splitext(os.path.basename(image_path))[0]
+    return os.path.join(directory, f"{stem}.json")
 
 
 def output_dir() -> str:

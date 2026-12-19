@@ -55,7 +55,7 @@ python -m src.dev.ai        # 手动调试脚本
 | `WebUI._build` | 页面骨架：工作目录 → 词条库 → 写故事 → 默写版与 PDF → 运行日志 |
 | `WebUI.start_flow` / `_execute` | `asyncio.create_task` 跑流程：点击立即返回、页面不卡；进程内 `_RUNNING` 保证同时只跑一个流程，异常只记日志不中断服务 |
 | `WebUI._notify` | 包一层 `ui.notify`，页面已关闭（无 slot 上下文）时抛的 `RuntimeError` 直接吞掉，避免未捕获异常刷服务端日志 |
-| `WebUI.refresh_status` | 刷新工作目录、词条统计与最新故事；它跑在页面构建路径上，所以 `load_items` 抛的 `ValueError` 只降级成一行提示，不抛出去（否则整页 500 打不开） |
+| `WebUI.refresh_status` | 刷新工作目录、词条统计与最新故事；它跑在页面构建路径上，所以读词条库时只用 `load_library`（单个畸形文件已降级成打印并跳过），不抛异常（否则整页 500 打不开） |
 | `WebUI._flush_log` | `ui.timer(0.5)` 按序号把新日志推给页面，多个标签页各自维护进度；同时把进程级 `_RUNNING` 同步到本页状态，别的标签页发起流程时本页也能看到“正在运行” |
 | `WebUI.on_set_workspace` / `_validate_candidate` | 校验异步执行（`asyncio.to_thread`）：先 `validate_workspace` 校验目录，再 `check_workspace_config` 查找配置并联网校验 Key；全部通过后才 `prepare_workspace` 设置全局工作目录并应用配置。校验期间禁用设置与模板按钮；`_RUNNING` 非空拒绝切换，等待网络返回后会再次检查 `_RUNNING`，防止校验期间有流程启动 |
 | `WebUI._show_config_error` | 校验失败弹出 `ui.dialog`：显示错误原因与 `guide_text`，按钮为“取消”和异步“重新校验”；重新校验使用同一候选目录重新读取磁盘配置并联网校验，失败则刷新弹窗内容，通过后按成功分支应用工作目录 |

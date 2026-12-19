@@ -1,21 +1,20 @@
 # Copyright (C) 2026 Mason 朱懿
-"""词条打分：每批交给模型打 1–10 分，多轮取平均，没打上的词条下次自动补打。"""
+"""词条打分：汇总全部图片词条文件后全局随机分组，每批打 1–10 分，多轮取平均并写回各自文件。"""
 import asyncio
 import json
-import os
 import random
 from typing import Any, cast
 
 from ..core.schema import EN_KEY, SCORE_KEY, ZH_KEY, WordItem, has_score
-from ..core.store import load_items, save_items
-from ..infra.paths import words_json_path
+from ..core.store import flatten_library, load_items, load_library, save_items
+from ..infra.paths import json_dir
 from ..llm.prompts import get_prompt
 
 from .json_retry import ask_json_with_retry
 
 __all__ = [
     "BATCH_SIZE", "MAX_ATTEMPTS", "MAX_CONCURRENCY", "ROUNDS",
-    "rank_json", "rank_words", "score_items",
+    "rank_json", "rank_library", "score_items",
 ]
 
 # 每组词条数，一次问太多模型容易迷失
@@ -60,6 +59,8 @@ async def score_items(items: list[WordItem]) -> list[WordItem]:
     随机分组、重复 ROUNDS 轮打分后取平均，返回带一位小数 score 的新列表。
     每轮把所有词条重新随机打乱后按 BATCH_SIZE 切组，所有组并发请求（受
     MAX_CONCURRENCY 限制），各轮分数求平均；不改动传入的列表。
+    打乱范围就是传入的整个列表：调用方（rank_library）传入的是全部图片词条的汇总，
+    所以同一批里会混着不同图片的词条，不会局限于单个文件。
     传输故障由 SDK 重试（max_retries=2），内容不合格由 ask_json_with_retry
     在同一对话里追问（最多 MAX_ATTEMPTS 次）；仍失败的组跳过、该轮这些词条
     不计分，保留原分数（通常仍是 None），下次运行会补打。
@@ -102,7 +103,7 @@ async def score_items(items: list[WordItem]) -> list[WordItem]:
 
 
 async def rank_json(sourecjsonpath: str) -> list[WordItem]:
-    """读取 sourecjsonpath 指定的词条库，给未打分的词条打分并写回，返回全部词条。
+    """读取 sourecjsonpath 指定的单个词条文件，给未打分的词条打分并写回，返回全部词条。
 
     词条结构见 schema.WordItem，score 是多轮打分后保留一位小数的
     平均分；已带合法 score 的词条会跳过，所以重复运行不会重复请求模型。
@@ -123,11 +124,43 @@ async def rank_json(sourecjsonpath: str) -> list[WordItem]:
         print("所有词条都已打过分，无需重复请求模型")
     return items
 
-async def rank_words() -> list[WordItem]:
-    """给唯一词条库 words.json 中未打分的词条打分并写回，返回全部词条。"""
-    jsonpath = words_json_path()
-    if not os.path.isfile(jsonpath):
-        print(f"{jsonpath} 不存在，请先识别图片")
+
+async def rank_library() -> list[WordItem]:
+    """给 data/json 下全部图片词条文件中未打分的词条打分并写回，返回汇总后的全部词条。
+
+    运行时把每张图片的词条文件读成一个全局列表再挑未打分的词条，score_items
+    在这个全局列表上每轮重新 shuffle，所以分组跨文件混合、不局限于单张图片。
+    分数按来源写回各自的文件；已带合法分数的词条跳过，重复运行不会重复请求模型。
+    """
+    directory = json_dir()
+    groups = load_library(directory)
+    if not groups:
+        print(f"{directory} 下没有词条文件，请先识别图片")
         return []
-    print(f"读取词条库：{jsonpath}")
-    return await rank_json(jsonpath)
+    # pool 是汇总后的全局词条列表；refs 记录每条来自 (第几个文件, 文件内下标)，用于写回
+    pool: list[WordItem] = []
+    refs: list[tuple[int, int]] = []
+    for file_index, (_, items) in enumerate(groups):
+        for item_index, item in enumerate(items):
+            pool.append(item)
+            refs.append((file_index, item_index))
+    if not pool:
+        return []
+    todolist = [i for i, item in enumerate(pool) if not has_score(item)]
+    # todolist 是汇总列表里的下标，比如 [0, 3, 7]，表示第 0、3、7 个词条需要打分
+    if todolist:
+        print(f"待打分词条 {len(todolist)} 个（来自 {len(groups)} 个文件），"
+              f"{len(pool) - len(todolist)} 个已有分数跳过")
+        ranked = await score_items([pool[i] for i in todolist])
+        dirty: set[int] = set()
+        for i, item in zip(todolist, ranked):
+            file_index, item_index = refs[i]
+            groups[file_index][1][item_index] = item
+            dirty.add(file_index)
+        for file_index in sorted(dirty):
+            path, items = groups[file_index]
+            save_items(items, path)
+            print(f"分数已写回：{path}")
+    else:
+        print("所有词条都已打过分，无需重复请求模型")
+    return flatten_library(groups)

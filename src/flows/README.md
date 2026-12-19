@@ -11,8 +11,8 @@
 | 模块 | 职责（与模块 docstring 同源） | 公开接口 |
 | --- | --- | --- |
 | `json_retry.py` | 结构化 JSON 调用的容错：结构或条数不合格时，把回答接回同一对话追问重发 | `ask_json_with_retry` |
-| `ocr.py` | 图片识别流程：图片 → 文字 → 词条 → 写入唯一词条库 | `IMAGE_CONCURRENCY`、`MAX_ATTEMPTS`、`dsocr`、`aijsoner`、`process_images`、`save_words`、`recognize_dir`、`recognize_images` |
-| `rank.py` | 词条打分：每批交给模型打 1–10 分，多轮取平均，没打上的词条下次自动补打 | `BATCH_SIZE`、`ROUNDS`、`MAX_CONCURRENCY`、`MAX_ATTEMPTS`、`score_items`、`rank_json`、`rank_words` |
+| `ocr.py` | 图片识别流程：图片 → 文字 → 词条 → 写入该图片同名的词条 json | `IMAGE_CONCURRENCY`、`MAX_ATTEMPTS`、`dsocr`、`aijsoner`、`process_images`、`recognize_dir`、`recognize_images` |
+| `rank.py` | 词条打分：汇总全部图片词条文件后全局随机分组，每批打 1–10 分，多轮取平均并写回各自文件 | `BATCH_SIZE`、`ROUNDS`、`MAX_CONCURRENCY`、`MAX_ATTEMPTS`、`score_items`、`rank_json`、`rank_library` |
 | `story.py` | 批量生成英语小故事：选词 → 调模型写作 → 落盘 md → 转 PDF | `STORY_CONCURRENCY`、`draft_story`、`make_stories`、`story_to_pdf` |
 | `dictation.py` | 默写版生成：把故事里的加粗短语挖成横线（英文版），或换成中文并补横线（中文版） | `BOLD_PATTERN`、`UNDERLINE_RATIO`、`MIN_UNDERLINE`、`MAX_ATTEMPTS`、`add_blanks`、`dictation`、`dictation_zh` |
 
@@ -30,20 +30,22 @@
 - `dsocr(image_path)`：读图 → base64 → `ocrer`，是一次模型调用。
 - `aijsoner(text)`：文本 → `jsoner` + `json_object`，走 `ask_json_with_retry`（`parse` 是私有的 `_to_words`，缺 `en` / `zh` 触发同对话追问，不重跑 OCR）。
 - `process_images(picpath)` 串成两步，得到 `score=None` 的新词条。
-- `save_words(json_words, path)` 做“读-追加-写”，每张图识别完**立即落盘**；中间没有 `await`，单事件循环内不会被其他协程打断（改成多线程写入时必须自己加锁）。
-- `recognize_dir(image_dir, jsonpath)` 用信号量控并发、`gather(return_exceptions=True)` 收集结果，失败图片打印后跳过。
-- `recognize_images()` 是入口，无产出返回 `None`。
+- 每张图片写一个同名 json（`a.jpg` → `data/json/a.json`），识别完**立即落盘**；中间没有 `await`，单事件循环内不会被其他协程打断（改成多线程写入时必须自己加锁）。
+- 同名 json 已存在时直接跳过，不调模型；同一目录里主名相同、后缀不同的图片（`a.jpg` 与 `a.png`）按路径排序后一个接一个追加 `_2`、`_3`，保证一张图一个文件（私有 `_target_paths`）。
+- `recognize_dir(image_dir, out_dir)` 用信号量控并发、`gather(return_exceptions=True)` 收集结果，失败图片打印后跳过。
+- `recognize_images()` 是入口：词条库里仍没有任何词条时返回 `None`，否则返回词条库目录 `data/json`（全部跳过时已有词条可继续打分与写故事）。
 
 ### `rank.py`
 
 - 私有 `_score_batch` 把一批词条交给 `ranker`；私有 `_parse_score` 把分数夹到 1–10 整数。
 - `score_items(items)`：每轮重新 `shuffle` 后按 `BATCH_SIZE` 切组，所有轮次所有组一起入队，成功轮次求平均并 `round(..., 1)`；**一轮都没成功的词条保留原分数**（通常是 `None`，下次补打），且不修改入参。
-- `rank_json(sourecjsonpath)` 只挑未打分词条请求并写回；`rank_words()` 是对 `words.json` 的薄封装。
+- `rank_json(sourecjsonpath)` 针对单个词条文件：只挑未打分词条请求并写回。
+- `rank_library()` 是入口：先 `load_library` 把 `data/json` 下全部图片词条汇总成一个全局列表（`refs` 记住每条来自哪个文件、第几条），只挑未打分的词条交给 `score_items`；因为打乱发生在汇总后的全局列表上，分组会跨文件混合、不局限于单张图片；分数按来源写回各自文件，返回汇总后的全部词条。
 
 ### `story.py`
 
 - `draft_story(top_items, tag="")` 用 `render` 拼输入、调 `story_maker`（`reasoning_effort="max"`）；落盘到 `output/md`，文件名 `story_%Y%m%d_%H%M%S{tag}` 再经 `unique_path` 防覆盖。
-- `make_stories(word_num, pool_num=None, ...)` 先 `rank_words()` 补齐分数，每篇**独立选词**，受 `STORY_CONCURRENCY` 限制，`gather(return_exceptions=True)` 让单篇失败不影响其他。
+- `make_stories(word_num, pool_num=None, ...)` 先 `rank_library()` 拿运行时汇总的全量词条并补齐分数，每篇在这个全局列表上**独立选词**（跨文件，不受单张图片限制），受 `STORY_CONCURRENCY` 限制，`gather(return_exceptions=True)` 让单篇失败不影响其他。
 - `story_to_pdf(...)` 用 `asyncio.to_thread` 并发转 PDF。
 
 ### `dictation.py`
@@ -65,6 +67,7 @@
 | 测试文件 | 覆盖内容 |
 | --- | --- |
 | `tests/unit/test_json_retry.py` | 追问重试、条数校验、尝试耗尽（mock 模型） |
-| `tests/unit/test_rank.py` | 分数归一化到 1–10 |
+| `tests/unit/test_rank.py` | 分数归一化到 1–10、跨文件汇总打分与写回、全局 shuffle 分组、已打分跳过 |
 | `tests/unit/test_dictation_blanks.py` / `tests/unit/test_dictation_zh.py` | 默写横线长度与序号、中文翻译映射与替换 |
-| `tests/integration/test_ocr_flow.py` / `tests/integration/test_dictation_flows.py` | OCR 落盘与 `save_words` 追加写、空目录不发请求、默写版与中文默写版落盘及 PDF 调用 |
+| `tests/integration/test_ocr_flow.py` / `tests/integration/test_dictation_flows.py` | 每张图片写同名 json、同名跳过不调模型、同名不同后缀加序号、空目录不发请求、单张失败不拖累其它；默写版与中文默写版落盘及 PDF 调用 |
+| `tests/integration/test_story_flow.py` | 写故事时汇总全部图片词条，高分取词与按概率抽词都跨文件 |
