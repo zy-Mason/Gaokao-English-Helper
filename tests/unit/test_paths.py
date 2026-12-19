@@ -44,7 +44,10 @@ def test_prepare_workspace_creates_data_and_output(workspace, tmp_path):
     result = paths.prepare_workspace(str(fresh))
     assert paths.workspace_dir() == result
     assert os.path.isdir(os.path.join(result, "data"))
-    assert os.path.isdir(os.path.join(result, "output"))
+    assert paths.md_dir() == os.path.join(result, "output", "md")
+    assert paths.pdf_dir() == os.path.join(result, "output", "pdf")
+    assert os.path.isdir(paths.md_dir())
+    assert os.path.isdir(paths.pdf_dir())
 
 
 def test_validate_workspace_rejects_missing_directory(tmp_path):

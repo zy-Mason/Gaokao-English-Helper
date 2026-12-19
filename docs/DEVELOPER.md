@@ -68,7 +68,7 @@ class WordItem(TypedDict):
 3. **识别落盘不加锁**：`save_words` 的"读-追加-写"中间没有 `await`，在单个事件循环内不会被其他协程打断；若将来改成多线程或多进程写入，必须自行加锁串行化。
 4. **同步阻塞调用进线程**：`md_to_pdf`、`image_to_base64` 都通过 `asyncio.to_thread` 执行，避免卡住事件循环。
 5. **路径沙箱**：所有手输路径都经 `ensure_in_workspace`，越界抛 `ValueError` 由上层提示；派生路径一律从 `infra.paths` 取，不在业务层拼字符串。
-6. **幂等优先**：打分跳过已有分数、故事名冲突自动追加序号，重复执行不覆盖也不重复付费。
+6. **幂等优先**：打分跳过已有分数、故事名冲突自动追加序号、选项 7 批量转 PDF 跳过已存在的同名 PDF，重复执行不覆盖也不重复付费。
 7. **两层容错、职责正交**：传输类故障交给 `AsyncOpenAI(max_retries=2)` 由 SDK 退避重试（不改对话、不重试 4xx）；模型已答但内容不合格由 `flows/json_retry.py` 的 `ask_json_with_retry` 在同一对话里追问（最多 3 次）。两者不叠加；内容 3 次仍不合格即放弃该组，相关词条保持未打分，下次自动补打。
 8. **单流程失败不退出**：`interact` 捕获异常打印后回到菜单，交互不中断。
 
@@ -127,7 +127,8 @@ python -m mypy                            # 类型检查，配置在 mypy.ini，
 | 文件 | 覆盖内容 |
 | --- | --- |
 | `tests/unit/test_schema.py` / `test_render.py` / `test_select.py` / `test_rank.py` / `test_dictation_blanks.py` / `test_dictation_zh.py` | 纯函数：词条契约、渲染、选词、分数归一化到 1–10、默写横线长度与序号、中文翻译映射与替换 |
-| `tests/unit/test_paths.py` / `test_io.py` / `test_store.py` | `unique_path` 多级冲突、`get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`find_latest_md` 边界、工作目录沙箱与校验报错、`prepare_workspace`、`save/load` 往返与畸形词条库、`clear_scores` |
+| `tests/unit/test_paths.py` / `test_io.py` / `test_store.py` | `unique_path` 多级冲突、`get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`find_latest_md` 边界、工作目录沙箱与校验报错、`prepare_workspace`（创建 `data`、`output/md`、`output/pdf`）、`save/load` 往返与畸形词条库、`clear_scores` |
+| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf` 同名文件；`md_dir_to_pdf` 批量转换、跳过已存在 PDF、缺少 md 目录返回空列表 |
 | `tests/unit/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段/类型报错、`base_url`/`model` 规范化、空值合并、向上查找、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
 | `tests/unit/test_cli.py` / `test_preflight.py` / `test_prompts.py` / `test_json_retry.py` | 输入归一化与篇数二次确认、依赖预检与失败退出、提示词按 key 覆盖与未知键、`ask_json_with_retry` 的追问重试/条数校验/耗尽（mock 模型） |
 | `tests/integration/test_import_chain.py` | 四个业务包下所有模块加 `src.main_cli`、`src.main_web` 两个入口都能导入；导入后没把 `pdfpecker` 拖进来（懒加载未被破坏） |
@@ -151,7 +152,7 @@ python -m mypy                            # 类型检查，配置在 mypy.ini，
 1. 在 `flows/` 对应文件（或新文件）实现入口，输入校验用 `infra/cli.py`，路径用 `infra/paths.py` 派生；
 2. `main_cli.py` 的 `MENU` 与 `CHOICES` 同时加编号；
 3. `run_choice` 增加分支，只做"取输入 + 调用入口"，异常交给 `interact` 统一兜底；
-4. 若产生新文件，一律落在 `output/`，且遵守沙箱校验；
+4. 若产生新文件，md 落在 `output/md/`、pdf 落在 `output/pdf/`，且遵守沙箱校验；
 5. 跑 `pytest`。
 
 **新增一次模型调用**

@@ -11,9 +11,10 @@ pytestmark = pytest.mark.unit
 
 
 def test_find_latest_md_picks_newest_and_skips_dictation(workspace):
-    old = Path(workspace) / "old.md"
-    new = Path(workspace) / "new.md"
-    dictation = Path(workspace) / "x_dictation.md"
+    md_root = Path(paths.md_dir())
+    old = md_root / "old.md"
+    new = md_root / "new.md"
+    dictation = md_root / "x_dictation.md"
     for path, mtime in ((old, 1), (new, 2), (dictation, 3)):
         path.write_text("", encoding="utf-8")
         os.utime(path, (mtime, mtime))
@@ -25,8 +26,9 @@ def test_find_latest_md_returns_none_when_no_md(workspace):
 
 
 def test_find_latest_md_can_include_dictation(workspace):
-    old = Path(workspace) / "old.md"
-    new = Path(workspace) / "x_dictation.md"
+    md_root = Path(paths.md_dir())
+    old = md_root / "old.md"
+    new = md_root / "x_dictation.md"
     for path, mtime in ((old, 1), (new, 2)):
         path.write_text("", encoding="utf-8")
         os.utime(path, (mtime, mtime))
@@ -54,13 +56,26 @@ def test_find_images_keeps_whitelisted_suffix_only(tmp_path):
 
 
 def test_find_latest_md_ignores_non_md_files(workspace):
-    (Path(workspace) / "notes.txt").write_text("x", encoding="utf-8")
+    md_root = Path(paths.md_dir())
+    (md_root / "notes.txt").write_text("x", encoding="utf-8")
     assert io.find_latest_md() is None
-    md = Path(workspace) / "story.md"
+    md = md_root / "story.md"
     md.write_text("", encoding="utf-8")
     assert io.find_latest_md() == str(md)
 
 
+def test_find_latest_md_only_scans_md_dir(workspace):
+    # 工作目录其它位置（如根目录）的 md 不算产物，不被选中
+    outside = Path(workspace) / "loose.md"
+    outside.write_text("", encoding="utf-8")
+    assert io.find_latest_md() is None
+
+
 def test_find_latest_md_returns_none_when_workspace_missing(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "_WORKSPACE", str(tmp_path / "missing"))
+    assert io.find_latest_md() is None
+
+
+def test_find_latest_md_returns_none_when_workspace_unset(monkeypatch):
+    monkeypatch.setattr(paths, "_WORKSPACE", "")
     assert io.find_latest_md() is None

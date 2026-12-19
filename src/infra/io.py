@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from typing import TextIO, cast
 
-from .paths import workspace_dir
+from .paths import md_dir, workspace_dir
 
 __all__ = ["find_images", "find_latest_md", "get_file_object", "unique_path"]
 
@@ -55,23 +55,26 @@ def find_images(path: str) -> list[str]:
 
 
 def find_latest_md(exclude_dictation: bool = True) -> str | None:
-    """返回工作目录下最近修改的 md 路径；没有时返回 None。
+    """返回 output/md 下最近修改的 md 路径；工作目录未设置或没有时返回 None。
 
-    递归扫描工作目录（含 output 等子目录）；默认跳过默写版（文件名含
-    _dictation），避免把生成结果当成故事原文。修改时间相同时按路径排序，
-    保证每次选到的是同一个文件。
+    所有生成的 md 都落在 output/md，这里只扫这一个目录；默认跳过默写版
+    （文件名含 _dictation），避免把生成结果当成故事原文。修改时间相同时按
+    路径排序，保证每次选到的是同一个文件。
     """
-    root = workspace_dir()
-    if not root or not os.path.isdir(root):
+    if not workspace_dir():
+        return None
+    root = md_dir()
+    if not os.path.isdir(root):
         return None
     mds = []
-    for dirpath, _, filenames in os.walk(root):
-        for name in filenames:
-            if not name.lower().endswith(".md"):
-                continue
-            if exclude_dictation and "_dictation" in name:
-                continue
-            mds.append(os.path.join(dirpath, name))
+    for name in os.listdir(root):
+        if not name.lower().endswith(".md"):
+            continue
+        if exclude_dictation and "_dictation" in name:
+            continue
+        path = os.path.join(root, name)
+        if os.path.isfile(path):
+            mds.append(path)
     if not mds:
         return None
     return max(mds, key=lambda path: (os.path.getmtime(path), path))

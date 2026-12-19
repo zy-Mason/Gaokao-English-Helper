@@ -42,7 +42,7 @@
 
 ### `story.py`
 
-- `draft_story(top_items, tag="")` 用 `render` 拼输入、调 `story_maker`（`reasoning_effort="max"`）；文件名 `story_%Y%m%d_%H%M%S{tag}` 再经 `unique_path` 防覆盖。
+- `draft_story(top_items, tag="")` 用 `render` 拼输入、调 `story_maker`（`reasoning_effort="max"`）；落盘到 `output/md`，文件名 `story_%Y%m%d_%H%M%S{tag}` 再经 `unique_path` 防覆盖。
 - `make_stories(word_num, pool_num=None, ...)` 先 `rank_words()` 补齐分数，每篇**独立选词**，受 `STORY_CONCURRENCY` 限制，`gather(return_exceptions=True)` 让单篇失败不影响其他。
 - `story_to_pdf(...)` 用 `asyncio.to_thread` 并发转 PDF。
 
@@ -50,9 +50,9 @@
 
 - `BOLD_PATTERN = \*\*(.+?)\*\*` 非贪婪匹配加粗片段。
 - 私有 `_blank_length` 按可见字符数（不计空白）× `UNDERLINE_RATIO` 计算横线长度，最少 `MIN_UNDERLINE`；`add_blanks(text)` 在原加粗后追加“序号.横线”。
-- `dictation(md_path)` 生成 `_dictation.md`。
+- `dictation(md_path)` 在 `output/md` 生成 `_dictation.md`。
 - 私有 `_translate` 先对加粗片段去重保序，再走 `ask_json_with_retry` 拿到 `{英文: 中文}`；私有 `_add_zh_blanks` 替换为中文后补横线。
-- `dictation_zh(md_path)` 写 `_dictation_zh.md` 并转 PDF，返回 `(md, pdf)`。
+- `dictation_zh(md_path)` 在 `output/md` 写 `_dictation_zh.md` 并转 PDF（PDF 落在 `output/pdf`），返回 `(md, pdf)`。
 
 ## 边界与不做的事
 

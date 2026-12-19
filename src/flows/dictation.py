@@ -9,6 +9,7 @@ from typing import Any
 
 from ..core.schema import EN_KEY, ZH_KEY
 from ..infra.io import get_file_object
+from ..infra.paths import md_dir
 from ..infra.pdf import md_to_pdf
 from ..llm.prompts import get_prompt
 
@@ -53,10 +54,10 @@ def add_blanks(text: str) -> str:
 
 
 def dictation(md_path: str) -> str:
-    """给 md 里每个加粗英文后面加默写横线，落盘到同目录，返回新 md 路径。
+    """给 md 里每个加粗英文后面加默写横线，落盘到 output/md，返回新 md 路径。
 
     :param md_path: 原始 md 路径，通常是 draft_story 生成的故事
-    :return: 默写版 md 路径（原文件名加 _dictation 后缀）
+    :return: 默写版 md 路径（原文件名加 _dictation 后缀，位于 output/md）
     """
     if not os.path.isfile(md_path):
         raise FileNotFoundError(f"文件不存在: {md_path}")
@@ -64,8 +65,8 @@ def dictation(md_path: str) -> str:
     with get_file_object(md_path, "r") as datafile:
         text = datafile.read()
 
-    base, ext = os.path.splitext(md_path)
-    new_mdpath = f"{base}_dictation{ext}"
+    name, ext = os.path.splitext(os.path.basename(md_path))
+    new_mdpath = os.path.join(md_dir(), f"{name}_dictation{ext}")
     with get_file_object(new_mdpath, "w") as datafile:
         datafile.write(add_blanks(text))
     print(f"默写版 Markdown 已保存：{new_mdpath}")
@@ -118,7 +119,7 @@ def _add_zh_blanks(text: str, mapping: dict[str, str]) -> str:
 
 
 async def dictation_zh(md_path: str) -> tuple[str, str]:
-    """把 md 里每个加粗英文翻译成中文并补默写横线，落盘同目录 md 与 pdf。
+    """把 md 里每个加粗英文翻译成中文并补默写横线，落盘 output/md 与 output/pdf。
 
     :param md_path: 原始 md 路径，通常是 draft_story 生成的故事
     :return: (中文默写版 md 路径, pdf 路径)，文件名加 _dictation_zh 后缀
@@ -136,8 +137,8 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
     print(f"共 {len(phrases)} 个加粗片段，正在让模型翻译……")
     mapping = await _translate(phrases)
 
-    base, ext = os.path.splitext(md_path)
-    new_mdpath = f"{base}_dictation_zh{ext}"
+    name, ext = os.path.splitext(os.path.basename(md_path))
+    new_mdpath = os.path.join(md_dir(), f"{name}_dictation_zh{ext}")
     with get_file_object(new_mdpath, "w") as datafile:
         datafile.write(_add_zh_blanks(text, mapping))
     print(f"中文默写版 Markdown 已保存：{new_mdpath}")

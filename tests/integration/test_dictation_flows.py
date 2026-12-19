@@ -7,14 +7,16 @@ from pathlib import Path
 import pytest
 
 from src.flows import dictation
+from src.infra import paths
 
 pytestmark = pytest.mark.integration
 
 
-def test_dictation_writes_new_md_with_blanks(tmp_path):
+def test_dictation_writes_new_md_with_blanks(workspace, tmp_path):
     source = tmp_path / "story.md"
     source.write_text("Before **look forward to** after.", encoding="utf-8")
     result = dictation.dictation(str(source))
+    assert Path(result).parent == Path(paths.md_dir())
     assert os.path.basename(result) == "story_dictation.md"
     content = Path(result).read_text(encoding="utf-8")
     assert "1." in content and "__" in content
@@ -27,7 +29,8 @@ def test_dictation_raises_when_source_missing(tmp_path):
         dictation.dictation(str(tmp_path / "missing.md"))
 
 
-def test_dictation_zh_deduplicates_phrases_and_writes_translated_md(monkeypatch, tmp_path):
+def test_dictation_zh_deduplicates_phrases_and_writes_translated_md(
+        monkeypatch, workspace, tmp_path):
     source = tmp_path / "story.md"
     source.write_text(
         "I **look forward to** the trip and **look forward to** it.", encoding="utf-8")
@@ -37,14 +40,17 @@ def test_dictation_zh_deduplicates_phrases_and_writes_translated_md(monkeypatch,
         seen.append(list(phrases))
         return {"look forward to": "期待"}
 
+    def fake_md_to_pdf(md_path):
+        return os.path.join(paths.pdf_dir(), Path(md_path).stem + ".pdf")
+
     monkeypatch.setattr(dictation, "_translate", fake_translate)
-    monkeypatch.setattr(dictation, "md_to_pdf", lambda path: path[:-3] + ".pdf")
+    monkeypatch.setattr(dictation, "md_to_pdf", fake_md_to_pdf)
 
     md_path, pdf_path = asyncio.run(dictation.dictation_zh(str(source)))
 
     assert seen == [["look forward to"]]
-    assert Path(md_path).name == "story_dictation_zh.md"
-    assert Path(pdf_path).name == "story_dictation_zh.pdf"
+    assert Path(md_path) == Path(paths.md_dir()) / "story_dictation_zh.md"
+    assert Path(pdf_path) == Path(paths.pdf_dir()) / "story_dictation_zh.pdf"
     assert Path(md_path).read_text(encoding="utf-8") == (
         "I **期待** 1._______  the trip and **期待** 2._______  it.")
     assert source.read_text(encoding="utf-8").startswith("I **look forward to**")

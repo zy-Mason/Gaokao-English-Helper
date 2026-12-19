@@ -39,7 +39,7 @@ python -m src.dev.ai        # 手动调试脚本
 | `create_config_template` | 选项 10：调用 `infra.config.create_template(workspace_dir())`，报告模板路径；上层已有配置时打印“新模板优先生效”提示；已存在时打印拒绝原因 |
 | `run_full_pipeline` | 完整流程：识别无产出则提前结束 → 打分 → 询问取词数与故事数 → 生成并转 PDF |
 | `run_choice` | 单个选项的分发；每个分支只做“取输入 + 调用一个 flow 入口” |
-| `ask_workspace` | 校验并设置工作目录、创建 `data/`、`output/`；`images/` 必须已存在 |
+| `ask_workspace` | 校验并设置工作目录、创建 `data/`、`output/md/`、`output/pdf/`；`images/` 必须已存在 |
 | `interact` | 先确认工作目录 → `check_workspace_config` 校验配置与 Key → 失败打印原因与 `guide_text` 并 `SystemExit(1)`；通过后由私有 `_apply_settings` 应用到 llm 客户端与提示词，之后每个流程执行完都回到菜单，单流程异常只打印并继续 |
 | `_apply_settings`（私有） | 把 `Settings` 拆给 `llm.client.configure` 与 `llm.prompts.configure_prompts`；私有名称，别的外部模块不得导入 |
 

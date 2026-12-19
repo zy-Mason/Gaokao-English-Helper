@@ -27,9 +27,10 @@ from .infra.cli import ask_positive_int, ask_story_count, ask_word_num, normaliz
 from .infra.config import (ConfigError, Settings, check_workspace_config,
                            create_template, guide_text)
 from .infra.io import find_latest_md
-from .infra.paths import (data_dir, ensure_in_workspace, output_dir,
-                          prepare_workspace, words_json_path, workspace_dir)
-from .infra.pdf import md_to_pdf
+from .infra.paths import (data_dir, ensure_in_workspace, md_dir, output_dir,
+                          pdf_dir, prepare_workspace, words_json_path,
+                          workspace_dir)
+from .infra.pdf import md_dir_to_pdf, md_to_pdf
 from .llm.client import configure as configure_client
 from .llm.prompts import configure_prompts
 
@@ -40,7 +41,7 @@ MENU: str = """请选择要执行的流程：
   4. 清除 words.json 中的分数（重新打分前使用）
   5. 走完整流程（识别 → 打分 → n 个故事 → PDF）
   6. 生成默写版 md（加横线）并转 PDF
-  7. 把指定 md 转成同目录 PDF
+  7. 把 output/md 下所有 md 转成 PDF（已有 PDF 的跳过）
   8. 生成中文默写版（译文+横线）并转 PDF
   9. 按分数概率写故事并转 PDF（前 x 个中抽 y 个，可并发生成 n 个）
   10. 生成配置文件模板（工作目录下 geh_settings.json）
@@ -129,18 +130,14 @@ async def run_choice(choice: str) -> None:
             pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
             print(f"PDF 已生成：{pdfpath}")
     elif choice == "7":
-        mdpath = input("请输入要转 PDF 的 md 路径：").strip().strip('"')
-        if not mdpath:
-            print("未输入路径，已取消")
-            return
-        try:
-            mdpath = ensure_in_workspace(mdpath, "md 路径")
-        except ValueError as exc:
-            print(exc)
-            return
-        # PDF 与 md 同目录，文件名相同；md_to_pdf 是同步阻塞调用，放进线程
-        pdfpath = await asyncio.to_thread(md_to_pdf, mdpath)
-        print(f"PDF 已生成：{pdfpath}")
+        # 批量转换是同步阻塞调用，放进线程避免卡住事件循环
+        converted, skipped = await asyncio.to_thread(md_dir_to_pdf)
+        for pdfpath in converted:
+            print(f"PDF 已生成：{pdfpath}")
+        for pdfpath in skipped:
+            print(f"PDF 已存在，跳过：{pdfpath}")
+        if not converted and not skipped:
+            print(f"{md_dir()} 下没有 md 文件")
     elif choice == "8":
         mdpath = ask_md_path()
         if mdpath:
@@ -170,7 +167,7 @@ def ask_workspace() -> str:
             continue
         print(f"工作目录：{workspace}")
         print(f"词条库目录：{data_dir()}")
-        print(f"输出目录：{output_dir()}")
+        print(f"输出目录：{output_dir()}（md：{md_dir()}，pdf：{pdf_dir()}）")
         return workspace
 
 

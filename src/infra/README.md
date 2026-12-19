@@ -14,9 +14,9 @@
 
 | 模块 | 职责（与模块 docstring 同源） | 公开接口 |
 | --- | --- | --- |
-| `paths.py` | 工作目录状态与目录布局：整个进程共用一个工作目录，`images`/`data`/`output` 都归到它下面 | `workspace_dir`、`images_dir`、`data_dir`、`json_dir`、`words_json_path`、`output_dir`、`validate_workspace`、`set_workspace`、`prepare_workspace`、`is_in_workspace`、`ensure_in_workspace` |
+| `paths.py` | 工作目录状态与目录布局：整个进程共用一个工作目录，`images`/`data`/`output` 都归到它下面，md 与 pdf 分置 `output` 子目录 | `workspace_dir`、`images_dir`、`data_dir`、`json_dir`、`words_json_path`、`output_dir`、`md_dir`、`pdf_dir`、`validate_workspace`、`set_workspace`、`prepare_workspace`、`is_in_workspace`、`ensure_in_workspace` |
 | `io.py` | 文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验 | `get_file_object`、`find_images`、`find_latest_md`、`unique_path` |
-| `pdf.py` | md → pdf 转换：`pdfpecker` 在函数内导入，不做 PDF 的流程不必拖入这个重量级依赖 | `md_to_pdf` |
+| `pdf.py` | md → pdf 转换：md 统一来自 `output/md`、pdf 统一写到 `output/pdf`；`pdfpecker` 在函数内导入，不做 PDF 的流程不必拖入这个重量级依赖 | `md_dir_to_pdf`、`md_to_pdf` |
 | `cli.py` | 命令行输入的小工具：统一输入归一化和正整数校验，供菜单和完整流程共用 | `normalize_digits`、`ask_positive_int`、`ask_yes_no`、`ask_word_num`、`ask_story_count` |
 | `preflight.py` | 启动前依赖预检：检查当前入口所需的第三方依赖是否已安装且可导入 | `ENTRY_DEPENDENCIES`、`ENTRY_LABELS`、`check_dependencies`、`run_dependency_check` |
 | `config.py` | 配置文件（`geh_settings.json`）的查找、校验、模板生成与 API Key 有效性检查 | `CONFIG_FILENAME`、`API_KEY_ENV`、`DEFAULT_BASE_URL`、`DEFAULT_MODEL`、`API_KEY_TIMEOUT`、`PROMPT_KEYS`、`TOP_LEVEL_KEYS`、`ConfigError`、`Settings`、`KeyCheckResult`、`ConfigCheckResult`、`discover_config`、`load_config`、`resolve_settings`、`build_template`、`create_template`、`check_api_key`、`check_workspace_config`、`guide_text` |
@@ -27,22 +27,23 @@
 
 - 模块级 `_WORKSPACE` 保存当前工作目录，**全进程唯一**；它是私有名称，跨模块只能通过下面的公开函数读写。
 - `validate_workspace(path)` 只校验目录存在且含 `images/`，返回绝对路径，**不改全局状态**——Web 端校验候选目录时先调它，全部通过才 `prepare_workspace`。
-- `set_workspace(path)` 在 `validate_workspace` 之上写 `_WORKSPACE`；`prepare_workspace(path)` 再创建 `data/`、`output/`。
-- `words_json_path()` 等派生路径必须在 `set_workspace` / `prepare_workspace` 之后调用，**不能存成模块常量**。
+- `set_workspace(path)` 在 `validate_workspace` 之上写 `_WORKSPACE`；`prepare_workspace(path)` 创建 `data/`、`output/md/`、`output/pdf/`。
+- `words_json_path()`、`md_dir()`、`pdf_dir()` 等派生路径必须在 `set_workspace` / `prepare_workspace` 之后调用，**不能存成模块常量**。
 - `is_in_workspace(path)` 用 `normcase` 前缀比较（Windows 大小写不敏感）；`ensure_in_workspace(path, what)` 越界抛 `ValueError`。
 
 ### `io.py`
 
 - `get_file_object(file_path, ...)` 自动建目录与空文件，默认追加模式。
 - `find_images(path)` 只看一层，按后缀白名单过滤。
-- `find_latest_md(exclude_dictation=True)` 递归扫描，默认排除文件名含 `_dictation` 的产物，按 `(mtime, path)` 取最大，保证结果稳定。
+- `find_latest_md(exclude_dictation=True)` 只扫描 `output/md`，默认排除文件名含 `_dictation` 的产物，按 `(mtime, path)` 取最大，保证结果稳定；工作目录未设置或目录不存在时返回 `None`。
 - `unique_path(path)` 冲突时追加 `_2`、`_3`。
 
 ### `pdf.py`
 
 - `md_to_pdf(md_path)` 先做沙箱校验，再 `import pdfpecker`（**函数内懒加载**，导入业务模块时不触发）。
 - 用字体栈 `cjk_style_sheet` 让正文与 code/pre 都能命中中文字体。
-- 输出与源 md 同目录同名。
+- 输出固定写到 `output/pdf` 下与源文件同名的 PDF，目录不存在时自动创建。
+- `md_dir_to_pdf()` 扫描 `output/md` 下所有 md 逐个转换，目标 PDF 已存在的跳过；返回 `(新生成的 pdf 路径列表, 跳过的 pdf 路径列表)`，md 目录不存在时返回两个空列表。
 
 ### `cli.py`
 
@@ -76,8 +77,9 @@
 
 | 测试文件 | 覆盖内容 |
 | --- | --- |
-| `tests/unit/test_paths.py` | 工作目录沙箱、`validate_workspace` / `prepare_workspace`、越界报错、`unique_path` |
-| `tests/unit/test_io.py` | `get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`find_latest_md` 边界 |
+| `tests/unit/test_paths.py` | 工作目录沙箱、`validate_workspace` / `prepare_workspace`、`md_dir` / `pdf_dir` 布局、越界报错、`unique_path` |
+| `tests/unit/test_io.py` | `get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`find_latest_md` 边界（只扫 `output/md`） |
+| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf`、`md_dir_to_pdf` 批量转换与跳过已存在 PDF |
 | `tests/unit/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段报错、空值合并、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
 | `tests/unit/test_cli.py` | 输入归一化与篇数二次确认 |
 | `tests/unit/test_preflight.py` | 依赖预检与失败退出 |

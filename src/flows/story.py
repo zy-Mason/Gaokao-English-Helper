@@ -9,7 +9,7 @@ from ..core.render import render
 from ..core.schema import ITEMS_KEY, WordItem
 from ..core.select import select_items
 from ..infra.io import get_file_object, unique_path
-from ..infra.paths import output_dir
+from ..infra.paths import md_dir
 from ..infra.pdf import md_to_pdf
 from ..llm.client import ask_ai_notool
 from ..llm.prompts import get_prompt
@@ -39,7 +39,7 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
     answer = await ask_ai_notool(messages, reasoning_effort="max")
     # 文件名带时间戳和序号；同名时由 unique_path 追加序号，不覆盖旧故事
     mdpath = unique_path(
-        os.path.join(output_dir(), f"story_{datetime.now():%Y%m%d_%H%M%S}{tag}.md"))
+        os.path.join(md_dir(), f"story_{datetime.now():%Y%m%d_%H%M%S}{tag}.md"))
     with get_file_object(mdpath, "w") as datafile:
         datafile.write(answer.content or "")
     print(f"Markdown 已保存：{mdpath}")

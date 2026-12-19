@@ -38,8 +38,9 @@ from .flows.story import STORY_CONCURRENCY, story_to_pdf
 from .infra.config import (ConfigCheckResult, ConfigError, Settings,
                            check_workspace_config, create_template, guide_text)
 from .infra.io import find_latest_md
-from .infra.paths import (ensure_in_workspace, output_dir, prepare_workspace,
-                          validate_workspace, words_json_path, workspace_dir)
+from .infra.paths import (ensure_in_workspace, md_dir, output_dir, pdf_dir,
+                          prepare_workspace, validate_workspace,
+                          words_json_path, workspace_dir)
 from .infra.pdf import md_to_pdf
 from .llm.client import configure as configure_client
 from .llm.prompts import configure_prompts
@@ -136,7 +137,7 @@ class WebUI:
     def _build_workspace(self) -> None:
         with ui.card().classes("w-full"):
             ui.label("1. 工作目录").classes("text-base font-semibold")
-            ui.label("工作目录里需要有 images 文件夹；data、output 会自动创建。").classes(
+            ui.label("工作目录里需要有 images 文件夹；data、output/md、output/pdf 会自动创建。").classes(
                 "text-xs text-gray-500")
             with ui.row().classes("w-full items-end gap-2"):
                 self.workspace_input = ui.input(
@@ -214,7 +215,9 @@ class WebUI:
         """刷新工作目录、词条统计与最新故事；流程结束后和页面打开时调用。"""
         root = workspace_dir()
         self.workspace_label.text = f"当前工作目录：{root or '（未设置）'}"
-        self.output_label.text = f"输出目录：{output_dir() if root else '（未设置）'}"
+        self.output_label.text = (
+            f"输出目录：{output_dir()}（md：{md_dir()}，pdf：{pdf_dir()}）"
+            if root else "（未设置）")
         if not root:
             self.words_label.text = "词条库：（未设置工作目录）"
             self.latest_label.text = "留空时使用最新故事：需要先设置工作目录"

@@ -1,11 +1,11 @@
 # Copyright (C) 2026 Mason 朱懿
-"""工作目录状态与目录布局：整个进程共用一个工作目录，images/data/output 都归到它下面。"""
+"""工作目录状态与目录布局：整个进程共用一个工作目录，images/data/output 都归到它下面，md 与 pdf 分置 output 子目录。"""
 import os
 
 __all__ = [
     "data_dir", "ensure_in_workspace", "images_dir", "is_in_workspace",
-    "json_dir", "output_dir", "prepare_workspace", "set_workspace",
-    "validate_workspace", "words_json_path", "workspace_dir",
+    "json_dir", "md_dir", "output_dir", "pdf_dir", "prepare_workspace",
+    "set_workspace", "validate_workspace", "words_json_path", "workspace_dir",
 ]
 
 # 工作目录：main 启动时交互设置，images/data/output 都归到它下面
@@ -62,19 +62,30 @@ def words_json_path() -> str:
 
 
 def output_dir() -> str:
-    """工作目录下的 output 目录，存放故事 md/pdf。"""
+    """工作目录下的 output 根目录，其下再分 md 与 pdf 子目录。"""
     return os.path.join(workspace_dir(), "output")
 
 
+def md_dir() -> str:
+    """output 下的 md 目录，所有生成的 Markdown 都放在这里。"""
+    return os.path.join(output_dir(), "md")
+
+
+def pdf_dir() -> str:
+    """output 下的 pdf 目录，所有转换出的 PDF 都放在这里。"""
+    return os.path.join(output_dir(), "pdf")
+
+
 def prepare_workspace(path: str) -> str:
-    """设置工作目录并创建 data、output 子目录，返回绝对路径。
+    """设置工作目录并创建 data、output/md、output/pdf 子目录，返回绝对路径。
 
     images 必须预先存在（由 set_workspace 校验）；data、output 不要求预存，
     启动时统一创建，避免写文件时缺目录。命令行与 Web 入口共用这一处。
     """
     workspace = set_workspace(path)
     os.makedirs(data_dir(), exist_ok=True)
-    os.makedirs(output_dir(), exist_ok=True)
+    os.makedirs(md_dir(), exist_ok=True)
+    os.makedirs(pdf_dir(), exist_ok=True)
     return workspace
 
 
