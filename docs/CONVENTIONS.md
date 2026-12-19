@@ -1,0 +1,170 @@
+# 项目规范（Project Conventions）
+
+> 面向所有改代码、写文档、加测试的人。架构与流程见[开发者手册](DEVELOPER.md)，各包细节见[src 总览](../src/README.md)及其子包 README，使用说明见[用户手册](USER.md)。
+>
+> **第 0 条原则：每条规范都要有守护。** 有自动化测试的写在“守护”列里；没有的必须标明“人工评审”，并在评审时逐项检查。没有守护的规则会腐化，所以宁可不写，也不要写了没人管。
+
+## 0. 总览
+
+| 编号 | 规范 | 违反时的表现 | 守护 |
+| --- | --- | --- | --- |
+| [C1](#c1-单向依赖不得反向) | 依赖单向，不得反向 | 低层 import 高层、`flows` 私自横向依赖 | `tests/integration/test_layers.py` |
+| [C2](#c2-公开接口与下划线私有) | 下划线不对外暴露，`__all__` 齐全 | 模块缺 `__all__`、跨模块导入私有名、星号导入 | `tests/integration/test_public_api.py` |
+| [C3](#c3-文档与代码对齐) | 文档与代码对齐，每包一份 README | 文档引用不存在的路径/名称、模块没有归属说明、旧文档与新代码打架 | `tests/integration/test_docs.py` |
+| [C4](#c4-测试与覆盖率) | 测试分层，覆盖率守住基线 | 用例漏标 marker、默认测试联网、覆盖率跌破底线 | `pytest.ini` + `tests/conftest.py` + `.coveragerc` |
+| [C5](#c5-提交前自检) | 改动一次到位 | 改完接口忘了改文档/`__all__` | 人工评审（见检查清单） |
+
+## C1 单向依赖，不得反向
+
+**分层与方向**
+
+```
+infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
+```
+
+| 层 | 包 | 可以依赖 |
+| --- | --- | --- |
+| 0 | `infra`、`llm` | 谁都不依赖（只用标准库或第三方库） |
+| 1 | `core` | 第 0 层（实际只用到 `infra.io`） |
+| 2 | `flows` | 第 0、1 层 + `FLOWS_WHITELIST` 里的同层模块 |
+| 3 | `main_cli.py`、`main_web.py` | 任意层 |
+
+- **C1.1** 只能依赖同层或更低层；高层被低层 import 即违规。
+- **C1.2** `llm` 与 `infra` 互不依赖：`llm` 不发业务 JSON、`infra` 不调模型。两者的默认配置值是**两份人工同步的常量**（`llm/client.py` 与 `infra/config.py`），改一处必须改另一处。
+- **C1.3** `flows` 同层横向依赖必须登记在 `tests/integration/test_layers.py` 的 `FLOWS_WHITELIST`，并在注释里写明理由。现有四条：`flows.story → flows.rank`、`flows.rank` / `flows.ocr` / `flows.dictation` → `flows.json_retry`。**没登记就是违规**，不要靠“就这一次”绕过去。
+- **C1.4** 包内导入一律相对导入（同层 `.schema`、跨包 `..core.schema`）；不写 `sys.path` 补丁，不写 `core.*` 这种顶层名字。
+- **C1.5** `src/dev/` 不参与分层检查（脚本性质），但也别把业务逻辑写进去——验证完的逻辑要落到 `flows/` 或 `infra/`。
+- **C1.6** “顺手 import 一下”不是理由：确需越层，先改分层设计（调层号或加白名单）并写清理由，再改代码。
+
+**为什么**：分层是这套代码唯一的可维护性护栏。低层反向依赖高层会让导入成环、把模型调用带进纯逻辑（`core` 就再也测不了）、也让人无法判断一个改动的影响面。
+
+**违规长什么样**
+
+```python
+# core/store.py 里出现这行 → C1 违规
+from ..flows.rank import score_items        # 第 1 层反向依赖第 2 层
+```
+
+**怎么判、怎么改**
+
+```powershell
+pytest tests/integration/test_layers.py     # 报错会直接列出 `模块 → 目标（反向：第 X 层依赖第 Y 层）`
+```
+
+要么把依赖删掉（把参数从调用方传进来，像 `infra.cli.ask_story_count(limit)` 那样），要么把公共部分下沉到更低层，要么在 `FLOWS_WHITELIST` 登记并说明理由。
+
+## C2 公开接口与下划线私有
+
+- **C2.1** 每个模块（含 `__init__.py`、两个入口、`dev/` 脚本）都必须用**字面量列表**声明 `__all__`，且满足：无重复、不含下划线名称、不含不存在的名称（幽灵名）、模块自身定义的所有公开函数/类/常量都列进去。包 `__init__.py` 目前统一 `__all__ = []`，即“包本身不导出名称，按子模块导入”。
+- **C2.2** 单下划线开头就是模块私有：`_WORKSPACE`、`_parse_score`、`_apply_settings`、`_client` 等。`__dunder__` 属于 Python 协议名，**不算私有**（否则 `__all__` 和 `__init__` 自己就没法用了）。
+- **C2.3** 跨模块只能导入目标 `__all__` 里的公开名称；禁止导入私有名称、禁止 `from x import *`、禁止导入私有模块。
+- **C2.4** `__all__` 的排序不强制（现状按“常量在前、函数在后、同类按字母序”分组），但**新增公开名必须同步写进 `__all__`**，否则测试直接失败。
+- **C2.5** 测试允许调用私有名称（白盒测试是正当需求，`tests/` 不受 C2.3 限制），但**禁止为了测试而在生产代码里保留没人用的私有名**；测试改私有实现时要同步改测试，不要反过来用测试绑死实现细节。
+- **C2.6** 私有是“模块内可见”，不是“类内可见”的替代品：类内部的辅助方法同样用下划线，`WebUI._build`、`WebUI._flush_log` 就是例子。
+
+**为什么**：`__all__` 是模块对外的唯一合同，下划线是“这里可以随便改”的标记。有了这两条，重构模块内部才不会牵连全仓。
+
+**怎么判、怎么改**
+
+```powershell
+pytest tests/integration/test_public_api.py   # 报错会列出模块名与具体违规名称
+```
+
+新增一个公开函数后忘了写 `__all__`：
+
+```
+src/core/select.py：公开定义未列入 __all__：select_items
+```
+
+补进 `__all__` 即可；如果它其实不该对外，就改名加下划线。
+
+## C3 文档与代码对齐
+
+**文档分工**（一份信息只放一处，其他地方只链接、不复述）
+
+| 文档 | 写什么 | 不写什么 |
+| --- | --- | --- |
+| `src/<包>/README.md`（含 [src 总览](../src/README.md) 与 [dev](../src/dev/README.md)，共 6 份） | 本包的定位、模块清单、公开接口、逐模块要点、边界、相关测试 | 不写业务流程教程、不写使用步骤 |
+| 模块 docstring | 一句话职责（“做什么、返回什么”） | 不写长篇实现细节，细节下沉到包 README |
+| [开发者手册](DEVELOPER.md) | 架构总览、模块地图（只到大纲）、数据契约、设计决策、并发参数、测试分层、扩展指南、已知边界 | 不重复包 README 里的逐模块细节 |
+| [项目规范](CONVENTIONS.md)（本文） | 硬约束与判定方式 | 不写模块怎么用 |
+| [用户手册](USER.md) | 安装、启动、菜单项、产物、常见问题 | 不写内部实现 |
+
+- **C3.1** 每个包目录（`src/` 及其下一级目录）必须有 `README.md`，作为该包细节的唯一出口。
+- **C3.2** 每个模块必须有非空模块 docstring，一句话说清职责；`src/README.md` 与各包 README 的“模块一览”表里的职责列与 docstring 同源，**改职责就两处一起改**。
+- **C3.3** 每个模块都必须在所属包的 README 里被提到（按文件名 `paths.py` 或 `infra/paths.py` 出现即可），不允许“代码里有、文档里查不到”的孤儿模块。
+- **C3.4** `docs/DEVELOPER.md` 的 §2 只保留模块地图大纲，细节一律链到对应包 README；不要把 README 的内容再抄回来。
+- **C3.5** 文档里用反引号引用的**路径、模块名、公开名称必须真实存在**；写错的引用会被测试直接拦下。
+- **C3.6** `docs/` 下每篇文档都要登记在 [docs/README.md](README.md) 的导航表里；文档间的相对链接必须能打开（含 `#锚点`）。
+- **C3.7** 改动的提交里，代码与文档必须一起改：改公开名 → `__all__` + docstring + 包 README；改分层 → 开发者手册 §1/§2 与本规范 C1；改数据契约 → 开发者手册 §3 与提示词说明。**接口改了文档没改，视为改动未完成。**
+
+**怎么判**
+
+```powershell
+pytest tests/integration/test_docs.py
+```
+
+报错会指出哪个文件、哪一行、哪个引用不存在（或者是哪个模块没被 README 提到）。
+
+## C4 测试与覆盖率
+
+**测试分层**（`pytest.ini` + `tests/conftest.py` 强制）
+
+| 目录 | marker | 判定 | 运行方式 |
+| --- | --- | --- | --- |
+| `tests/unit/` | `unit` | 只测单模块；模型、HTTP、`input` 全用 stub/mock 隔离；用例互不影响、与顺序无关 | `pytest -m unit` |
+| `tests/integration/` | `integration` | 跨模块链路与仓库级契约：真实落盘、导入链、分层、`__all__`、文档对齐、菜单同步 | `pytest -m integration` |
+| `tests/live/` | `live` | 在线测试，读真实配置访问模型，可能消耗额度 | 只能显式 `pytest tests/live` |
+
+- **C4.1** 用例必须放在对应目录、只带对应 marker；漏标或放错目录在收集阶段就报错（`--strict-markers` + `conftest.py` 校验）。`tests/live` 不进 `testpaths`，默认 `pytest` 不会收集。
+- **C4.2** 离线测试**不联网、不需要 API Key**：模型调用用 stub/mock，`openai` 与 `nicegui` 缺失时由 `tests/conftest.py` 注入 stub。任何让默认 `pytest` 需要真 Key 或联网的改动都不合规范。
+- **C4.3** 新增功能必须有测试；修 bug 先补一条能复现的失败用例；纯函数放 `unit`，跨模块链路/契约放 `integration`。真实调模型的回归放 `tests/live` 或 `src/dev/`，不进默认测试。
+- **C4.4** 覆盖率按 `.coveragerc` 的口径统计：`source = src`，`omit` 掉 `dev/*`、`main_cli.py`、`main_web.py`、`infra/pdf.py`。理由见表下“豁免”。
+- **C4.5** 覆盖率是**棘轮**：`fail_under` 是底线，只能往上抬。当前实测 **79%**（781 语句、漏 164），底线设在 **78%**；把覆盖率提上去之后，请同步把 `fail_under` 调到新的实测值减一，别让底线长期滞后。
+- **C4.6** 覆盖率需在提交前本地执行 `pytest --cov`（CI 尚未接入）；跌破 `fail_under` 会直接失败，别只看 `pytest` 是否绿。
+
+**当前基线**
+
+| 范围 | 语句 | 覆盖率 | 说明 |
+| --- | --- | --- | --- |
+| `core` | 88 | 100% | 纯逻辑，全部覆盖 |
+| `infra`（不含 `pdf.py`） | 319 | 99% | 仅 `config.py` 少量错误分支未覆盖 |
+| `flows` | 306 | 59% | `json_retry` 100%、`dictation` 96%；`ocr` 51%、`rank` 34%、`story` 33% 的缺口主要是传输异常与失败分支 |
+| `llm` | 68 | 48% | `prompts` 100%；`client.py` 的请求构造只在 stub 下走到开头 |
+| 合计（统计口径内） | 781 | 79% | 全仓口径（含入口与 `dev/`）是 52%，被 UI 回调与脚本拉低 |
+
+**豁免清单**（这些文件不进覆盖率分母，但豁免不等于可以不测）
+
+| 豁免对象 | 理由 |
+| --- | --- |
+| `src/dev/*` | 手动调试脚本，本身就要真 Key 跑，输出靠人看 |
+| `src/main_cli.py` | 交互式菜单循环，输入靠 `input()` 拼装，行为由 `tests/integration/test_menu.py` 守同步 |
+| `src/main_web.py` | NiceGUI 事件回调与页面构建，脱离浏览器无法驱动 |
+| `src/infra/pdf.py` | 依赖 `pdfpecker`，且按设计在函数内懒加载，离线环境不保证安装 |
+
+精细化目标：先在 `tests/unit/` 给 `rank.py`、`story.py`、`ocr.py` 的失败分支补 stub 用例（把 `59%` 的 `flows` 推到 85% 以上），再补 `llm/client.py` 的请求构造断言；**不要**为了提高数字去写只走一遍赋值语句的空壳用例。
+
+```powershell
+pytest --cov                        # 离线测试 + 覆盖率，跌破 fail_under 直接失败
+pytest --cov --cov-report=term-missing   # 看哪些行没覆盖
+```
+
+## C5 提交前自检
+
+改动最后一次提交前，逐条确认：
+
+1. `pytest` 全绿（默认离线测试，不含 `live`）。
+2. `pytest --cov` 不低于 78%，且没有为凑数字写空壳用例。
+3. 新增/改名的公开名称已进 `__all__`，私有名称以下划线开头。
+4. 没引入反向依赖；若动了 `flows` 横向依赖，已登记 `FLOWS_WHITELIST` 并写理由。
+5. 改到的模块：docstring 一句话职责仍然准确；所属包 README 的模块表与要点已同步；`docs/DEVELOPER.md` 若涉及架构/契约/参数已同步。
+6. 新增文档已登记进 `docs/README.md` 导航表，`pytest tests/integration/test_docs.py` 通过。
+7. 提示词或数据字段有变动时，`core/schema.py`、`llm/prompts.py`、用户手册三处一致。
+8. 文件首行是 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文，注释讲“为什么”不复述代码；类型注解完整。
+
+## C6 规范自身的修改
+
+- 新增规则必须同时回答三件事：**违反时长什么样、怎么判定（测试或人工评审）、违反了怎么改**。答不上就别加。
+- 规则编号（C1–C6）不复用、不跳号重排；删规则就留空号并在提交信息里说明。
+- 规范与代码冲突时，二者必须在一个提交里对齐：要么改代码，要么先改规范并写明理由，不允许文档写一套、代码跑一套。
+- 本规范由 `tests/integration/test_docs.py` 守住“文档与代码不自相矛盾”的部分；分层、接口、测试分层的判定在各自的契约测试里。

@@ -1,4 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
+"""默写版生成：把故事里的加粗短语挖成横线（英文版），或换成中文并补横线（中文版）。"""
 import asyncio
 import json
 import math

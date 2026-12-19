@@ -1,0 +1,70 @@
+# flows/ —— 业务流程层
+
+> 导航：[src 总览](../README.md)｜[项目规范](../../docs/CONVENTIONS.md)｜[开发者手册](../../docs/DEVELOPER.md)｜并发参数表见[开发者手册 · 并发与容错参数](../../docs/DEVELOPER.md#5-并发与容错参数)
+
+分层位置：**第 2 层**，可依赖 `core` / `infra` / `llm`，被两个入口调用；本包不 import 入口模块（`main_cli` / `main_web`）。
+
+同层横向依赖必须列入 `tests/integration/test_layers.py` 的 `FLOWS_WHITELIST`，目前只有四条：`flows.story → flows.rank`（写故事前自动补打分），以及 `flows.rank` / `flows.ocr` / `flows.dictation` → `flows.json_retry`（共用 JSON 容错）。
+
+## 模块一览
+
+| 模块 | 职责（与模块 docstring 同源） | 公开接口 |
+| --- | --- | --- |
+| `json_retry.py` | 结构化 JSON 调用的容错：结构或条数不合格时，把回答接回同一对话追问重发 | `ask_json_with_retry` |
+| `ocr.py` | 图片识别流程：图片 → 文字 → 词条 → 写入唯一词条库 | `IMAGE_CONCURRENCY`、`MAX_ATTEMPTS`、`dsocr`、`aijsoner`、`process_images`、`save_words`、`recognize_dir`、`recognize_images` |
+| `rank.py` | 词条打分：每批交给模型打 1–10 分，多轮取平均，没打上的词条下次自动补打 | `BATCH_SIZE`、`ROUNDS`、`MAX_CONCURRENCY`、`MAX_ATTEMPTS`、`score_items`、`rank_json`、`rank_words` |
+| `story.py` | 批量生成英语小故事：选词 → 调模型写作 → 落盘 md → 转 PDF | `STORY_CONCURRENCY`、`draft_story`、`make_stories`、`story_to_pdf` |
+| `dictation.py` | 默写版生成：把故事里的加粗短语挖成横线（英文版），或换成中文并补横线（中文版） | `BOLD_PATTERN`、`UNDERLINE_RATIO`、`MIN_UNDERLINE`、`MAX_ATTEMPTS`、`add_blanks`、`dictation`、`dictation_zh` |
+
+## 逐模块要点
+
+### `json_retry.py`
+
+- `ask_json_with_retry(messages, expected, what, parse, max_attempts=...)`：取 JSON → 校验 `items` 是列表、条数等于 `expected`（`expected=None` 时跳过条数校验，供 OCR 用）→ 执行 `parse` 回调 → 不合格则把模型回答接回**同一对话**要求重发，最多 `max_attempts` 次；捕获 `ValueError` / `KeyError` / `AttributeError`。
+- 打分、翻译与 OCR 词条整理共用这一套，各自只提供 `parse`。
+- **传输类异常不在这里捕获**，原样上抛给 SDK 已重试后的结果。
+- 它属于编排层的容错策略，因此放在 `flows` 而不是 `llm`——`llm` 不知道“什么算合格的业务 JSON”。
+
+### `ocr.py`
+
+- `dsocr(image_path)`：读图 → base64 → `ocrer`，是一次模型调用。
+- `aijsoner(text)`：文本 → `jsoner` + `json_object`，走 `ask_json_with_retry`（`parse` 是私有的 `_to_words`，缺 `en` / `zh` 触发同对话追问，不重跑 OCR）。
+- `process_images(picpath)` 串成两步，得到 `score=None` 的新词条。
+- `save_words(json_words, path)` 做“读-追加-写”，每张图识别完**立即落盘**；中间没有 `await`，单事件循环内不会被其他协程打断（改成多线程写入时必须自己加锁）。
+- `recognize_dir(image_dir, jsonpath)` 用信号量控并发、`gather(return_exceptions=True)` 收集结果，失败图片打印后跳过。
+- `recognize_images()` 是入口，无产出返回 `None`。
+
+### `rank.py`
+
+- 私有 `_score_batch` 把一批词条交给 `ranker`；私有 `_parse_score` 把分数夹到 1–10 整数。
+- `score_items(items)`：每轮重新 `shuffle` 后按 `BATCH_SIZE` 切组，所有轮次所有组一起入队，成功轮次求平均并 `round(..., 1)`；**一轮都没成功的词条保留原分数**（通常是 `None`，下次补打），且不修改入参。
+- `rank_json(sourecjsonpath)` 只挑未打分词条请求并写回；`rank_words()` 是对 `words.json` 的薄封装。
+
+### `story.py`
+
+- `draft_story(top_items, tag="")` 用 `render` 拼输入、调 `story_maker`（`reasoning_effort="max"`）；文件名 `story_%Y%m%d_%H%M%S{tag}` 再经 `unique_path` 防覆盖。
+- `make_stories(word_num, pool_num=None, ...)` 先 `rank_words()` 补齐分数，每篇**独立选词**，受 `STORY_CONCURRENCY` 限制，`gather(return_exceptions=True)` 让单篇失败不影响其他。
+- `story_to_pdf(...)` 用 `asyncio.to_thread` 并发转 PDF。
+
+### `dictation.py`
+
+- `BOLD_PATTERN = \*\*(.+?)\*\*` 非贪婪匹配加粗片段。
+- 私有 `_blank_length` 按可见字符数（不计空白）× `UNDERLINE_RATIO` 计算横线长度，最少 `MIN_UNDERLINE`；`add_blanks(text)` 在原加粗后追加“序号.横线”。
+- `dictation(md_path)` 生成 `_dictation.md`。
+- 私有 `_translate` 先对加粗片段去重保序，再走 `ask_json_with_retry` 拿到 `{英文: 中文}`；私有 `_add_zh_blanks` 替换为中文后补横线。
+- `dictation_zh(md_path)` 写 `_dictation_zh.md` 并转 PDF，返回 `(md, pdf)`。
+
+## 边界与不做的事
+
+- 不解析菜单输入、不做交互确认（那在 `infra/cli.py` 与入口里）。
+- 不直接 `open()`：文件读写只走 `infra.io` / `infra.paths`，路径全部从 `infra.paths` 派生。
+- 不自行重试传输故障：传输类交给 `llm/client.py` 的 `max_retries=2`，内容不合格交给 `ask_json_with_retry`，两者不叠加。
+
+## 相关测试
+
+| 测试文件 | 覆盖内容 |
+| --- | --- |
+| `tests/unit/test_json_retry.py` | 追问重试、条数校验、尝试耗尽（mock 模型） |
+| `tests/unit/test_rank.py` | 分数归一化到 1–10 |
+| `tests/unit/test_dictation_blanks.py` / `tests/unit/test_dictation_zh.py` | 默写横线长度与序号、中文翻译映射与替换 |
+| `tests/integration/test_ocr_flow.py` / `tests/integration/test_dictation_flows.py` | OCR 落盘与 `save_words` 追加写、空目录不发请求、默写版与中文默写版落盘及 PDF 调用 |

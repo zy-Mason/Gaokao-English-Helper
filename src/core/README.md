@@ -1,0 +1,57 @@
+# core/ —— 领域层（无 IO）
+
+> 导航：[src 总览](../README.md)｜[项目规范](../../docs/CONVENTIONS.md)｜[开发者手册](../../docs/DEVELOPER.md)
+
+分层位置：**第 1 层**，只允许依赖第 0 层（`infra` / `llm`，实际只用 `infra.io` 建文件），`flows` 与入口依赖它；它不 import `flows`。
+
+统一口径：
+
+- 词条数据结构与 JSON 键名的**唯一定义点**在 `schema.py`，其他模块只许引用常量，不许自己写字面量 `"en"` / `"zh"` / `"score"`。
+- 路径一律由调用方传入，本包不读全局工作目录状态；`store.py` 只用 `infra.io.get_file_object` 建目录与空文件。
+- 不调模型、不发网络请求、不 `input()`。
+
+## 模块一览
+
+| 模块 | 职责（与模块 docstring 同源） | 公开接口 |
+| --- | --- | --- |
+| `schema.py` | 词条数据结构与 JSON 契约的唯一定义点 | `ITEMS_KEY`、`EN_KEY`、`ZH_KEY`、`SCORE_KEY`、`WordItem`、`new_item`、`has_score`、`loads_object` |
+| `store.py` | 词条库读写：唯一词条库文件的读取、写回与分数清除 | `load_items`、`save_items`、`clear_scores` |
+| `select.py` | 按分数抽取词条：只处理内存中的列表，无 IO、无网络 | `pick_by_score`、`select_items` |
+| `render.py` | 把词条 JSON 渲染成给模型看的扁平文本（写故事的 user 消息） | `render` |
+
+## 逐模块要点
+
+### `schema.py`
+
+- `ITEMS_KEY` / `EN_KEY` / `ZH_KEY` / `SCORE_KEY` 均为 `Final` 常量（让 mypy 推出 `Literal` 类型，`TypedDict.get(KEY)` 才合法）。
+- `WordItem` 为 `TypedDict`，字段 `en` / `zh` / `score`；`new_item(en, zh)` 的 `score` 初始为 `None`。
+- `has_score(item)` 判断分数是否合法（打分跳过与清除统计共用同一口径）。
+- `loads_object(text)` 截取最外层 `{}`，兼容模型返回的代码围栏。
+
+### `store.py`
+
+- `load_items(path)`：空文件视为 `[]`；缺 `items`、`items` 不是对象列表、JSON 语法错统一抛 `ValueError`，保证调用方拿到的一定是 `list[dict]`。
+- `save_items(items, path)`：`indent=4`、`ensure_ascii=False`，返回写出的路径。
+- `clear_scores(path)`：把所有分数置 `None` 并返回清除个数。
+
+### `select.py`
+
+- `select_items(items, word_num, pool_num=None)`：`pool_num` 为空取分数最高 N 个；指定则交给 `pick_by_score` 做分数加权不放回抽样，全 0 分退化为等概率。
+- 结果统一按分数降序；不修改入参。
+
+### `render.py`
+
+- `render({"items": [...]})` → 每行 `英文 中文 分数`，作为写故事请求的 user 消息。
+
+## 改数据契约时要同步的地方
+
+改 `WordItem` 字段或键名，必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 各提示词的 JSON 结构说明 → `tests/unit/test_schema.py` 等纯函数断言。详见 [开发者手册 · 数据契约](../../docs/DEVELOPER.md#3-数据契约)。
+
+## 相关测试
+
+| 测试文件 | 覆盖内容 |
+| --- | --- |
+| `tests/unit/test_schema.py` | 键名常量、`new_item` 初始值、`has_score` 判定、`loads_object` 容错 |
+| `tests/unit/test_store.py` | `load_items` / `save_items` 往返、畸形词条库报错、`clear_scores` 计数 |
+| `tests/unit/test_select.py` | 高分取 N、加权抽样、全 0 分退化、排序稳定性 |
+| `tests/unit/test_render.py` | 渲染行格式 |

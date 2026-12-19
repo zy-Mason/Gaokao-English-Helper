@@ -1,0 +1,12 @@
+# 覆盖率口径：只统计可离线测的业务模块，例外清单见 docs/CONVENTIONS.md §C4
+[run]
+source = src
+omit =
+    */dev/*
+    */main_cli.py
+    */main_web.py
+    */infra/pdf.py
+
+[report]
+fail_under = 78
+show_missing = True

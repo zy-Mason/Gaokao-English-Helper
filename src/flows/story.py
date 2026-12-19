@@ -1,4 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
+"""批量生成英语小故事：选词 → 调模型写作 → 落盘 md → 转 PDF。"""
 import asyncio
 import os
 from datetime import datetime

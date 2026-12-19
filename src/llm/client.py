@@ -1,4 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
+"""模型客户端：进程级生效配置与 AsyncOpenAI 单例，负责发消息拿文本和图片转 base64。"""
 import base64
 import os
 from typing import Any

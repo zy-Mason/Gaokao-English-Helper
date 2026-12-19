@@ -1,4 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
+"""词条打分：每批交给模型打 1–10 分，多轮取平均，没打上的词条下次自动补打。"""
 import asyncio
 import json
 import os

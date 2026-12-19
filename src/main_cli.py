@@ -1,4 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
+"""命令行入口：菜单交互，把输入校验后交给 flows 层的流程，单流程出错只提示不退出。"""
 import asyncio
 
 __all__ = [

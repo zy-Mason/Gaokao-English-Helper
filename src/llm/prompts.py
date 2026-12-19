@@ -1,4 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
+"""提示词注册表：五个内置提示词文本，以及按 key 独立覆盖的配置入口。"""
 # 提示词文本中的 JSON 格式契约（items/en/zh/score）以 core/schema.py 为唯一定义点，
 # 修改数据结构时请人工同步这里的提示词说明。
 
