@@ -14,7 +14,8 @@
 
 | 模块 | 职责（与模块 docstring 同源） | 公开接口 |
 | --- | --- | --- |
-| `paths.py` | 工作目录状态与目录布局：整个进程共用一个工作目录，`images`/`data`/`output` 都归到它下面，md 与 pdf 分置 `output` 子目录 | `workspace_dir`、`images_dir`、`data_dir`、`json_dir`、`item_json_path`、`output_dir`、`md_dir`、`pdf_dir`、`validate_workspace`、`set_workspace`、`prepare_workspace`、`is_in_workspace`、`ensure_in_workspace` |
+| `paths.py` | 工作目录状态与目录布局：整个进程共用一个工作目录，`images`/`data`/`output` 都归到它下面，md 与 pdf 分置 `output` 子目录 | `workspace_dir`、`images_dir`、`data_dir`、`json_dir`、`log_dir`、`item_json_path`、`output_dir`、`md_dir`、`pdf_dir`、`validate_workspace`、`set_workspace`、`prepare_workspace`、`is_in_workspace`、`ensure_in_workspace` |
+| `log.py` | 统一日志配置：分层级别、环境变量控制、轮转文件落盘与函数调用追踪 | `LOG_LEVEL_ENV`、`CONSOLE_LEVEL_ENV`、`FILE_LEVEL_ENV`、`LAYER_LEVEL_ENV_PREFIX`、`TRACE_ENV`、`TRACE_LEVEL`、`configure_logging`、`attach_file_handler`、`detach_file_handler`、`enable_call_trace`、`disable_call_trace`、`make_formatter`、`task_context` |
 | `io.py` | 文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验 | `get_file_object`、`find_images`、`copy_images`、`find_json_files`、`find_latest_md`、`unique_path` |
 | `pdf.py` | md → pdf 转换：md 统一来自 `output/md`、pdf 统一写到 `output/pdf`；`pdfpecker` 在函数内导入，不做 PDF 的流程不必拖入这个重量级依赖 | `md_dir_to_pdf`、`md_to_pdf` |
 | `cli.py` | 命令行输入的小工具：统一输入归一化和正整数校验，供菜单和完整流程共用 | `normalize_digits`、`ask_positive_int`、`ask_yes_no`、`ask_word_num`、`ask_story_count` |
@@ -27,7 +28,7 @@
 
 - 模块级 `_WORKSPACE` 保存当前工作目录，**全进程唯一**；它是私有名称，跨模块只能通过下面的公开函数读写。
 - `validate_workspace(path)` 只校验目录存在、且已有 `images` 时必须是文件夹（缺失允许；被同名文件占位抛 `NotADirectoryError`），返回绝对路径，**不改全局状态**——Web 端校验候选目录时先调它，全部通过才 `prepare_workspace`。
-- `set_workspace(path)` 在 `validate_workspace` 之上写 `_WORKSPACE`；`prepare_workspace(path)` 创建 `images/`、`data/`、`output/md/`、`output/pdf/`。
+- `set_workspace(path)` 在 `validate_workspace` 之上写 `_WORKSPACE`；`prepare_workspace(path)` 创建 `images/`、`data/`、`data/logs/`、`output/md/`、`output/pdf/`；`log_dir(root=None)` 返回 `data/logs`（`root` 为空取当前工作目录，供挂盘前/切换目录时指定）。
 - `item_json_path(image_path, out_dir=None)` 把图片映射到同名词条文件（`images/unit1.jpg` → `data/json/unit1.json`），对应关系只由文件名决定；`out_dir` 为空时取当前工作目录的 `data/json`。
 - `json_dir()`、`item_json_path()`、`md_dir()`、`pdf_dir()` 等派生路径必须在 `set_workspace` / `prepare_workspace` 之后调用，**不能存成模块常量**。
 - `is_in_workspace(path)` 用 `normcase` 前缀比较（Windows 大小写不敏感）；`ensure_in_workspace(path, what)` 越界抛 `ValueError`。
@@ -47,6 +48,20 @@
 - 用字体栈 `cjk_style_sheet` 让正文与 code/pre 都能命中中文字体。
 - 输出固定写到 `output/pdf` 下与源文件同名的 PDF，目录不存在时自动创建。
 - `md_dir_to_pdf()` 扫描 `output/md` 下所有 md 逐个转换，目标 PDF 已存在的跳过；返回 `(新生成的 pdf 路径列表, 跳过的 pdf 路径列表)`，md 目录不存在时返回两个空列表。
+
+### `log.py`
+
+- 业务模块统一用 `logging.getLogger(__name__)` 记录日志（logger 名称形如 `src.infra.paths`、`src.flows.ocr`、`src.llm.client`），本模块只负责统一配置，不包装各模块的 logger。
+- 入口在 `__main__` 中调用 `configure_logging()`：按环境变量设置分层级别，把控制台处理器挂到 stderr（默认 WARNING，不改变也不重复 CLI 原有 stdout 界面输出）；未选定工作目录前的日志先由内存缓冲暂存，选定后补写进文件（一直未选定则不落盘）。
+- 工作目录确定后调用 `attach_file_handler(workspace)`，把日志写到 `<workspace>/data/logs/geh.log` 并按 1MB × 3 份轮转；挂盘前的缓冲记录会补写进文件，切换工作目录时会关闭旧文件并改写到新目录；挂盘失败降级为仅控制台输出并记 WARNING。`detach_file_handler()` 供测试或关闭文件日志使用。
+- 输出通道与两级过滤：
+  - logger 级别决定记录是否产生：`GEH_LOG_LEVEL` 设置 `src` 根 logger 默认级别（默认 INFO）；`GEH_LOG_LEVEL_<LAYER>` 只覆盖对应层 logger（未设置时沿用全局）。
+  - handler 级别做二次过滤：`GEH_LOG_CONSOLE_LEVEL` 控制 stderr（默认 WARNING），`GEH_LOG_FILE_LEVEL` 控制文件（默认跟随全局；`GEH_LOG_TRACE=true` 时默认 TRACE）。调低 handler 级别不能突破 logger 级别，调高则过滤更多记录。
+  - Web 端 `_WebLogHandler` 是独立 handler，级别为 NOTSET，只受 logger 级别过滤，不受控制台/文件级别限制；因此分层 DEBUG 或 TRACE 日志会在网页运行日志中显示。
+  - 优先级：显式的 `GEH_LOG_LEVEL` / `GEH_LOG_CONSOLE_LEVEL` / `GEH_LOG_FILE_LEVEL` / 分层变量优先于旧开关 `DEBUG=true` 提供的默认值。
+- 环境变量：`GEH_LOG_LEVEL`（全局级别，默认 INFO，兼容 `DEBUG=true` 视为 DEBUG）、`GEH_LOG_CONSOLE_LEVEL`（控制台级别，默认 WARNING；`DEBUG=true` 时为 DEBUG）、`GEH_LOG_FILE_LEVEL`（文件级别，默认跟随全局）、`GEH_LOG_LEVEL_INFRA` / `GEH_LOG_LEVEL_CORE` / `GEH_LOG_LEVEL_FLOWS` / `GEH_LOG_LEVEL_LLM` / `GEH_LOG_LEVEL_MAIN`（按层覆盖，前缀为 `LAYER_LEVEL_ENV_PREFIX`）、`GEH_LOG_TRACE`（调用追踪模式，真值 `1/true/yes/on`）。级别取值支持 TRACE/DEBUG/INFO/WARNING/ERROR/CRITICAL/OFF 或数字；非法值忽略并记 WARNING。`DEBUG=true`（真值 `1/true/yes/on`）仅改变默认级别，不覆盖显式级别；`llm/client.py` 仅在 `DEBUG` 精确为 `true` 时额外记录推理内容摘要（截断 4000 字符），且该记录需 LLM 日志达到 DEBUG 才会输出。
+- `enable_call_trace()` / `disable_call_trace()` 对应 `GEH_LOG_TRACE=true`：通过 `sys.setprofile` / `threading.setprofile` 给 src 下每个函数调用记一条 `TRACE_LEVEL` 日志（带参数摘要并截断，排除 `infra/log.py` 自身），文件默认落盘、控制台仍按控制台级别过滤（需 `GEH_LOG_CONSOLE_LEVEL=TRACE` 才在终端显示）；Web 页面同样会收到 TRACE 调用日志。用完可关闭并恢复原 profile。
+- `task_context(name)` 在协程/线程上下文里绑定任务标识（如 `识别 1/3`、`打分 第1轮 1/2组`、`故事 1/2`），日志行显示为 `logger [任务名]: 消息`，并发任务互不串号；挂盘前缓冲的记录也会保留当时的任务标识。`make_formatter()` 返回带时间、级别、logger 名与任务前缀的统一格式化器，Web 端自定义 handler 复用它。
 
 ### `cli.py`
 
@@ -85,4 +100,5 @@
 | `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf`、`md_dir_to_pdf` 批量转换与跳过已存在 PDF |
 | `tests/unit/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段报错、空值合并、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
 | `tests/unit/test_cli.py` | 输入归一化与篇数二次确认 |
+| `tests/unit/test_log.py` | 分层级别与环境变量、缓冲补写、轮转备份、切换工作目录、挂盘失败降级、调用追踪与模型客户端日志 |
 | `tests/unit/test_preflight.py` | 依赖预检与失败退出 |

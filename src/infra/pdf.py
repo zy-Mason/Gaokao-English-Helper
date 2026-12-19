@@ -1,11 +1,15 @@
 # Copyright (C) 2026 Mason 朱懿
 """md → pdf 转换：md 统一放在 output/md，转换出的 pdf 统一写到 output/pdf；
 pdfpecker 在函数内导入，不做 PDF 的流程不必拖入这个重量级依赖。"""
+import logging
 import os
+import time
 
 from .paths import ensure_in_workspace, md_dir, pdf_dir
 
 __all__ = ["md_dir_to_pdf", "md_to_pdf"]
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _pdf_path_for(md_path: str) -> str:
@@ -46,12 +50,20 @@ def md_to_pdf(md_path: str) -> str:
     # 懒加载：只有真的要转 PDF 才需要这个依赖
     import pdfpecker
 
-    pdfpecker.markdown_file_to_pdf(
-        md_path,
-        pdf_path,
-        use_system_fonts=True,              # 允许按 font-family 查系统字体
-        user_style_sheet=cjk_style_sheet,  # 正文与 code/pre 用同一套字体栈
-    )
+    started = time.perf_counter()
+    _LOGGER.info("开始转换 PDF：%s → %s", md_path, pdf_path)
+    try:
+        pdfpecker.markdown_file_to_pdf(
+            md_path,
+            pdf_path,
+            use_system_fonts=True,              # 允许按 font-family 查系统字体
+            user_style_sheet=cjk_style_sheet,  # 正文与 code/pre 用同一套字体栈
+        )
+    except Exception:
+        _LOGGER.error("PDF 转换失败：%s → %s", md_path, pdf_path, exc_info=True)
+        raise
+    _LOGGER.info("PDF 已生成：%s（耗时 %.2f 秒）", pdf_path,
+                 time.perf_counter() - started)
     return pdf_path
 
 

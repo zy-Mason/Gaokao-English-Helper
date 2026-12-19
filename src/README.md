@@ -52,6 +52,8 @@ python -m src.dev.ai        # 手动调试脚本
 | 位置 | 职责 |
 | --- | --- |
 | `_Tee`（私有） | 接管 `sys.stdout`，把 flows 里的 `print` 同时写进网页日志和后台输出；`__getattr__` 透传 `isatty` 等属性，uvicorn 配置日志时会用到 |
+| `_WebLogHandler`（私有） | 挂到项目根 logger 的 logging handler：把带时间、级别、logger 名与任务标识的日志写入网页环形缓冲，跳过与刚发生 print 文案重复的记录以及已用 `_append_log` 记录过堆栈的异常 |
+| `_attach_web_log_handler`（私有） | 把 `_WebLogHandler` 挂到 `src` logger，重复调用不叠加；入口启动时调用 |
 | `WebUI._build` | 页面骨架：工作目录 → 词条库 → 写故事 → 默写版与 PDF → 运行日志 |
 | `WebUI.start_flow` / `_execute` | `asyncio.create_task` 跑流程：点击立即返回、页面不卡；进程内 `_RUNNING` 保证同时只跑一个流程，异常只记日志不中断服务 |
 | `WebUI._notify` | 包一层 `ui.notify`，页面已关闭（无 slot 上下文）时抛的 `RuntimeError` 直接吞掉，避免未捕获异常刷服务端日志 |

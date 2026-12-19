@@ -4,6 +4,7 @@
 路径由调用方给出，本模块不持有默认路径，也不依赖工作目录状态。
 """
 import json
+import logging
 from typing import cast
 
 from ..infra.io import find_json_files, get_file_object
@@ -13,6 +14,8 @@ from .schema import ITEMS_KEY, SCORE_KEY, WordItem, has_score
 __all__ = [
     "clear_scores", "flatten_library", "load_items", "load_library", "save_items",
 ]
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def load_items(path: str) -> list[WordItem]:
@@ -53,6 +56,7 @@ def load_library(directory: str) -> list[tuple[str, list[WordItem]]]:
             groups.append((path, load_items(path)))
         except (ValueError, OSError) as exc:
             print(f"跳过无法读取的词条文件：{path}：{exc}")
+            _LOGGER.warning("跳过无法读取的词条文件：%s：%s", path, exc)
     return groups
 
 
@@ -66,6 +70,7 @@ def clear_scores(directory: str) -> int:
     groups = load_library(directory)
     if not groups:
         print(f"{directory} 下没有词条文件，没有需要清除的分数")
+        _LOGGER.info("%s 下没有词条文件，没有需要清除的分数", directory)
         return 0
     cleared = 0
     for path, items in groups:
@@ -77,4 +82,6 @@ def clear_scores(directory: str) -> int:
             item[SCORE_KEY] = None
         save_items(items, path)
     print(f"已清除 {cleared} 个词条的分数，写回 {len(groups)} 个词条文件：{directory}")
+    _LOGGER.info("已清除 %d 个词条的分数，写回 %d 个词条文件：%s",
+                 cleared, len(groups), directory)
     return cleared

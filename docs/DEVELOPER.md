@@ -28,6 +28,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 - **导入一律用相对导入**：`src` 是唯一的包根（`src/__init__.py`），同层用 `.schema`、跨包用 `..core.schema`（入口在包根，用 `.core.store`）；不写 `sys.path` 补丁，也不用 `core.*` 这类顶层绝对名，避免依赖启动目录或与第三方包重名。
 - **公开接口用 `__all__` 声明**：每个模块（含入口与 `dev` 脚本）都必须定义 `__all__`，列全自身公开的函数、类与常量；以下划线开头的名称只在文件内部使用，其他模块不得导入，跨模块 import 只能使用目标 `__all__` 里的公开名称。该规则由 `tests/integration/test_public_api.py` 用 AST 校验。
 - **入口两段式检查**：`main_cli.py` / `main_web.py` 只在作为 `__main__` 运行时、且在任何会导入第三方依赖的业务 import 之前调用 `infra.preflight.run_dependency_check("cli" | "web")`，只检查第三方依赖（依赖缺失时也能给出可读提示）；被测试导入时不触发。Key 与配置依赖工作目录，在选定工作目录后由 `infra.config.check_workspace_config` 完成，通过后入口调用 `llm.client.configure` 与 `llm.prompts.configure_prompts` 应用生效配置。
+- **统一日志**：业务模块用 `logging.getLogger(__name__)` 记录（logger 名以 `src.` 开头），入口在 `__main__` 调用 `infra.log.configure_logging()` 统一配置控制台（stderr）与分层级别，选定工作目录后调用 `infra.log.attach_file_handler` 把日志轮转写入工作目录的 `data/logs/geh.log`；旧 `print` 界面文案保留不变。并发任务用 `infra.log.task_context` 绑定 `[识别 1/3]`、`[打分 第1轮 1/2组]`、`[故事 1/2]`、`[PDF 1/2]` 等上下文标识，每个流程节点记录参数、数量、结果与耗时；Web 端另由 `_WebLogHandler` 把带时间/级别/任务标识的日志写入页面运行日志并去重。日志级别按 `GEH_LOG_LEVEL` / `GEH_LOG_CONSOLE_LEVEL` / `GEH_LOG_FILE_LEVEL` 与分层 `GEH_LOG_LEVEL_<LAYER>` 控制，`GEH_LOG_TRACE=true` 开启函数调用追踪模式（详见 [infra/README.md](../src/infra/README.md)）。
 
 ## 2. 模块职责
 
@@ -36,7 +37,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 | 位置 | 职责 | 细节 |
 | --- | --- | --- |
 | `src/`（包根 + `main_cli.py` / `main_web.py` 两个入口） | 相对导入的根；菜单式命令行与 NiceGUI 网页入口，只做输入校验与流程分发 | [src/README.md](../src/README.md) |
-| `src/infra/` | 第 0 层：工作目录状态、文件读写、PDF、命令行输入、配置与启动预检 | [src/infra/README.md](../src/infra/README.md) |
+| `src/infra/` | 第 0 层：工作目录状态、文件读写、PDF、命令行输入、配置、启动预检与统一日志 | [src/infra/README.md](../src/infra/README.md) |
 | `src/llm/` | 第 0 层：模型客户端与提示词文本，零内部依赖 | [src/llm/README.md](../src/llm/README.md) |
 | `src/core/` | 第 1 层：数据契约、词条库、选词、渲染 | [src/core/README.md](../src/core/README.md) |
 | `src/flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版的编排与 JSON 容错 | [src/flows/README.md](../src/flows/README.md) |
@@ -71,7 +72,8 @@ class WordItem(TypedDict):
 6. **幂等优先**：识别跳过已存在的同名图片 json、打分跳过已有分数、故事名冲突自动追加序号、选项 7 批量转 PDF 跳过已存在的同名 PDF，重复执行不覆盖也不重复付费。
 7. **两层容错、职责正交**：传输类故障交给 `AsyncOpenAI(max_retries=2)` 由 SDK 退避重试（不改对话、不重试 4xx）；模型已答但内容不合格（结构、条数不对，或返回的 `en` 与输入顺序/原文对不上）由 `flows/json_retry.py` 的 `ask_json_with_retry` 在同一对话里追问（最多 3 次）。两者不叠加；内容 3 次仍不合格即放弃该组，相关词条保持未打分，下次自动补打。
 8. **单流程失败不退出**：`interact` 捕获异常打印后回到菜单，交互不中断。
-9. **工作目录不强制 images**：`validate_workspace` 只校验目录存在、且已有 `images` 时必须是文件夹；入口在 `images` 缺失时先问图片来源目录（`_ask_image_source` / Web 的「图片来源目录」输入框），先由 `infra.io.copy_images` 把来源目录下一层的图片复制进 `<工作目录>/images`（只复制不移动；先落临时目录、全部成功后整体移入，失败不留半截图片或空目录），复制成功后才 `prepare_workspace` 统一创建目录并切换全局工作目录；复制失败不改工作目录，CLI 提示后重问来源目录，Web 保持 busy 直到复制结束并提示失败原因。
+9. **统一日志不破坏界面输出**：界面提示继续走 `print` 到 stdout（现有 CLI 文案与测试契约不变）；诊断日志走 `logging`，控制台写 stderr、文件写工作目录 `data/logs/geh.log`（1MB × 3 份轮转）。挂盘前的记录先在内存缓冲，工作目录确定后补写落盘；`llm` 只用标准库 `logging`，不 import `infra.log`，保持零内部依赖。
+10. **工作目录不强制 images**：`validate_workspace` 只校验目录存在、且已有 `images` 时必须是文件夹；入口在 `images` 缺失时先问图片来源目录（`_ask_image_source` / Web 的「图片来源目录」输入框），先由 `infra.io.copy_images` 把来源目录下一层的图片复制进 `<工作目录>/images`（只复制不移动；先落临时目录、全部成功后整体移入，失败不留半截图片或空目录），复制成功后才 `prepare_workspace` 统一创建目录并切换全局工作目录；复制失败不改工作目录，CLI 提示后重问来源目录，Web 保持 busy 直到复制结束并提示失败原因。
 
 ## 5. 并发与容错参数
 

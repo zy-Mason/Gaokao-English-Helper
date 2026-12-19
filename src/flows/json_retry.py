@@ -4,12 +4,15 @@
 放在 flows 而不是 llm：llm 只负责「发消息拿文本」，什么算合格的 JSON 属于业务口径，
 因此这里可以自由依赖 core.schema 与 llm.client，llm 自身则零内部依赖、位于最底层。
 """
+import logging
 from typing import Any, Callable, TypeVar
 
 from ..core.schema import EN_KEY, ITEMS_KEY, loads_object
 from ..llm.client import ask_ai_notool
 
 __all__ = ["ask_json_with_retry"]
+
+_LOGGER = logging.getLogger(__name__)
 
 # parse 回调的返回类型：打分是 list[int]，翻译是 dict[str, str]
 _R = TypeVar("_R")
@@ -62,10 +65,19 @@ async def ask_json_with_retry(messages: list[dict[str, Any]], expected: int | No
                     f"你返回了 {len(items)} 项，与输入的 {expected} 项不一致")
             if expected_en is not None:
                 _ensure_same_en(expected_en, items)
-            return parse(items)
+            result = parse(items)
+            if attempt > 1:
+                _LOGGER.info("%s在第 %d 次尝试后返回合格结果", what, attempt)
+            return result
         except (ValueError, KeyError, AttributeError) as exc:
             reason = str(exc)
+            _LOGGER.warning("%s返回不合格（第 %d/%d 次）：%s", what, attempt,
+                            max_attempts, reason)
+            if content:
+                _LOGGER.debug("%s不合格回答摘要（第 %d 次）：%s", what, attempt,
+                              content[:200].replace("\n", " "))
         if attempt >= max_attempts:
+            _LOGGER.error("%s共尝试 %d 次仍不合格：%s", what, attempt, reason)
             raise ValueError(f"{what}共尝试 {attempt} 次仍不合格：{reason}")
         print(f"  {what}返回不合格（{reason}），接上对话重发第 {attempt + 1}/{max_attempts} 次")
         if content:

@@ -5,9 +5,10 @@
 
 __all__ = [
     "PROMPT_DEFAULTS", "configure_prompts", "get_prompt",
-    "jsoner", "ocrer", "ranker", "story_maker", "translator",
+    "jsoner", "ocrer", "ranker", "story_maker", "translator","writing_picker"
 ]
 
+# region 提示词主体
 _story_maker_source ='''
 ##Background
 The user is a senior high 3 student who is preparing for Gaokao高考.The user is learning new English words and expressions and desire to master them.The aim is to expand vocabulary and apply some in writing.(应用文和读后续写)
@@ -118,14 +119,17 @@ ranker = '''
    有真题语境支撑的可给9-10分，没有的按低频处理。
 
 ##评分标准
-加分项：地道表达，有英语特色 熟词生义 生动短语词语 读后续写，应用文写作能升级表达 易错但地道的介词搭配
-减分项：极其生僻 专有名词 过于普通 
-比较常见普通的，分数不可过高
+ 加分项：地道表达，有英语特色 熟词生义 生动短语词语 易错但地道的介词搭配 熟词变形易错的
+ 减分项：极其生僻 专有名词 过于普通 
+ 比较常见普通的，分数不可过高
 请按以下标准打分，务必与给出的锚点词对齐：
+
 9分及以上的好词：
 decidedly (坚定地，这是熟词生义) 
 liar (是容易拼写错误的) 
 oil the wheels of (地道表达，名词动化)
+qualify for the final (for介词容易填错)
+space -> spacious (空间大，这是熟词变形易错的)
 
 7-10分 有区分度并且没有过于晦涩 熟词生义
 undermine / justify / persuasive / whereas / nevertheless / dilemma / linger / orchestrate 
@@ -155,6 +159,44 @@ anthropology / quartz / trapezoid / big / interesting
 
 ocrer = "用户会上传图片，你的任务是识别图片中的文字并返回。请只返回识别出的文字内容，不要输出其他任何文字。忽略手写内容。忽略页码。"
 
+writing_picker ='''
+##背景
+使用者是中国的重点中学高三学生，正在备考高考英语，需要判断一份词汇笔记里每条词条对读后续写，应用文的重要性，以便优先安排复习。
+
+##任务
+用户会在 user 消息里给出一个 JSON 数组，每项形如 {"en": "英文", "zh": "中文"}。这些词条可能是单词，也可能是短语、搭配或句子片段。如果你认为这个重要，给它打标签：practical/continuation/both/unimportant
+
+##学生基线
+高考3500词：已完整掌握原词，常见派生，熟词生义。四级核心词（约4500词汇量水平）：大部分认识，但"认识"不等于"写作能主动用出"。
+六级/雅思6.5层的中低频词：多数不认识。
+
+##评分标准
+
+应用文要求功能性词汇，短语表达。
+应用文（书信、通知、投稿等）的核心是有效交际。词汇的“高级”体现在用更精准、正式的语汇替换基础词，以体现语域和素养，而非堆砌生僻的东西。把基础、简单的表达替换为更书面、得体、高级的表达。与此同时，要写的丰富。让贫瘠的语言丰满起来。使用丰富的形容词，副词。
+因此，拥有practical标签的词语应当是：精准地道的表达，好的形容词和名词
+例子
+
+
+读后续写的评分看重“使用词汇的准确性、恰当性和多样性”，以及描写的生动性。词汇积累的目标是在读者脑海中“放电影”，避免流水账式的干瘪叙述。
+因此拥有continuation标签的词应当是：生动形象的动词及短语表达（小词也可以用的很好），好的形容词及名词，地道小词，独特的表意功能。另外，续写的结尾升华表达也值得注意
+
+减分项：极其生僻 专有名词 过于普通 spontaneous 
+
+
+
+
+##输出格式与例子
+只输出一个合法 JSON 对象，不要输出 Markdown 代码围栏、解释、注释或任何前后缀文字。：
+{"items": [{"en": "英文", "zh": "中文", "tag":"continuation"}]}
+
+##硬性要求
+1.items 的数量和顺序必须与输入完全一致。
+2.en 和 zh 必须原样照抄输入，不得改写、翻译、合并或拆分。
+3.不要新增输入里没有的词条，也不要遗漏任何词条。
+'''
+# endregion
+
 # 可配置提示词的名称与内置文本；_story_maker_source 是历史保留版本，不暴露
 PROMPT_DEFAULTS: dict[str, str] = {
     "ocrer": ocrer,
@@ -162,6 +204,8 @@ PROMPT_DEFAULTS: dict[str, str] = {
     "ranker": ranker,
     "translator": translator,
     "story_maker": story_maker,
+    "writing_picker": writing_picker
+
 }
 _ACTIVE_PROMPTS: dict[str, str] = dict(PROMPT_DEFAULTS)
 

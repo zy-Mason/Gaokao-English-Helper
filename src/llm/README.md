@@ -28,6 +28,7 @@
 - `configure_prompts(overrides)` 每次先回内置文本，再按 key 独立应用非空覆盖（空白串或缺键不覆盖），未知键抛 `ValueError`。
 - `get_prompt(name)` 返回当前生效文本；`flows` 在每次调用时读取，所以配置可以随时切换。
 - 提示词里的 JSON 结构说明**必须与 `core/schema.py` 人工同步**（`tests/unit/test_prompts.py` 与类型标注是最后的防线）。
+- **新增提示词要同步四处**：在 `prompts.py` 加文本常量、列入 `__all__`、登记 `PROMPT_DEFAULTS`；在 `infra/config.py` 的 `PROMPT_KEYS` 加同名键（漏加则配置里覆盖会被判未知字段、模板不生成；两份清单不一致时启动即抛 `ValueError`）；调用处用 `get_prompt("名称")`；更新 `docs/DEVELOPER.md` 与 `docs/USER.md` 里的键清单与数量说法。
 
 ## 边界与不做的事
 

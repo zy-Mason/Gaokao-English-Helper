@@ -7,6 +7,7 @@ model / prompts 使用内置值；prompts 按 key 独立覆盖。本模块只依
 任何内部模块，入口在设置工作目录后调用并负责把结果应用到 llm 层。
 """
 import json
+import logging
 import os
 import urllib.error
 import urllib.request
@@ -23,13 +24,15 @@ __all__ = [
     "resolve_settings",
 ]
 
+_LOGGER = logging.getLogger(__name__)
+
 CONFIG_FILENAME = "geh_settings.json"
 API_KEY_ENV = "DEEPSEEK_API_KEY"
 # 与 llm/client.py 的初始值保持一致
 DEFAULT_BASE_URL = "https://api.deepseek.com/"
 DEFAULT_MODEL = "deepseek-flash"
 PROMPT_KEYS: tuple[str, ...] = (
-    "ocrer", "jsoner", "ranker", "translator", "story_maker")
+    "ocrer", "jsoner", "ranker", "translator", "story_maker","writing_picker")
 TOP_LEVEL_KEYS: frozenset[str] = frozenset(
     {"api_key", "base_url", "model", "prompts"})
 API_KEY_TIMEOUT = 10.0
@@ -127,6 +130,7 @@ def _normalize_base_url(value: str, label: str) -> str:
         raise ConfigError(f"{label}：字段 base_url 不能包含空白字符")
     parts = urlsplit(text)
     if parts.scheme.lower() not in {"http", "https"} or not parts.netloc:
+        # noinspection HttpUrlsUsage
         raise ConfigError(
             f"{label}：字段 base_url 必须是 http:// 或 https:// 开头的有效地址")
     if parts.query or parts.fragment:
@@ -189,6 +193,7 @@ def create_template(workspace_root: str) -> tuple[str, str | None]:
             datafile.write("\n")
     except OSError as exc:
         raise ConfigError(f"写入配置文件模板失败：{target}：{exc}") from exc
+    _LOGGER.info("已生成配置文件模板：%s", target)
     return target, upper
 
 
@@ -240,30 +245,44 @@ def check_workspace_config(workspace_root: str) -> ConfigCheckResult:
     """
     path = discover_config(workspace_root)
     if path is not None:
+        _LOGGER.debug("命中配置文件：%s", path)
         try:
             raw = load_config(path)
             settings = resolve_settings(path, raw)
         except ConfigError as exc:
+            _LOGGER.warning("配置文件校验失败：%s：%s", path, exc)
             return ConfigCheckResult(False, None, str(exc), path, None)
         result = check_api_key(settings.base_url, settings.api_key)
         if result.ok:
+            _LOGGER.info("配置校验通过：配置文件=%s base_url=%s model=%s",
+                         path, settings.base_url, settings.model)
             return ConfigCheckResult(True, settings, "", path, None)
+        _LOGGER.warning("配置校验未通过：配置文件=%s 原因=%s", path, result.message)
         return ConfigCheckResult(False, None, result.message, path, None)
 
+    _LOGGER.debug("未找到 %s，使用内置配置与环境变量", CONFIG_FILENAME)
     try:
         settings = resolve_settings(None, {})
     except ConfigError as exc:
+        _LOGGER.warning("内置配置解析失败：%s", exc)
         return ConfigCheckResult(False, None, str(exc), None, None)
     result = check_api_key(settings.base_url, settings.api_key)
     if result.ok:
+        _LOGGER.info("配置校验通过：使用环境变量/内置配置 base_url=%s model=%s",
+                     settings.base_url, settings.model)
         return ConfigCheckResult(True, settings, "", None, None)
     if result.kind in {"missing", "invalid"}:
         try:
             created, _ = create_template(workspace_root)
         except ConfigError as exc:
+            _LOGGER.warning("配置校验未通过且自动创建模板失败：%s：%s",
+                            result.message, exc)
             return ConfigCheckResult(
                 False, None, f"{result.message}；自动创建模板失败：{exc}", None, None)
+        _LOGGER.warning("配置校验未通过：%s；已自动生成模板：%s",
+                        result.message, created)
         return ConfigCheckResult(False, None, result.message, created, created)
+    _LOGGER.warning("配置校验未通过：%s", result.message)
     return ConfigCheckResult(False, None, result.message, None, None)
 
 

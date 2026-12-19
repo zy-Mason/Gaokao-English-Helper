@@ -1,14 +1,17 @@
 # Copyright (C) 2026 Mason 朱懿
 """批量生成英语小故事：选词 → 调模型写作 → 落盘 md → 转 PDF。"""
 import asyncio
+import logging
 import os
+import time
 from datetime import datetime
 from typing import Any
 
 from ..core.render import render
-from ..core.schema import ITEMS_KEY, WordItem
+from ..core.schema import EN_KEY, ITEMS_KEY, WordItem
 from ..core.select import select_items
 from ..infra.io import get_file_object, unique_path
+from ..infra.log import task_context
 from ..infra.paths import md_dir
 from ..infra.pdf import md_to_pdf
 from ..llm.client import ask_ai_notool
@@ -17,6 +20,8 @@ from ..llm.prompts import get_prompt
 from .rank import rank_library
 
 __all__ = ["STORY_CONCURRENCY", "draft_story", "make_stories", "story_to_pdf"]
+
+_LOGGER = logging.getLogger(__name__)
 
 # 同时生成的故事数上限，太高容易触发接口限流；篇数超过它时 CLI / Web 入口会要求二次确认
 STORY_CONCURRENCY = 5
@@ -29,6 +34,8 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
     :param tag: 文件名后缀，并发生成多个故事时用序号区分，如 "_1"、"_2"
     :return: 生成的 md 文件路径
     """
+    started = time.perf_counter()
+    _LOGGER.debug("开始写故事：词条 %d 个，tag=%s", len(top_items), tag or "-")
     # 渲染成扁平文本，交给模型写故事
     text = render({ITEMS_KEY: top_items})
     messages: list[dict[str, Any]] = [
@@ -43,6 +50,8 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
     with get_file_object(mdpath, "w") as datafile:
         datafile.write(answer.content or "")
     print(f"Markdown 已保存：{mdpath}")
+    _LOGGER.info("Markdown 已保存：%s（耗时 %.2f 秒）", mdpath,
+                 time.perf_counter() - started)
     return mdpath
 
 
@@ -59,32 +68,46 @@ async def make_stories(word_num: int, pool_num: int | None = None,
     items = await rank_library()
     if not items:
         print("词条库里没有可用的词条，请先识别图片再生成故事")
+        _LOGGER.warning("词条库里没有可用的词条，无法生成故事")
         return []
     count = max(1, count)
+    started = time.perf_counter()
+    _LOGGER.info("开始生成故事：%d 篇，每篇取 %d 个词条，词条库 %d 条",
+                 count, word_num, len(items))
     # 信号量控制实际并发数，避免一次发出过多写故事请求
     semaphore = asyncio.Semaphore(STORY_CONCURRENCY)
 
     async def run(index: int) -> str:
-        top_items = select_items(items, word_num, pool_num)
-        if pool_num is None:
-            how = f"取分数最高的 {len(top_items)} 个"
-        else:
-            how = (f"从分数最高的 {min(pool_num, len(items))} 个里"
-                   f"按分数概率抽 {len(top_items)} 个")
-        print(f"[{index}/{count}] 共 {len(items)} 个词条，{how}生成故事")
-        async with semaphore:
-            # 多篇时用序号做文件名后缀，避免并发生成写同一个文件
-            tag = "" if count == 1 else f"_{index}"
-            return await draft_story(top_items, tag)
+        with task_context(f"故事 {index}/{count}"):
+            top_items = select_items(items, word_num, pool_num)
+            if pool_num is None:
+                how = f"取分数最高的 {len(top_items)} 个"
+            else:
+                how = (f"从分数最高的 {min(pool_num, len(items))} 个里"
+                       f"按分数概率抽 {len(top_items)} 个")
+            chosen = "、".join(str(item.get(EN_KEY, "")) for item in top_items[:20])
+            _LOGGER.debug("选词完成：%d 个（%s%s）", len(top_items), chosen,
+                          "…" if len(top_items) > 20 else "")
+            print(f"[{index}/{count}] 共 {len(items)} 个词条，{how}生成故事")
+            async with semaphore:
+                # 多篇时用序号做文件名后缀，避免并发生成写同一个文件
+                tag = "" if count == 1 else f"_{index}"
+                return await draft_story(top_items, tag)
 
     results = await asyncio.gather(*(run(index) for index in range(1, count + 1)),
                                    return_exceptions=True)
     mdpaths: list[str] = []
+    failed = 0
     for index, result in enumerate(results, 1):
         if isinstance(result, BaseException):
             print(f"[{index}/{count}] 故事生成失败：{result}")
+            failed += 1
+            with task_context(f"故事 {index}/{count}"):
+                _LOGGER.error("故事生成失败：%s", result, exc_info=result)
         else:
             mdpaths.append(result)
+    _LOGGER.info("故事生成完成：成功 %d/%d 篇，失败 %d 篇，耗时 %.2f 秒",
+                 len(mdpaths), count, failed, time.perf_counter() - started)
     return mdpaths
 
 
@@ -98,9 +121,24 @@ async def story_to_pdf(word_num: int, pool_num: int | None = None,
     """
     mdpaths = await make_stories(word_num, pool_num, count)
     if not mdpaths:
+        _LOGGER.warning("没有生成任何故事，跳过 PDF 转换")
         return
+    started = time.perf_counter()
+    total_pdf = len(mdpaths)
+    _LOGGER.info("开始转换故事 PDF：%d 篇", total_pdf)
+
+    async def convert(index: int, path: str) -> str:
+        with task_context(f"PDF {index}/{total_pdf}"):
+            return await asyncio.to_thread(md_to_pdf, path)
+
     # md_to_pdf 是同步阻塞调用，放进线程并并发转换多个 PDF
-    pdfpaths = await asyncio.gather(
-        *(asyncio.to_thread(md_to_pdf, path) for path in mdpaths))
+    try:
+        pdfpaths = await asyncio.gather(
+            *(convert(index, path) for index, path in enumerate(mdpaths, 1)))
+    except Exception:
+        _LOGGER.error("故事转 PDF 失败（共 %d 篇）", total_pdf, exc_info=True)
+        raise
     for pdfpath in pdfpaths:
         print(f"PDF 已生成：{pdfpath}")
+    _LOGGER.info("故事 PDF 转换完成：%d 篇，耗时 %.2f 秒", len(pdfpaths),
+                 time.perf_counter() - started)

@@ -2,13 +2,16 @@
 """默写版生成：把故事里的加粗短语挖成横线（英文版），或换成中文并补横线（中文版）。"""
 import asyncio
 import json
+import logging
 import math
 import os
 import re
+import time
 from typing import Any
 
 from ..core.schema import EN_KEY, ZH_KEY
 from ..infra.io import get_file_object
+from ..infra.log import task_context
 from ..infra.paths import md_dir
 from ..infra.pdf import md_to_pdf
 from ..llm.prompts import get_prompt
@@ -19,6 +22,8 @@ __all__ = [
     "BOLD_PATTERN", "MAX_ATTEMPTS", "MIN_UNDERLINE", "UNDERLINE_RATIO",
     "add_blanks", "dictation", "dictation_zh",
 ]
+
+_LOGGER = logging.getLogger(__name__)
 
 # 加粗片段（**...**），非贪婪匹配，逐个加横线
 BOLD_PATTERN = re.compile(r"\*\*(.+?)\*\*")
@@ -59,6 +64,7 @@ def dictation(md_path: str) -> str:
     :param md_path: 原始 md 路径，通常是 draft_story 生成的故事
     :return: 默写版 md 路径（原文件名加 _dictation 后缀，位于 output/md）
     """
+    started = time.perf_counter()
     if not os.path.isfile(md_path):
         raise FileNotFoundError(f"文件不存在: {md_path}")
 
@@ -70,6 +76,8 @@ def dictation(md_path: str) -> str:
     with get_file_object(new_mdpath, "w") as datafile:
         datafile.write(add_blanks(text))
     print(f"默写版 Markdown 已保存：{new_mdpath}")
+    _LOGGER.info("默写版 Markdown 已保存：%s（耗时 %.2f 秒）", new_mdpath,
+                 time.perf_counter() - started)
     return new_mdpath
 
 
@@ -144,6 +152,7 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
     :param md_path: 原始 md 路径，通常是 draft_story 生成的故事
     :return: (中文默写版 md 路径, pdf 路径)，文件名加 _dictation_zh 后缀
     """
+    started = time.perf_counter()
     if not os.path.isfile(md_path):
         raise FileNotFoundError(f"文件不存在: {md_path}")
 
@@ -151,21 +160,29 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
         text = datafile.read()
     occurrences = _bold_entries(text)
     if not occurrences:
+        _LOGGER.warning("md 里没有加粗英文，无法生成默写版：%s", md_path)
         raise ValueError(f"md 里没有加粗英文，无法生成默写版：{md_path}")
     # 同一个英文在不同语境下可能是不同意思（run 可以指竞选、经营、刊登），
     # 所以按 (英文, 所在段落) 去重，把段落一起交给模型分辨，而不是只按英文去重
     entries = list(dict.fromkeys(occurrences))
 
     print(f"共 {len(occurrences)} 个加粗片段（去重后 {len(entries)} 个），正在让模型翻译……")
-    mapping = await _translate(entries)
+    _LOGGER.info("开始翻译默写片段：%s 共 %d 个片段（去重后 %d 个）",
+                 md_path, len(occurrences), len(entries))
+    with task_context(f"翻译 {len(entries)} 条"):
+        mapping = await _translate(entries)
 
     name, ext = os.path.splitext(os.path.basename(md_path))
     new_mdpath = os.path.join(md_dir(), f"{name}_dictation_zh{ext}")
     with get_file_object(new_mdpath, "w") as datafile:
         datafile.write(_add_zh_blanks(text, mapping))
     print(f"中文默写版 Markdown 已保存：{new_mdpath}")
+    _LOGGER.info("中文默写版 Markdown 已保存：%s", new_mdpath)
 
     # md_to_pdf 是同步阻塞调用，放进线程避免卡住事件循环
     pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
     print(f"中文默写版 PDF 已生成：{pdfpath}")
+    _LOGGER.info("中文默写版 PDF 已生成：%s", pdfpath)
+    _LOGGER.info("中文默写版完成：片段 %d 条（去重后 %d 条），耗时 %.2f 秒",
+                 len(occurrences), len(entries), time.perf_counter() - started)
     return new_mdpath, pdfpath

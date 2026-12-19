@@ -1,7 +1,9 @@
 # Copyright (C) 2026 Mason 朱懿
 """模型客户端：进程级生效配置与 AsyncOpenAI 单例，负责发消息拿文本和图片转 base64。"""
 import base64
+import logging
 import os
+import time
 from typing import Any
 
 from openai import AsyncOpenAI
@@ -14,6 +16,7 @@ _API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 _BASE_URL = "https://api.deepseek.com/"
 _MODEL = "deepseek-flash"
 _client: AsyncOpenAI | None = None
+_LOGGER = logging.getLogger(__name__)
 
 
 def configure(api_key: str, base_url: str, model: str) -> None:
@@ -21,8 +24,11 @@ def configure(api_key: str, base_url: str, model: str) -> None:
     global _API_KEY, _BASE_URL, _MODEL, _client
     if (api_key, base_url, model) == (_API_KEY, _BASE_URL, _MODEL):
         return
+    api_changed = api_key != _API_KEY
     _API_KEY, _BASE_URL, _MODEL = api_key, base_url, model
     _client = None
+    _LOGGER.info("模型配置已更新：base_url=%s model=%s api_key=%s",
+                 base_url, model, "已更新" if api_changed else "未变化")
 
 
 def _get_client() -> AsyncOpenAI:
@@ -49,48 +55,62 @@ async def ask_ai_notool(messages: list[dict[str, Any]],
     允许 DeepSeek 侧的取值（如 "max"），故这几处按第三方实现放宽检查。
     """
     client = _get_client()
-    # 装了 openai 时整调用会因参数与 SDK 联合类型不完全对齐而落到 call-overload；
-    # 没装时这一行 ignore 用不到，mypy.ini 已关掉 warn_unused_ignores 以兼容两种环境
-    response = await client.chat.completions.create(  # type: ignore[call-overload]
-        model=_MODEL,
-        messages=messages,  # type: ignore[arg-type]
-        stream=False,
-        reasoning_effort=reasoning_effort,  # type: ignore[arg-type]
-        extra_body={"thinking": {"type": "enabled"}},
-        response_format={"type": response_format},  # type: ignore[arg-type]
-        max_tokens=100000,
-        tool_choice="none",)
+    started = time.perf_counter()
+    try:
+        # 装了 openai 时整调用会因参数与 SDK 联合类型不完全对齐而落到 call-overload；
+        # 没装时这一行 ignore 用不到，mypy.ini 已关掉 warn_unused_ignores 以兼容两种环境
+        response = await client.chat.completions.create(  # type: ignore[call-overload]
+            model=_MODEL,
+            messages=messages,  # type: ignore[arg-type]
+            stream=False,
+            reasoning_effort=reasoning_effort,  # type: ignore[arg-type]
+            extra_body={"thinking": {"type": "enabled"}},
+            response_format={"type": response_format},  # type: ignore[arg-type]
+            max_tokens=100000,
+            tool_choice="none",)
+    except Exception:
+        _LOGGER.error(
+            "模型请求失败：model=%s reasoning_effort=%s response_format=%s 耗时 %.2f 秒",
+            _MODEL, reasoning_effort, response_format,
+            time.perf_counter() - started, exc_info=True)
+        raise
+    elapsed = time.perf_counter() - started
+    _log_usage(response, elapsed, reasoning_effort, response_format)
+    return response.choices[0].message
 
-    if os.environ.get("DEBUG") == "true":
-        usage = response.usage
 
+def _log_usage(response: Any, elapsed: float, reasoning_effort: str,
+               response_format: str) -> None:
+    """DEBUG 级别记录单次模型调用的耗时与 token 用量；DEBUG=true 时附推理内容摘要。"""
+    usage = getattr(response, "usage", None)
+    if usage is not None:
         hit = getattr(usage, "prompt_cache_hit_tokens", 0) or 0
         miss = getattr(usage, "prompt_cache_miss_tokens", 0) or 0
         total = getattr(usage, "total_tokens", 0) or 0
-
         completion = getattr(usage, "completion_tokens", 0) or 0
-
         details = getattr(usage, "completion_tokens_details", None)
         reasoning = getattr(details, "reasoning_tokens", 0) if details else 0
         reasoning = reasoning or 0
-
         safety = getattr(details, "safety_tokens", 0) if details else 0
         safety = safety or 0
-
-        answer = completion - reasoning - safety
-        answer = max(answer, 0)  # 防止异常数据出现负数
-
-        print(f"缓存命中：{hit} tokens")
-        print(f"缓存未命中：{miss} tokens")
-        print(f"总：{total} tokens")
-        print(f"推理：{reasoning} tokens")
-        print(f"安全审核：{safety} tokens")
-        print(f"正式回答：{answer} tokens")
-        print(f"completion 总输出：{completion} tokens")
-        print(f"回答：{usage.completion_tokens} tokens")
-        reason = response.choices[0].message.reasoning_content
-        print(f"推理内容：{reason}")
-    return response.choices[0].message
+        answer = max(completion - reasoning - safety, 0)  # 防止异常数据出现负数
+        _LOGGER.debug(
+            "模型调用完成：model=%s effort=%s format=%s 耗时=%.2f秒 "
+            "tokens(总=%s 缓存命中=%s 缓存未命中=%s 推理=%s 安全=%s 回答=%s completion=%s)",
+            _MODEL, reasoning_effort, response_format, elapsed,
+            total, hit, miss, reasoning, safety, answer, completion)
+    else:
+        _LOGGER.debug("模型调用完成：model=%s effort=%s format=%s 耗时=%.2f秒（无 usage）",
+                      _MODEL, reasoning_effort, response_format, elapsed)
+    if os.environ.get("DEBUG") == "true":
+        choices = getattr(response, "choices", None) or []
+        message = choices[0].message if choices else None
+        reasoning_content = (getattr(message, "reasoning_content", None)
+                             if message is not None else None)
+        if reasoning_content:
+            text = str(reasoning_content)
+            suffix = "" if len(text) <= 4000 else "…（已截断）"
+            _LOGGER.debug("模型推理内容：%s%s", text[:4000], suffix)
 
 
 def image_to_base64(image_path: str) -> str:

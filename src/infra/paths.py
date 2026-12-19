@@ -1,15 +1,17 @@
 # Copyright (C) 2026 Mason 朱懿
 """工作目录状态与目录布局：整个进程共用一个工作目录，images/data/output 都归到它下面，md 与 pdf 分置 output 子目录。"""
+import logging
 import os
 
 __all__ = [
     "data_dir", "ensure_in_workspace", "images_dir", "is_in_workspace",
-    "item_json_path", "json_dir", "md_dir", "output_dir", "pdf_dir",
+    "item_json_path", "json_dir", "log_dir", "md_dir", "output_dir", "pdf_dir",
     "prepare_workspace", "set_workspace", "validate_workspace", "workspace_dir",
 ]
 
 # 工作目录：main 启动时交互设置，images/data/output 都归到它下面
 _WORKSPACE = ""
+_LOGGER = logging.getLogger(__name__)
 
 
 def validate_workspace(path: str) -> str:
@@ -56,6 +58,12 @@ def json_dir() -> str:
     return os.path.join(data_dir(), "json")
 
 
+def log_dir(root: str | None = None) -> str:
+    """日志目录：data/logs；root 为空时取当前工作目录，供挂盘前/切换目录时指定。"""
+    base = workspace_dir() if root is None else root
+    return os.path.join(base, "data", "logs")
+
+
 def item_json_path(image_path: str, out_dir: str | None = None) -> str:
     """图片对应的词条文件路径：data/json/<图片同名>.json，对应关系只由文件名决定。
 
@@ -85,17 +93,19 @@ def pdf_dir() -> str:
 
 
 def prepare_workspace(path: str) -> str:
-    """设置工作目录并创建 images、data、output/md、output/pdf 子目录，返回绝对路径。
+    """设置工作目录并创建 images、data、data/logs、output/md、output/pdf 子目录，返回绝对路径。
 
-    四个子目录都不要求预先存在，启动时统一创建，避免写文件时缺目录；
+    这些子目录都不要求预先存在，启动时统一创建，避免写文件时缺目录；
     images 缺失时的图片来源复制在入口里完成（本层不负责交互与复制）。
     命令行与 Web 入口共用这一处。
     """
     workspace = set_workspace(path)
     os.makedirs(images_dir(), exist_ok=True)
     os.makedirs(data_dir(), exist_ok=True)
+    os.makedirs(log_dir(), exist_ok=True)
     os.makedirs(md_dir(), exist_ok=True)
     os.makedirs(pdf_dir(), exist_ok=True)
+    _LOGGER.info("工作目录已准备：%s（images/data/output/md/output/pdf/logs）", workspace)
     return workspace
 
 

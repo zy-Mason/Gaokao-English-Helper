@@ -1,8 +1,10 @@
 # Copyright (C) 2026 Mason 朱懿
 """文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验。"""
+import logging
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import TextIO, cast
 
@@ -12,6 +14,8 @@ __all__ = [
     "copy_images", "find_images", "find_json_files", "find_latest_md",
     "get_file_object", "unique_path",
 ]
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def get_file_object(file_path: str,
@@ -67,6 +71,7 @@ def copy_images(source_dir: str, dest_dir: str) -> list[str]:
     全部成功后才整体移入目标目录：中途失败不会留下半截图片或空的 images 目录。
     源目录不是目录时抛 NotADirectoryError；复制失败抛 OSError。
     """
+    started = time.perf_counter()
     sources = find_images(source_dir)
     dest_abs = os.path.abspath(dest_dir)
     parent = os.path.dirname(dest_abs)
@@ -85,6 +90,8 @@ def copy_images(source_dir: str, dest_dir: str) -> list[str]:
     finally:
         if staging:
             shutil.rmtree(staging, ignore_errors=True)
+    _LOGGER.info("已复制 %d 张图片：%s → %s（耗时 %.2f 秒）", len(sources),
+                 source_dir, dest_abs, time.perf_counter() - started)
     return [os.path.join(dest_abs, os.path.basename(source)) for source in sources]
 
 

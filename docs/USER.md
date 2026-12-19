@@ -119,7 +119,7 @@ python -m src.main_web
 2. **词条库**：识别图片、打分、清除分数；
 3. **写故事**：填单词数和篇数，可以只写故事，也可以走「完整流程」；篇数超过 5 会弹窗确认；
 4. **默写版与 PDF**：md 路径留空就用最新生成的那篇故事；手动填的路径必须是以 `.md` 结尾的文件；生成的 md 存在 `output/md`，PDF 统一存到 `output/pdf`；
-5. **运行日志**：所有流程的输出都显示在这里，和命令行窗口里看到的一样。
+5. **运行日志**：所有流程的输出都显示在这里，和命令行窗口里看到的一样；标准运行日志会带时间、级别、任务标识（如 `[识别 1/3]`、`[故事 1/2]`）显示，方便排查并发流程。
 
 同一时间只能跑一个流程：正在跑时再点其它按钮会提示等待，也不能切换工作目录；同时开了多个标签页时，每页顶部都会显示当前正在跑的流程名。关掉浏览器标签页不会中断已经开始跑的流程，只是看不到它的日志。关闭这个命令行窗口（或按 `Ctrl+C`）就会停止网页服务。
 
@@ -193,8 +193,9 @@ python -m src.main_web
 ```
 <你输入的工作目录>/
 ├── images/            # 识别用的照片（程序自动创建；自己放入，或设置工作目录时从来源目录复制）
-├── data/              # 程序自动创建，保存识别出的词条
-│   └── json/          # 每张照片一个同名词条文件：images/unit1.jpg → data/json/unit1.json
+├── data/              # 程序自动创建，保存识别出的词条与运行日志
+│   ├── json/          # 每张照片一个同名词条文件：images/unit1.jpg → data/json/unit1.json
+│   └── logs/          # 运行日志 geh.log（自动按 1MB × 3 份轮转）
 ├── output/            # 程序自动创建
 │   ├── md/            # 生成的故事与默写版 Markdown
 │   └── pdf/           # 转换出的 PDF，与 md 同名
@@ -203,7 +204,31 @@ python -m src.main_web
 
 `data` 和 `output`（含 `output/md`、`output/pdf`）不用你管，启动时会自动出现。真正需要看的是 `output/md` 和 `output/pdf`。配置文件也可以放在工作目录的上级目录，程序从工作目录开始向上查找并只采用碰到的第一份。
 
-### 6.2 生成的文件名
+### 6.2 运行日志
+
+- 每次运行都会把关键流程、耗时与失败原因写入工作目录的 `data/logs/geh.log`；日志按大小轮转，当前文件加最多 3 个备份（`geh.log.1`～`geh.log.3`），不会无限堆积。
+- 日志同时有三个输出方向，各自受不同开关控制：
+
+| 输出位置 | 显示内容由什么决定 | 默认级别 |
+| --- | --- | --- |
+| 文件 `data/logs/geh.log` | logger 级别（`GEH_LOG_LEVEL` / 分层变量）≥ 文件级别（`GEH_LOG_FILE_LEVEL`） | `INFO`（`DEBUG=true` 时 `DEBUG`；`GEH_LOG_TRACE=true` 时 `TRACE`） |
+| 终端（stderr） | logger 级别 ≥ 控制台级别（`GEH_LOG_CONSOLE_LEVEL`） | `WARNING`（`DEBUG=true` 时 `DEBUG`） |
+| 网页「运行日志」 | 只看 logger 级别（不受控制台/文件级别限制），同时显示原有的 `print` 输出 | 跟随全局（默认 `INFO`，`DEBUG=true` 时 `DEBUG`） |
+
+- 两级过滤的关系：
+  - **logger 级别**决定日志记录是否产生；**handler 级别**只对已经产生的记录做二次过滤，调低文件或控制台级别不能突破 logger 级别，调高则可以让对应输出更安静。
+  - 例：只让 `flows` 产生 DEBUG 日志时，设置 `GEH_LOG_LEVEL_FLOWS=DEBUG` 后还要让目标输出允许 DEBUG——文件加 `GEH_LOG_FILE_LEVEL=DEBUG`，终端加 `GEH_LOG_CONSOLE_LEVEL=DEBUG`；网页日志不受文件/控制台级别限制，会直接显示这些 DEBUG。
+- 变量说明（Windows PowerShell 用 `$env:名字 = "值"` 设置后再启动；macOS / Linux 用 `export 名字="值"`）：
+  - `GEH_LOG_LEVEL`：全局 logger 级别，默认 `INFO`；可填 `TRACE`、`DEBUG`、`INFO`、`WARNING`、`ERROR`、`CRITICAL`、`OFF`（也接受对应数字）；文件级别默认跟随它。
+  - `GEH_LOG_CONSOLE_LEVEL`：终端输出级别，默认 `WARNING`；设为 `OFF` 可关闭终端诊断日志。
+  - `GEH_LOG_FILE_LEVEL`：日志文件输出级别，默认跟随全局（`DEBUG=true` 时为 `DEBUG`，`GEH_LOG_TRACE=true` 时为 `TRACE`，除非显式设置本变量）。
+  - `GEH_LOG_LEVEL_INFRA`、`GEH_LOG_LEVEL_CORE`、`GEH_LOG_LEVEL_FLOWS`、`GEH_LOG_LEVEL_LLM`、`GEH_LOG_LEVEL_MAIN`：按层覆盖 logger 级别（对应 `infra`、`core`、`flows`、`llm` 和两个入口）；例如只把 `flows` 调到 `DEBUG`。`GEH_LOG_LEVEL_LLM=DEBUG` 会记录每次模型调用的耗时与 token 用量。
+  - `GEH_LOG_TRACE=true`：函数调用追踪模式（也接受 `1`、`yes`、`on` 等真值），每个 `src` 下的 Python 函数被调用时记一条 `TRACE` 日志（带截断的参数摘要，`infra/log.py` 自身除外）；会把全局 logger 级别提为 `TRACE`，文件默认级别提为 `TRACE`。控制台仍按控制台级别过滤，想在终端看追踪需设 `GEH_LOG_CONSOLE_LEVEL=TRACE`；网页日志也会显示这些 TRACE 记录。排查完建议关闭，避免文件和页面刷屏。
+  - `DEBUG=true`：旧开关，未显式设置上述级别时，全局与终端默认级别都变为 `DEBUG`；模型客户端的 `DEBUG` 日志还会附带推理内容摘要（最多 4000 字符）。显式设置的 `GEH_LOG_LEVEL` / `GEH_LOG_CONSOLE_LEVEL` / `GEH_LOG_FILE_LEVEL` 优先于旧开关。
+  - 级别值非法时会被忽略并按默认值处理，同时在日志里记一条 WARNING。
+- 日志只会写在工作目录内；选定工作目录前产生的日志先暂存在内存缓冲中，选定后自动补写进 `data/logs/geh.log`（控制台同时按控制台级别显示）；如果一直没选定工作目录，则不会生成日志文件。
+
+### 6.3 生成的文件名
 
 故事会同时保存成两种格式：`.md`（纯文本，方便修改，放在 `output/md`）和 `.pdf`（方便打印或手机看，放在 `output/pdf`）。命名规则如下：
 

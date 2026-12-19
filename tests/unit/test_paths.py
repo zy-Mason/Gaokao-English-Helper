@@ -45,6 +45,8 @@ def test_prepare_workspace_creates_all_subdirs(workspace, tmp_path):
     assert paths.workspace_dir() == result
     assert os.path.isdir(paths.images_dir())
     assert os.path.isdir(os.path.join(result, "data"))
+    assert paths.log_dir() == os.path.join(result, "data", "logs")
+    assert os.path.isdir(paths.log_dir())
     assert paths.md_dir() == os.path.join(result, "output", "md")
     assert paths.pdf_dir() == os.path.join(result, "output", "pdf")
     assert os.path.isdir(paths.md_dir())

@@ -1,7 +1,9 @@
 # Copyright (C) 2026 Mason 朱懿
 """命令行入口：菜单交互，把输入校验后交给 flows 层的流程，单流程出错只提示不退出。"""
 import asyncio
+import logging
 import os
+import time
 
 __all__ = [
     "CHOICES", "MENU", "ask_md_path", "ask_workspace",
@@ -28,6 +30,7 @@ from .infra.cli import ask_positive_int, ask_story_count, ask_word_num, normaliz
 from .infra.config import (ConfigError, Settings, check_workspace_config,
                            create_template, guide_text)
 from .infra.io import copy_images, find_images, find_latest_md
+from .infra.log import attach_file_handler, configure_logging, task_context
 from .infra.paths import (ensure_in_workspace, images_dir, json_dir, md_dir,
                           output_dir, pdf_dir, prepare_workspace,
                           validate_workspace, workspace_dir)
@@ -50,6 +53,8 @@ MENU: str = """请选择要执行的流程：
 
 # 菜单可选编号，必须与 MENU 保持一致；输入会先归一化，全角的 ９ 也算 9
 CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def read_choice() -> str:
@@ -152,6 +157,15 @@ async def run_choice(choice: str) -> None:
         create_config_template()
 
 
+def _menu_title(choice: str) -> str:
+    """从 MENU 文案里取出选项编号对应的简短名称，供日志记录流程节点。"""
+    prefix = f"  {choice}. "
+    for line in MENU.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix):].split("（", 1)[0].strip()
+    return f"选项{choice}"
+
+
 def _ask_image_source() -> str:
     """交互读取图片来源目录：要求目录存在且下一层有图片，返回其绝对路径。"""
     while True:
@@ -221,6 +235,7 @@ async def interact() -> None:
     """
     # 工作目录决定 data/output 的位置，必须在执行任何流程前设定
     workspace = ask_workspace()
+    attach_file_handler(workspace)
     result = check_workspace_config(workspace)
     if not result.ok:
         print(f"配置校验未通过：{result.error}")
@@ -232,6 +247,7 @@ async def interact() -> None:
     _apply_settings(result.settings)
     config_desc = result.settings.path or "未找到 geh_settings.json，使用内置配置与环境变量"
     print(f"当前配置：{config_desc}")
+    _LOGGER.info("命令行入口就绪：工作目录=%s 配置=%s", workspace, config_desc)
     while True:
         print(MENU)
         choice = read_choice()
@@ -241,11 +257,21 @@ async def interact() -> None:
         if choice not in CHOICES:
             print("无效的选项，请重新输入")
             continue
-        try:
-            await run_choice(choice)
-        except Exception as exc:  # 单个流程失败不退出，回到菜单重新选择
-            print(f"执行出错：{exc}")
+        title = _menu_title(choice)
+        _LOGGER.info("开始执行菜单选项：%s（%s）", choice, title)
+        started = time.perf_counter()
+        with task_context(f"选项{choice}"):
+            try:
+                await run_choice(choice)
+            except Exception as exc:  # 单个流程失败不退出，回到菜单重新选择
+                print(f"执行出错：{exc}")
+                _LOGGER.exception("菜单选项 %s（%s）执行失败，耗时 %.2f 秒",
+                                  choice, title, time.perf_counter() - started)
+            else:
+                _LOGGER.info("菜单选项 %s（%s）执行完成，耗时 %.2f 秒",
+                             choice, title, time.perf_counter() - started)
 
 
 if __name__ == "__main__":
+    configure_logging()
     asyncio.run(interact())

@@ -10,12 +10,14 @@
 同一时间只允许一个流程在跑，避免两个流程同时改写词条 json。
 """
 import asyncio
+import logging
 import os
 import sys
 import threading
+import time
 import traceback
 from collections import deque
-from typing import Any, Awaitable, Callable, TextIO
+from typing import Any, Awaitable, Callable, Literal, TextIO
 
 # 相对导入要求本文件作为 src 包的子模块导入；被当脚本直接跑时 __package__ 为空
 if __package__ in {None, ""}:
@@ -38,6 +40,8 @@ from .flows.story import STORY_CONCURRENCY, story_to_pdf
 from .infra.config import (ConfigCheckResult, ConfigError, Settings,
                            check_workspace_config, create_template, guide_text)
 from .infra.io import copy_images, find_images, find_latest_md
+from .infra.log import (attach_file_handler, configure_logging,
+                        make_formatter, task_context)
 from .infra.paths import (ensure_in_workspace, images_dir, json_dir, md_dir,
                           output_dir, pdf_dir, prepare_workspace,
                           validate_workspace, workspace_dir)
@@ -54,16 +58,33 @@ _LOG_LINES: deque[tuple[int, str]] = deque(maxlen=LOG_MAX_LINES)
 # 写日志的线程可能不是事件循环线程（如 to_thread 里的三方库输出），统一加锁
 _LOG_LOCK = threading.Lock()
 _LOG_SEQ = 0
+# 最近从 stdout 抓到的 print 行，用于避免与同名 INFO 日志在网页上重复显示
+_RECENT_PRINT_LINES: deque[tuple[float, str]] = deque(maxlen=200)
+_DEDUP_WINDOW_SECONDS = 2.0
 # 正在运行的流程名，空串表示空闲；进程内同时只跑一个流程
 _RUNNING = ""
+_WEB_LOG_HANDLER: logging.Handler | None = None
+
+_LOGGER = logging.getLogger(__name__)
 
 
-def _append_log(line: str) -> None:
+def _append_log(line: str, *, from_stdout: bool = False) -> None:
     """追加一行日志；stdout 的接管见 _Tee。"""
     global _LOG_SEQ
     with _LOG_LOCK:
         _LOG_LINES.append((_LOG_SEQ, line))
         _LOG_SEQ += 1
+        if from_stdout:
+            _RECENT_PRINT_LINES.append((time.monotonic(), line))
+
+
+def _recent_print_contains(message: str) -> bool:
+    """检查消息是否刚通过 print 进入过网页日志，避免同一内容显示两次。"""
+    deadline = time.monotonic() - _DEDUP_WINDOW_SECONDS
+    with _LOG_LOCK:
+        while _RECENT_PRINT_LINES and _RECENT_PRINT_LINES[0][0] < deadline:
+            _RECENT_PRINT_LINES.popleft()
+        return any(text == message for _, text in _RECENT_PRINT_LINES)
 
 
 class _Tee:
@@ -76,7 +97,7 @@ class _Tee:
         self._original.write(text)
         for line in text.splitlines():
             if line.strip():
-                _append_log(line)
+                _append_log(line, from_stdout=True)
         return len(text)
 
     def flush(self) -> None:
@@ -85,6 +106,38 @@ class _Tee:
     def __getattr__(self, name: str) -> object:
         # isatty/encoding 等交给原来的 stdout：uvicorn 配置日志时会用到
         return getattr(self._original, name)
+
+
+class _WebLogHandler(logging.Handler):
+    """把标准日志（带时间/级别/logger 名/任务标识）写入网页环形缓冲。"""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        # 已经在页面里用 _append_log 记过完整堆栈的异常不重复输出
+        if record.__dict__.get("geh_skip_web"):
+            return
+        # 与刚发生的 print 文案完全相同的记录跳过，避免同一行显示两次
+        if not record.exc_info and _recent_print_contains(record.getMessage()):
+            return
+        try:
+            text = self.format(record)
+        except Exception:
+            self.handleError(record)
+            return
+        for line in text.splitlines() or [""]:
+            if line.strip():
+                _append_log(line)
+
+
+def _attach_web_log_handler() -> None:
+    """把网页日志 handler 挂到项目根 logger；重复调用不会叠加。"""
+    global _WEB_LOG_HANDLER
+    base = logging.getLogger("src")
+    if _WEB_LOG_HANDLER is not None and _WEB_LOG_HANDLER in base.handlers:
+        return
+    handler = _WebLogHandler()
+    handler.setFormatter(make_formatter())
+    base.addHandler(handler)
+    _WEB_LOG_HANDLER = handler
 
 
 def _positive_int(field: ui.number, label: str) -> int | None:
@@ -257,15 +310,16 @@ class WebUI:
                 self.status.text = status_text
         except RuntimeError:
             # 页面已关闭：timer 一般会随 client 销毁，这里兜底避免反复抛错刷日志
-            pass
+            _LOGGER.debug("页面已关闭，跳过刷新运行日志", exc_info=True)
 
     @staticmethod
-    def _notify(message: str, kind: str = "info") -> None:
+    def _notify(message: str,
+                kind: Literal["positive", "negative", "warning", "info", "ongoing"] = "info") -> None:
         """页面已关闭时 ui.notify 找不到 slot 会抛 RuntimeError，这里吞掉，避免污染服务端日志。"""
         try:
             ui.notify(message, type=kind)
         except RuntimeError:
-            pass
+            _LOGGER.debug("页面已关闭，忽略 ui.notify 提示：%s", message, exc_info=True)
 
     def _require_workspace(self) -> bool:
         """没设置工作目录时提示并返回 False；路径都相对工作目录，必须先设定。"""
@@ -291,25 +345,33 @@ class WebUI:
 
     async def _execute(self, name: str, job: Callable[[], Awaitable[object]]) -> None:
         global _RUNNING
+        started = time.perf_counter()
         _append_log(f"===== 开始：{name} =====")
-        try:
-            await job()
-        except Exception as exc:  # 单个流程失败不退出服务，只提示并记录堆栈
-            _append_log(f"执行出错：{exc}")
-            _append_log(traceback.format_exc())
-            self._notify(f"{name}失败：{exc}", "negative")
-        else:
-            self._notify(f"{name}完成", "positive")
-        finally:
-            # 收尾先复位进程级状态与日志：即使页面已关闭导致 UI 更新失败，
-            # 下一个流程也不会被 _RUNNING 挡住
-            _RUNNING = ""
-            _append_log(f"===== 结束：{name} =====")
+        _LOGGER.info("Web 流程开始：%s", name)
+        with task_context(name):
             try:
-                self.status.text = "空闲"
-                self.refresh_status()
-            except RuntimeError:
-                pass
+                await job()
+            except Exception as exc:  # 单个流程失败不退出服务，只提示并记录堆栈
+                elapsed = time.perf_counter() - started
+                _append_log(f"执行出错：{exc}")
+                _append_log(traceback.format_exc())
+                _LOGGER.exception("Web 流程失败：%s：%s，耗时 %.2f 秒",
+                                  name, exc, elapsed, extra={"geh_skip_web": True})
+                self._notify(f"{name}失败：{exc}", "negative")
+            else:
+                _LOGGER.info("Web 流程完成：%s，耗时 %.2f 秒",
+                             name, time.perf_counter() - started)
+                self._notify(f"{name}完成", "positive")
+            finally:
+                # 收尾先复位进程级状态与日志：即使页面已关闭导致 UI 更新失败，
+                # 下一个流程也不会被 _RUNNING 挡住
+                _RUNNING = ""
+                _append_log(f"===== 结束：{name} =====")
+                try:
+                    self.status.text = "空闲"
+                    self.refresh_status()
+                except RuntimeError:
+                    _LOGGER.debug("页面已关闭，跳过流程结束后的界面刷新", exc_info=True)
 
     # ---------- 按钮回调 ----------
 
@@ -347,8 +409,11 @@ class WebUI:
             return
         self._validating = True
         self._set_form_busy(True)
+        started = time.perf_counter()
         try:
             _append_log(f"正在校验工作目录与配置：{raw_path}")
+            _LOGGER.info("正在校验工作目录与配置：%s", raw_path,
+                         extra={"geh_skip_web": True})
             source_raw = (self.source_input.value or "").strip().strip('"')
 
             def run_check() -> tuple[str, str, ConfigCheckResult | None, str]:
@@ -374,17 +439,20 @@ class WebUI:
                 root, source, result, path_error = await asyncio.to_thread(run_check)
             except Exception as exc:
                 _append_log(f"校验出错：{exc}")
+                _LOGGER.exception("校验工作目录与配置出错：%s", raw_path)
                 self._notify(f"校验出错：{exc}", "negative")
                 return
 
             if path_error:
                 _append_log(f"工作目录校验失败：{path_error}")
+                _LOGGER.warning("工作目录校验失败：%s（%s）", path_error, raw_path)
                 self._notify(path_error, "negative")
                 return
             if result is None or not result.ok:
                 assert result is not None
                 _append_log(f"配置校验未通过：{result.error}")
                 _append_log(guide_text(result))
+                _LOGGER.warning("配置校验未通过：%s（%s）", result.error, raw_path)
                 self._show_config_error(result, root)
                 return
             settings = result.settings
@@ -406,8 +474,12 @@ class WebUI:
                 applied = prepare_workspace(root)
             except OSError as exc:
                 _append_log(f"设置工作目录失败：{exc}")
+                _LOGGER.error("设置工作目录失败：%s（%s）", exc, root, exc_info=True)
                 self._notify(f"设置工作目录失败：{exc}", "negative")
                 return
+            attach_file_handler(applied)
+            _LOGGER.info("Web 工作目录已设置：%s（校验耗时 %.2f 秒）",
+                         applied, time.perf_counter() - started)
             if source:
                 _append_log(f"已从 {source} 复制 {len(copied)} 张图片到：{images_dir()}")
                 self._notify(f"已复制 {len(copied)} 张图片到 images", "positive")
@@ -427,7 +499,7 @@ class WebUI:
             try:
                 self._fail_dialog.close()
             except Exception:
-                pass
+                _LOGGER.debug("关闭旧配置失败弹窗出错", exc_info=True)
         dialog = ui.dialog()
         self._fail_dialog = dialog
 
@@ -456,6 +528,7 @@ class WebUI:
         try:
             template_path, upper = create_template(workspace_dir())
         except ConfigError as exc:
+            _LOGGER.warning("生成配置文件模板失败：%s", exc)
             self._notify(str(exc), "negative")
             return
         _append_log(f"配置文件模板已生成：{template_path}")
@@ -615,6 +688,8 @@ def index() -> None:
 
 
 if __name__ in {"__main__", "__mp_main__"}:
+    configure_logging()
+    _attach_web_log_handler()
     # 接管 stdout，让 flows 里的 print 同步显示到网页日志
     sys.stdout = _Tee(sys.stdout)
     ui.run(title="高考英语单词助手", host="127.0.0.1", port=8080,

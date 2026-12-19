@@ -2,11 +2,14 @@
 """词条打分：汇总全部图片词条文件后全局随机分组，每批打 1–10 分，多轮取平均并写回各自文件。"""
 import asyncio
 import json
+import logging
 import random
+import time
 from typing import Any, cast
 
 from ..core.schema import EN_KEY, SCORE_KEY, ZH_KEY, WordItem, has_score
 from ..core.store import flatten_library, load_items, load_library, save_items
+from ..infra.log import task_context
 from ..infra.paths import json_dir
 from ..llm.prompts import get_prompt
 
@@ -16,6 +19,8 @@ __all__ = [
     "BATCH_SIZE", "MAX_ATTEMPTS", "MAX_CONCURRENCY", "ROUNDS",
     "rank_json", "rank_library", "score_items",
 ]
+
+_LOGGER = logging.getLogger(__name__)
 
 # 每组词条数，一次问太多模型容易迷失
 BATCH_SIZE = 25
@@ -68,6 +73,9 @@ async def score_items(items: list[WordItem]) -> list[WordItem]:
     """
     if not items:
         return []
+    started = time.perf_counter()
+    _LOGGER.info("打分开始：词条 %d 个，%d 轮，每组 %d，并发上限 %d",
+                 len(items), ROUNDS, BATCH_SIZE, MAX_CONCURRENCY)
     totals: list[int] = [0] * len(items)
     counts: list[int] = [0] * len(items)
     semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
@@ -77,26 +85,40 @@ async def score_items(items: list[WordItem]) -> list[WordItem]:
         random.shuffle(order)
         group_count = (len(order) + BATCH_SIZE - 1) // BATCH_SIZE
         print(f"打分第 {round_index}/{ROUNDS} 轮：{len(order)} 个词条，共 {group_count} 组")
+        _LOGGER.debug("打分第 %d/%d 轮：%d 个词条，共 %d 组",
+                      round_index, ROUNDS, len(order), group_count)
         for group_index, start in enumerate(range(0, len(order), BATCH_SIZE), 1):
             groups.append((round_index, group_index, group_count,
                            order[start:start + BATCH_SIZE]))
 
     async def run(group: tuple[int, int, int, list[int]]) -> list[int]:
         round_index, group_index, group_count, indices = group
-        async with semaphore:
-            print(f"  第 {round_index} 轮 {group_index}/{group_count} 组（{len(indices)} 个）……")
-            return await _score_batch([items[i] for i in indices])
+        with task_context(f"打分 第{round_index}轮 {group_index}/{group_count}组"):
+            async with semaphore:
+                print(f"  第 {round_index} 轮 {group_index}/{group_count} 组（{len(indices)} 个）……")
+                _LOGGER.debug("开始请求打分：%d 个词条", len(indices))
+                return await _score_batch([items[i] for i in indices])
 
     # 所有轮次、所有组一起入队，信号量控制实际并发数；单组最终失败不拖累其它组
     results = await asyncio.gather(
         *(run(group) for group in groups), return_exceptions=True)
+    failed_groups = 0
+    affected_items = 0
     for group, scores in zip(groups, results):
         if isinstance(scores, BaseException):
             print(f"  打分请求失败，跳过：第 {group[0]} 轮 {group[1]}/{group[2]} 组：{scores}")
+            failed_groups += 1
+            affected_items += len(group[3])
+            with task_context(f"打分 第{group[0]}轮 {group[1]}/{group[2]}组"):
+                _LOGGER.error("打分请求失败，跳过（%d 个词条）：%s",
+                              len(group[3]), scores, exc_info=scores)
             continue
         for i, score in zip(group[3], scores):
             totals[i] += score
             counts[i] += 1
+    _LOGGER.info("打分完成：成功 %d/%d 组，失败 %d 组，受影响词条 %d 个，耗时 %.2f 秒",
+                 len(groups) - failed_groups, len(groups), failed_groups,
+                 affected_items, time.perf_counter() - started)
     # 按实际成功轮数取平均；一轮都没成功的词条保留原值，避免把未打分覆盖成 0
     return cast(list[WordItem], [
         {**item, SCORE_KEY: round(total / count, 1) if count else item.get(SCORE_KEY)}
@@ -109,6 +131,7 @@ async def rank_json(sourecjsonpath: str) -> list[WordItem]:
     词条结构见 schema.WordItem，score 是多轮打分后保留一位小数的
     平均分；已带合法 score 的词条会跳过，所以重复运行不会重复请求模型。
     """
+    started = time.perf_counter()
     items = load_items(sourecjsonpath)
     if not items:
         return []
@@ -116,13 +139,19 @@ async def rank_json(sourecjsonpath: str) -> list[WordItem]:
     # todolist 是一个下标列表，比如 [0, 3, 7]，表示第 0、3、7 个词条需要打分
     if todolist:
         print(f"待打分词条 {len(todolist)} 个，{len(items) - len(todolist)} 个已有分数跳过")
+        _LOGGER.info("单文件待打分：%s（待打 %d 个，跳过 %d 个）", sourecjsonpath,
+                     len(todolist), len(items) - len(todolist))
         ranked = await score_items([items[i] for i in todolist])
         for i, item in zip(todolist, ranked):
             items[i] = item
         save_items(items, sourecjsonpath)
         print(f"分数已写回：{sourecjsonpath}")
+        _LOGGER.info("分数已写回：%s", sourecjsonpath)
     else:
         print("所有词条都已打过分，无需重复请求模型")
+        _LOGGER.info("所有词条都已打过分，无需重复请求模型：%s", sourecjsonpath)
+    _LOGGER.info("单文件打分完成：%s，词条 %d 条，耗时 %.2f 秒",
+                 sourecjsonpath, len(items), time.perf_counter() - started)
     return items
 
 
@@ -133,10 +162,12 @@ async def rank_library() -> list[WordItem]:
     在这个全局列表上每轮重新 shuffle，所以分组跨文件混合、不局限于单张图片。
     分数按来源写回各自的文件；已带合法分数的词条跳过，重复运行不会重复请求模型。
     """
+    started = time.perf_counter()
     directory = json_dir()
     groups = load_library(directory)
     if not groups:
         print(f"{directory} 下没有词条文件，请先识别图片")
+        _LOGGER.warning("%s 下没有词条文件，请先识别图片", directory)
         return []
     # pool 是汇总后的全局词条列表；refs 记录每条来自 (第几个文件, 文件内下标)，用于写回
     pool: list[WordItem] = []
@@ -146,12 +177,15 @@ async def rank_library() -> list[WordItem]:
             pool.append(item)
             refs.append((file_index, item_index))
     if not pool:
+        _LOGGER.warning("词条库为空：%s", directory)
         return []
     todolist = [i for i, item in enumerate(pool) if not has_score(item)]
     # todolist 是汇总列表里的下标，比如 [0, 3, 7]，表示第 0、3、7 个词条需要打分
     if todolist:
         print(f"待打分词条 {len(todolist)} 个（来自 {len(groups)} 个文件），"
               f"{len(pool) - len(todolist)} 个已有分数跳过")
+        _LOGGER.info("待打分词条 %d 个（来自 %d 个文件），%d 个已有分数跳过",
+                     len(todolist), len(groups), len(pool) - len(todolist))
         ranked = await score_items([pool[i] for i in todolist])
         dirty: set[int] = set()
         for i, item in zip(todolist, ranked):
@@ -162,6 +196,10 @@ async def rank_library() -> list[WordItem]:
             path, items = groups[file_index]
             save_items(items, path)
             print(f"分数已写回：{path}")
+            _LOGGER.info("分数已写回：%s", path)
     else:
         print("所有词条都已打过分，无需重复请求模型")
+        _LOGGER.info("所有词条都已打过分，无需重复请求模型")
+    _LOGGER.info("词条库打分流程完成：文件 %d 个，词条 %d 条，耗时 %.2f 秒",
+                 len(groups), len(pool), time.perf_counter() - started)
     return flatten_library(groups)
