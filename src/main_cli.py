@@ -6,7 +6,7 @@ if __package__ in {None, ""}:
     raise SystemExit("请在仓库根目录用模块方式启动：python -m src.main_cli")
 
 # 依赖预检必须在业务导入之前执行：业务模块顶层会导入 openai，依赖缺失时那里只会抛
-# 原始 ImportError；只在作为入口运行时执行，被 smoke 导入时不触发
+# 原始 ImportError；只在作为入口运行时执行，被测试导入时不触发
 if __name__ == "__main__":
     from .infra.preflight import run_dependency_check
     run_dependency_check("cli")

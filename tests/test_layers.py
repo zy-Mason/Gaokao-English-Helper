@@ -1,0 +1,78 @@
+# Copyright (C) 2026 Mason 朱懿
+"""依赖方向：只允许自下而上单向依赖，flows 横向依赖必须在白名单内。"""
+import ast
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parent.parent / "src"
+
+# 分层：数字越小越底层；llm 零内部依赖，与 infra 同属最底层的适配器
+LAYERS = {"infra": 0, "llm": 0, "core": 1, "flows": 2,
+          "main_cli": 3, "main_web": 3}
+# 参与分层检查的内部包；其余首段视为标准库/第三方
+INTERNAL_PACKAGES = {"infra", "core", "llm", "flows"}
+# flows 层允许的同层横向依赖（其余横向依赖视为违规）
+FLOWS_WHITELIST = {
+    ("flows.story", "flows.rank"),        # 写故事前自动补打分
+    ("flows.rank", "flows.json_retry"),   # 共用 JSON 容错
+    ("flows.ocr", "flows.json_retry"),
+    ("flows.dictation", "flows.json_retry"),
+}
+
+
+def _resolve_module(current: str, level: int, module: str | None) -> str:
+    """把相对导入还原成绝对模块名。"""
+    if level == 0:
+        return module or ""
+    parts = current.split(".")[:-level]
+    if module:
+        parts.extend(module.split("."))
+    return ".".join(parts)
+
+
+def _iter_modules() -> list[tuple[Path, str]]:
+    """遍历 src 下所有业务模块，排除脚本与人工调试目录。"""
+    found: list[tuple[Path, str]] = []
+    for path in sorted(SRC.rglob("*.py")):
+        rel = path.relative_to(SRC)
+        if rel.parts[0] in {"scripts", "dev", "__pycache__"}:
+            continue
+        parts = rel.with_suffix("").parts
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        found.append((path, ".".join(parts)))
+    return found
+
+
+def _iter_imports(path: Path, module: str) -> list[str]:
+    """返回该文件所有内部依赖的绝对模块名（外部库忽略）。"""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    targets: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            targets.append(_resolve_module(module, node.level or 0, node.module))
+        elif isinstance(node, ast.Import):
+            targets.extend(alias.name for alias in node.names)
+    return targets
+
+
+def test_dependency_direction_is_one_way():
+    violations: list[str] = []
+    checked = 0
+    for path, module in _iter_modules():
+        source_layer = LAYERS.get(module.split(".")[0])
+        if source_layer is None:
+            continue
+        for target in _iter_imports(path, module):
+            target_pkg = target.split(".")[0]
+            if target_pkg not in INTERNAL_PACKAGES:
+                continue  # 标准库或第三方，不参与分层
+            target_layer = LAYERS[target_pkg]
+            checked += 1
+            if target_layer > source_layer:
+                violations.append(
+                    f"{module} → {target}（反向：第 {source_layer} 层依赖第 {target_layer} 层）")
+            elif (source_layer == target_layer == LAYERS["flows"]
+                  and module != target and (module, target) not in FLOWS_WHITELIST):
+                violations.append(f"{module} → {target}（flows 横向依赖未列入白名单）")
+    assert checked > 0, "没有扫描到任何分层依赖，检查扫描路径"
+    assert violations == [], "依赖方向违规：\n" + "\n".join(violations)

@@ -1,0 +1,15 @@
+# Copyright (C) 2026 Mason 朱懿
+"""提示词配置：按 key 独立覆盖，空白不覆盖；全局状态由 conftest 自动复原。"""
+from src.llm.prompts import PROMPT_DEFAULTS, configure_prompts, get_prompt
+
+
+def test_override_applies_per_key():
+    configure_prompts({"story_maker": "自定义故事提示词"})
+    assert get_prompt("story_maker") == "自定义故事提示词"
+    assert get_prompt("ranker") == PROMPT_DEFAULTS["ranker"]
+
+
+def test_blank_override_keeps_builtin():
+    configure_prompts({"story_maker": "自定义故事提示词"})
+    configure_prompts({"story_maker": "  "})
+    assert get_prompt("story_maker") == PROMPT_DEFAULTS["story_maker"]

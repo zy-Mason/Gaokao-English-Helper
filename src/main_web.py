@@ -22,7 +22,7 @@ if __package__ in {None, ""}:
     raise SystemExit("请在仓库根目录用模块方式启动：python -m src.main_web")
 
 # 依赖预检必须在导入 nicegui 等第三方依赖之前执行，缺失时给出可读提示；
-# 被 smoke 导入时跳过，让自检可以注入 stub 验证导入链而不触发检查
+# 被测试导入时跳过，让测试夹具可以注入 stub 验证导入链而不触发检查
 if __name__ == "__main__":
     from .infra.preflight import run_dependency_check
     run_dependency_check("web")

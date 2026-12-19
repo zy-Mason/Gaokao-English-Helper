@@ -23,10 +23,10 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 
 - `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
 - `flows` 之间的横向依赖必须显式列入白名单：`flows.story → flows.rank`（写故事前自动补打分），以及 `rank` / `ocr` / `dictation` → `flows.json_retry`（共用 JSON 容错）。
-- 该规则由 `src/scripts/smoke.py` 用 AST 扫描全部 import 强制执行，加 `--strict-layers` 时违规直接判定失败。
+- 该规则由 `tests/test_layers.py` 用 AST 扫描全部 import 检查，违规直接判定失败（`python -m src.scripts.smoke` 入口同样始终严格）。
 - `core` 不碰文件系统，`select` / `render` / `schema` 是纯逻辑；所有路径都由调用方传入或从 `infra.paths` 取。
 - **导入一律用相对导入**：`src` 是唯一的包根（`src/__init__.py`），同层用 `.schema`、跨包用 `..core.schema`（入口在包根，用 `.core.store`）；不写 `sys.path` 补丁，也不用 `core.x` 这类顶层绝对名，避免依赖启动目录或与第三方包重名。
-- **入口两段式检查**：`main_cli.py` / `main_web.py` 只在作为 `__main__` 运行时、且在任何会导入第三方依赖的业务 import 之前调用 `infra.preflight.run_dependency_check("cli" | "web")`，只检查第三方依赖（依赖缺失时也能给出可读提示）；被 `smoke.py` 导入时不触发。Key 与配置依赖工作目录，在选定工作目录后由 `infra.config.check_workspace_config` 完成，通过后入口调用 `llm.client.configure` 与 `llm.prompts.configure_prompts` 应用生效配置。
+- **入口两段式检查**：`main_cli.py` / `main_web.py` 只在作为 `__main__` 运行时、且在任何会导入第三方依赖的业务 import 之前调用 `infra.preflight.run_dependency_check("cli" | "web")`，只检查第三方依赖（依赖缺失时也能给出可读提示）；被测试导入时不触发。Key 与配置依赖工作目录，在选定工作目录后由 `infra.config.check_workspace_config` 完成，通过后入口调用 `llm.client.configure` 与 `llm.prompts.configure_prompts` 应用生效配置。
 
 ## 2. 模块职责
 
@@ -119,7 +119,7 @@ class WordItem(TypedDict):
 
 词条库文件固定为 `{"items": [WordItem, ...]}`，全项目只有 `data/json/words.json` 一个。
 
-修改字段时必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 里各提示词的 JSON 结构说明 → `scripts/smoke.py` 的纯函数断言。
+修改字段时必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 里各提示词的 JSON 结构说明 → `tests/test_schema.py` 等纯函数断言。
 
 ### 3.2 配置文件契约
 
@@ -127,7 +127,7 @@ class WordItem(TypedDict):
 
 ## 4. 关键设计决策
 
-1. **pdfpecker 懒加载**：业务模块导入时不加载，只有入口启动预检校验依赖或真正转 PDF 时才导入；`smoke.py` 专门断言导入全部模块后 `"pdfpecker" not in sys.modules`，防止有人把 import 挪回顶层。
+1. **pdfpecker 懒加载**：业务模块导入时不加载，只有入口启动预检校验依赖或真正转 PDF 时才导入；`tests/test_import_chain.py` 专门断言导入全部模块后 `"pdfpecker" not in sys.modules`，防止有人把 import 挪回顶层。
 2. **单事件循环 + 客户端单例**：避免 `AsyncOpenAI` 连接池被反复重建，所有 `asyncio.run` 只在 `__main__` 出现一次。
 3. **识别落盘不加锁**：`save_words` 的"读-追加-写"中间没有 `await`，在单个事件循环内不会被其他协程打断；若将来改成多线程或多进程写入，必须自行加锁串行化。
 4. **同步阻塞调用进线程**：`md_to_pdf`、`image_to_base64` 都通过 `asyncio.to_thread` 执行，避免卡住事件循环。
@@ -158,6 +158,7 @@ class WordItem(TypedDict):
 
 ```powershell
 pip install -r src/requirements.txt
+pip install -r requirements-dev.txt   # 可选：跑自动化测试需要 pytest
 $env:DEEPSEEK_API_KEY = "sk-xxxx"
 python -m src.main_cli      # 命令行入口
 python -m src.main_web      # 网页入口，浏览器会自动打开 http://127.0.0.1:8080
@@ -165,35 +166,38 @@ python -m src.main_web      # 网页入口，浏览器会自动打开 http://127
 
 macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `export DEEPSEEK_API_KEY="sk-xxxx"`，命令用 `python3`（`pip` 不可用时用 `python3 -m pip`）。下文命令均以 Windows 为例。
 
-所有命令都在**仓库根目录**执行，且必须用 `-m` 模块方式：`src` 是包根、内部全是相对导入，把入口当脚本直接跑（`python src/main_cli.py`）时 `__package__` 为空，入口会直接提示改用模块方式。同理调试脚本也走 `python -m src.test.ai`。
+所有命令都在**仓库根目录**执行，且必须用 `-m` 模块方式：`src` 是包根、内部全是相对导入，把入口当脚本直接跑（`python src/main_cli.py`）时 `__package__` 为空，入口会直接提示改用模块方式。同理调试脚本也走 `python -m src.dev.ai`。
 
-### 6.2 回归基线（不需要 API Key）
+### 6.2 自动化测试（不需要 API Key）
 
 ```powershell
-python -m src.scripts.smoke                  # 只报告依赖层级问题
-python -m src.scripts.smoke --strict-layers  # 依赖违规直接失败，提交前用这个
+pytest                                   # 运行 tests/ 全部测试（推荐）
+python -m src.scripts.smoke              # 等价入口，保留旧命令兼容
 ```
 
-`smoke.py` 会自注入 `openai` / `nicegui` 的 stub，未装依赖也能跑；它检查五件事：
+`tests/` 只覆盖纯函数、基础设施与数据契约，不联网、不需要 Key；`tests/conftest.py` 注入 `openai` / `nicegui` 的 stub，未装依赖也能跑。测试按主题拆成多个文件，每个文件、每个用例都能单独运行（`pytest tests/test_config.py`），全局状态（工作目录、提示词覆盖、环境变量）由夹具隔离并自动还原，用例之间没有顺序依赖：
 
-1. `infra` / `core` / `llm` / `flows` 下所有模块加 `src.main_cli`、`src.main_web` 两个入口都能导入；
-2. 导入后没把 `pdfpecker` 拖进来（懒加载未被破坏）；
-3. 纯函数行为：`new_item` / `has_score` / `loads_object` / `render` / `add_blanks` / `select_items` / `preflight` 依赖检查 / `prompts` 独立覆盖；
-4. 文件与词条库/配置：`unique_path`、工作目录沙箱、`save/load` 往返、`find_latest_md`、`clear_scores`、空图片目录不发请求、`config` 的向上查找、模板字段、未知字段报错、空值合并与 Key 本地判定（不发起网络请求）；
-5. 依赖方向：禁止反向依赖，`flows` 横向依赖必须在 `FLOWS_WHITELIST` 中。
+| 文件 | 覆盖内容 |
+| --- | --- |
+| `test_import_chain.py` | 四个业务包下所有模块加 `src.main_cli`、`src.main_web` 两个入口都能导入；导入后没把 `pdfpecker` 拖进来（懒加载未被破坏） |
+| `test_schema.py` / `test_render.py` / `test_dictation_blanks.py` / `test_select.py` / `test_preflight.py` / `test_prompts.py` | 纯函数行为：词条契约、渲染、加横线、选词、依赖预检、提示词按 key 独立覆盖 |
+| `test_paths.py` / `test_io.py` / `test_store.py` / `test_ocr_flow.py` | `unique_path`、工作目录沙箱、`find_latest_md`、`save/load` 往返、`clear_scores`、空图片目录不发请求 |
+| `test_config.py` | 模板字段、未知字段报错、空值合并、向上查找、Key 本地判定（不发起网络请求） |
+| `test_menu.py` | `main_cli` 菜单三处同步：`MENU` 编号、`CHOICES` 集合、`run_choice` 分支必须一致 |
+| `test_layers.py` | 依赖方向：禁止反向依赖，`flows` 横向依赖必须在 `FLOWS_WHITELIST` 中；违规直接失败（始终严格，`--strict-layers` 仅为兼容旧命令保留） |
 
-注意 `smoke.py` 只覆盖纯函数与基础设施，涉及模型的链路仍需手动验证。
+注意测试只覆盖纯函数与基础设施，涉及模型的链路仍需手动验证。
 
 ### 6.3 手动调试脚本（会真实调用模型）
 
 | 脚本                        | 验证内容                                     |
 | ------------------------- | ---------------------------------------- |
-| `src/test/ai.py`          | 模型连通性与 `ask_ai_notool` 基本调用              |
-| `src/test/dsocr.py`       | 识别同目录 `test.jpg`                         |
-| `src/test/word_jsoner.py` | 用 `samples.SAMPLE_OCR_TEXT` 验证拆词 JSON 输出 |
-| `src/test/samples.py`     | 三个脚本共用的样例笔记文本                            |
+| `src/dev/ai.py`           | 模型连通性与 `ask_ai_notool` 基本调用              |
+| `src/dev/dsocr.py`        | 识别同目录 `test.jpg`                         |
+| `src/dev/word_jsoner.py`  | 用 `samples.SAMPLE_OCR_TEXT` 验证拆词 JSON 输出 |
+| `src/dev/samples.py`      | `word_jsoner` 使用的样例笔记文本                   |
 
-三者都在仓库根目录用 `python -m src.test.<名字>` 运行，且都需要先设置 `DEEPSEEK_API_KEY`。
+`src/dev/` 下三个脚本都在仓库根目录用 `python -m src.dev.<名字>` 运行，且都需要先设置 `DEEPSEEK_API_KEY`；`samples.py` 只是 `word_jsoner` 使用的样例数据。`tests/` 与 `src/dev/` 的分工是：前者不需要 Key、可重复跑，后者要真实调用模型、只用来人工看输出。
 
 
 ## 7. 扩展指南
@@ -204,7 +208,7 @@ python -m src.scripts.smoke --strict-layers  # 依赖违规直接失败，提交
 2. `main_cli.py` 的 `MENU` 与 `CHOICES` 同时加编号；
 3. `run_choice` 增加分支，只做"取输入 + 调用入口"，异常交给 `interact` 统一兜底；
 4. 若产生新文件，一律落在 `output/`，且遵守沙箱校验；
-5. 跑 `python -m src.scripts.smoke --strict-layers`。
+5. 跑 `pytest`（或 `python -m src.scripts.smoke`）。
 
 **新增一次模型调用**
 
@@ -239,7 +243,7 @@ python -m src.scripts.smoke --strict-layers  # 依赖违规直接失败，提交
 - **全局单工作目录**：`_WORKSPACE` 是进程级状态，一个进程同时只能处理一个工作目录；Web 端运行中会拒绝切换（`on_set_workspace` 检查 `_RUNNING`），`main_cli.py` 只在开头设置一次，换目录需重启。
 - **单库单文件**：所有词条都在 `words.json`，词条量大时全量读写会成为瓶颈。
 - **多轮打分成本**：`ROUNDS=3` 意味着约 3 倍请求量，词条多时耗时与费用明显。
-- **无自动化测试框架**：只有 `smoke.py` 基线与手动脚本，模型链路的回归靠人工。
+- **模型链路无自动化测试**：`tests/` 只覆盖纯函数与基础设施，OCR / 打分 / 写故事 / 翻译的回归靠手动跑 `src/dev/` 下的脚本。
 
 ## 10. 许可
 

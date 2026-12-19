@@ -1,13 +1,13 @@
 # Copyright (C) 2026 Mason 朱懿
 """手动调试：验证模型连通性与 ask_ai_notool 的基本调用。
 
-需要环境变量 DEEPSEEK_API_KEY。在仓库根目录运行：python -m src.test.ai
+需要环境变量 DEEPSEEK_API_KEY。在仓库根目录运行：python -m src.dev.ai
 """
 import asyncio
 
 # 相对导入要求本文件作为 src 包的子模块导入；被当脚本直接跑时 __package__ 为空
 if __package__ in {None, ""}:
-    raise SystemExit("请在仓库根目录用模块方式启动：python -m src.test.ai")
+    raise SystemExit("请在仓库根目录用模块方式启动：python -m src.dev.ai")
 
 from ..llm.client import ask_ai_notool
 
