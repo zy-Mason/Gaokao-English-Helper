@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""词条库读写：每张图片对应一个同名词条文件，支持单文件读写、目录汇总与分数清除。
+"""词条库读写：每张图片对应一个同名词条文件，支持单文件读写、目录汇总与分数/标签清除。
 
 路径由调用方给出，本模块不持有默认路径，也不依赖工作目录状态。
 """
@@ -9,10 +9,12 @@ from typing import cast
 
 from ..infra.io import find_json_files, get_file_object
 
-from .schema import ITEMS_KEY, SCORE_KEY, WordItem, has_score
+from .schema import (ITEMS_KEY, SCORE_KEY, TAG_KEY, WordItem, has_score,
+                     has_tag)
 
 __all__ = [
-    "clear_scores", "flatten_library", "load_items", "load_library", "save_items",
+    "clear_scores", "clear_tags", "flatten_library", "load_items", "load_library",
+    "save_items",
 ]
 
 _LOGGER = logging.getLogger(__name__)
@@ -83,5 +85,27 @@ def clear_scores(directory: str) -> int:
         save_items(items, path)
     print(f"已清除 {cleared} 个词条的分数，写回 {len(groups)} 个词条文件：{directory}")
     _LOGGER.info("已清除 %d 个词条的分数，写回 %d 个词条文件：%s",
+                 cleared, len(groups), directory)
+    return cleared
+
+
+def clear_tags(directory: str) -> int:
+    """把目录下全部词条文件的标签置为 None，供重新打标签；返回被清除的标签个数。"""
+    groups = load_library(directory)
+    if not groups:
+        print(f"{directory} 下没有词条文件，没有需要清除的标签")
+        _LOGGER.info("%s 下没有词条文件，没有需要清除的标签", directory)
+        return 0
+    cleared = 0
+    for path, items in groups:
+        if not items:
+            continue
+        for item in items:
+            if has_tag(item):
+                cleared += 1
+            item[TAG_KEY] = None
+        save_items(items, path)
+    print(f"已清除 {cleared} 个词条的标签，写回 {len(groups)} 个词条文件：{directory}")
+    _LOGGER.info("已清除 %d 个词条的标签，写回 %d 个词条文件：%s",
                  cleared, len(groups), directory)
     return cleared

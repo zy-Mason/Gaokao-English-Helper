@@ -33,10 +33,10 @@ python -m src.dev.ai        # 手动调试脚本
 
 | 名称 | 职责 |
 | --- | --- |
-| `MENU` / `CHOICES` | 菜单文案与合法编号（含选项 10 生成配置模板、选项 11 整理写作表达），**两处必须同步**；新增选项两处都要改 |
+| `MENU` / `CHOICES` | 菜单文案与合法编号（按词条库 / 写故事 / 默写与 PDF / 配置分区；含选项 4 整理写作表达、选项 5 清除标签、选项 12 生成配置模板），**两处必须同步**；新增选项两处都要改 |
 | `read_choice` | NFKC 归一化输入（全角 `９` → `9`） |
 | `ask_md_path` | 询问 md 路径，回车则用 `find_latest_md()` 的默认值，并做工作目录沙箱校验 |
-| `create_config_template` | 选项 10：调用 `infra.config.create_template(workspace_dir())`，报告模板路径；上层已有配置时打印“新模板优先生效”提示；已存在时打印拒绝原因 |
+| `create_config_template` | 选项 12：调用 `infra.config.create_template(workspace_dir())`，报告模板路径；上层已有配置时打印“新模板优先生效”提示；已存在时打印拒绝原因 |
 | `run_full_pipeline` | 完整流程：识别无产出则提前结束 → 打分 → 询问取词数与故事数 → 生成并转 PDF |
 | `run_choice` | 单个选项的分发；每个分支只做“取输入 + 调用一个 flow 入口” |
 | `ask_workspace` | 校验并设置工作目录，创建 `images/`、`data/`、`output/md/`、`output/pdf/`；工作目录没有 `images/` 时由私有 `_ask_image_source` 询问图片来源目录，先把图片复制进 `images`、成功后再切换工作目录；复制失败提示并重问来源目录，不会留下半截图片或空的 `images/` |

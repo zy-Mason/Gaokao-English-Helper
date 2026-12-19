@@ -21,8 +21,8 @@
 
 ### `json_retry.py`
 
-- `ask_json_with_retry(messages, expected, what, fields, max_attempts, parse, expected_en=None)`：取 JSON → 校验 `items` 是列表、条数等于 `expected`（`expected=None` 时跳过条数校验，供 OCR 用）→ 给了 `expected_en` 时再逐项校验返回的 `en` 与输入一致（拆分、改写、重排即判不合格，比较时忽略首尾空白与大小写）→ 执行 `parse` 回调 → 不合格则把模型回答接回**同一对话**要求重发，最多 `max_attempts` 次；捕获 `ValueError` / `KeyError` / `AttributeError`。
-- 打分、翻译与 OCR 词条整理共用这一套，各自只提供 `parse`。
+- `ask_json_with_retry(messages, expected, what, fields, max_attempts, parse, expected_en=None, reasoning_effort="low")`：取 JSON → 校验 `items` 是列表、条数等于 `expected`（`expected=None` 时跳过条数校验，供 OCR 与写作打标签用）→ 给了 `expected_en` 时再逐项校验返回的 `en` 与输入一致（拆分、改写、重排即判不合格，比较时忽略首尾空白与大小写）→ 执行 `parse` 回调 → 不合格则把模型回答接回**同一对话**要求重发，最多 `max_attempts` 次；捕获 `ValueError` / `KeyError` / `AttributeError`。`reasoning_effort` 透传给模型调用（默认 `low`，写作打标签用 `max`）。
+- 打分、翻译、OCR 词条整理与写作打标签共用这一套，各自只提供 `parse`。
 - **传输类异常不在这里捕获**，原样上抛给 SDK 已重试后的结果。
 - 它属于编排层的容错策略，因此放在 `flows` 而不是 `llm`——`llm` 不知道“什么算合格的业务 JSON”。
 
@@ -59,8 +59,8 @@
 
 ### `writing_picker.py`
 
-- `tag_page(items)` 把一页词条（仅 `en/zh`，不含分数与已有标签）交给 `writing_picker` 提示词，走 `ask_json_with_retry` 并带 `expected_en`；`parse` 只取并校验 `tag`（先用 `normalize_tag` 去空白转小写，合法值见 `TAG_VALUES`），`en/zh` 始终用本地词条。
-- `tag_library()` 按页收集未打标签的词条（每页一组、每批只请求一次，不做多轮重复请求），信号量控并发、`gather(return_exceptions=True)` 跳过失败页；成功后把标签写回各自 json（`tag` 字段）并保存，已有合法标签的跳过，重跑不重复付费。
+- `tag_page(items)` 把一页词条（仅 `en/zh`，不含分数与已有标签）交给 `writing_picker` 提示词，走 `ask_json_with_retry` 且不要求条数/顺序一一对应（`expected=None`、不传 `expected_en`，`reasoning_effort="max"`）；模型只输出有用词条的 `en/tag`（不输出 `zh`）、允许丢弃词条，`parse` 校验 `en` 在输入范围内（忽略首尾空白与大小写）、同一 `en` 标签不冲突、`tag` 经 `normalize_tag` 规范化后只能是 `practical`/`continuation`/`both`（`unimportant` 仅由本地丢弃生成，不接受模型显式返回），非空输入返回空 `items` 会触发追问，未返回的词条在本地记为 `unimportant`，`en/zh` 始终用本地词条。
+- `tag_library()` 按页收集未打标签的词条（每页一组、每批只请求一次，不做多轮重复请求），信号量控并发、`gather(return_exceptions=True)` 跳过失败页；写回前校验返回标签数与待打标签数一致，异常或长度不符的页面跳过且不写盘；成功后把标签写回各自 json（`tag` 字段）并保存，已有合法标签的跳过，重跑不重复付费。
 - `build_markdown(items)` 生成一份 md：应用文与读后续写各一个四列表格（等价于两列，每列中英文左/右对齐）；`both` 同时进入两个章节不单独成节，`unimportant` 不展示；同章节内相同 `(en, zh)` 去重，标签读取经 `normalize_tag` 归一化，单元格转义 `|`、换行与 HTML 特殊字符；无内容时返回空串。
 - `writing_to_pdf()` 串起打标签、落盘 `output/md/writing_时间戳.md`（`unique_path` 防覆盖）并调用 `md_to_pdf` 传入 `infra.pdf.WRITING_STYLE_SHEET` 两列表格样式转 PDF；无可整理内容或词条库为空时返回 `None` 不落盘。
 
@@ -79,4 +79,4 @@
 | `tests/unit/test_dictation_blanks.py` / `tests/unit/test_dictation_zh.py` | 默写横线长度与序号、中文翻译按 (英文, 段落) 映射、同一短语在不同段落各用各自译文 |
 | `tests/integration/test_ocr_flow.py` / `tests/integration/test_dictation_flows.py` | 每张图片写同名 json、同名跳过不调模型、同名不同后缀加序号、空目录不发请求、单张失败不拖累其它；默写版与中文默写版落盘及 PDF 调用 |
 | `tests/integration/test_story_flow.py` | 写故事时汇总全部图片词条，高分取词与按概率抽词都跨文件 |
-| `tests/unit/test_writing_picker.py` / `tests/integration/test_writing_picker_flow.py` | 标签解析与非法标签追问、每页一次请求且只发 en/zh、标签落盘与重跑跳过、失败页跳过、两列 md 配对/转义/去重/both 双章节/unimportant 丢弃、空库与全 unimportant 边界、md/PDF 落盘与附加样式 |
+| `tests/unit/test_writing_picker.py` / `tests/integration/test_writing_picker_flow.py` | 标签解析与非法标签/越界 en/同 en 冲突/非空页空返回/写回长度不符的追问或跳过、每页一次请求且只发 en/zh、模型可乱序与丢弃词条（丢弃记为 unimportant）、标签落盘与重跑跳过、失败页跳过、两列 md 配对/转义/去重/both 双章节、空库与全 unimportant 边界、md/PDF 落盘与附加样式 |

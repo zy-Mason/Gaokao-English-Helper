@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""词条库读写：单文件 save/load 往返、目录汇总、坏文件跳过与清除分数。"""
+"""词条库读写：单文件 save/load 往返、目录汇总、坏文件跳过与清除分数/标签。"""
 from pathlib import Path
 
 import pytest
@@ -79,3 +79,21 @@ def test_clear_scores_empty_library_returns_zero(tmp_path, capsys):
     directory.mkdir()
     assert store.clear_scores(str(directory)) == 0
     assert "没有需要清除的分数" in capsys.readouterr().out
+
+
+def test_clear_tags_counts_tagged_and_resets_all(workspace):
+    first = paths.item_json_path("images/a.jpg")
+    second = paths.item_json_path("images/b.jpg")
+    store.save_items([{**schema.new_item("b", "波"), schema.TAG_KEY: "practical"},
+                      {**schema.new_item("c", "次"), schema.TAG_KEY: "bad"}], first)
+    store.save_items([{**schema.new_item("d", "地"), schema.TAG_KEY: "both"}], second)
+    assert store.clear_tags(paths.json_dir()) == 2
+    assert [item[schema.TAG_KEY] for item in store.load_items(first)] == [None, None]
+    assert [item[schema.TAG_KEY] for item in store.load_items(second)] == [None]
+
+
+def test_clear_tags_empty_library_returns_zero(tmp_path, capsys):
+    directory = tmp_path / "json"
+    directory.mkdir()
+    assert store.clear_tags(str(directory)) == 0
+    assert "没有需要清除的标签" in capsys.readouterr().out

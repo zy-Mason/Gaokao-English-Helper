@@ -34,14 +34,17 @@ def _ensure_same_en(expected_en: list[str], items: list[dict[str, Any]]) -> None
 async def ask_json_with_retry(messages: list[dict[str, Any]], expected: int | None, what: str,
                               fields: str, max_attempts: int,
                               parse: Callable[[list[dict[str, Any]]], _R],
-                              expected_en: list[str] | None = None) -> _R:
+                              expected_en: list[str] | None = None,
+                              reasoning_effort: str = "low") -> _R:
     """调用模型取 JSON，结构、条数或词条对应不符时把回答接回对话要求重发。
 
-    用于 flows/rank.py、flows/dictation.py（条数固定）与 flows/ocr.py（条数不定），
-    三处只提供各自的 parse 回调。传输类故障不在此处理，由 SDK 重试后向上抛。
+    用于 flows/rank.py、flows/dictation.py（条数固定）与 flows/ocr.py、
+    flows/writing_picker.py（条数不定/允许丢弃子集），各调用方只提供各自的 parse 回调。
+    传输类故障不在此处理，由 SDK 重试后向上抛。
 
     :param messages: 完整的消息列表（system + user），纠正时会被原地追加
-    :param expected: 期望的 items 条数；None 表示不校验条数（OCR 词条数由图片决定）
+    :param expected: 期望的 items 条数；None 表示不校验条数（OCR 词条数由图片决定，
+                     写作打标签允许模型只返回有用词条的子集）
     :param what: 日志里的任务名，如“打分”“翻译”
     :param fields: 纠正提示里声明的字段，如“en、zh、score”
     :param max_attempts: 最大尝试次数（含首次）
@@ -49,11 +52,12 @@ async def ask_json_with_retry(messages: list[dict[str, Any]], expected: int | No
                   抛 ValueError/KeyError/AttributeError 同样触发重发
     :param expected_en: 输入各项的 en（按顺序）；提供时校验模型返回的 en 与之一一对应，
                         防止改写或重排后按位置把分数、译文配错
+    :param reasoning_effort: 透传给模型的推理强度（默认 low，写作打标签用 max）
     :return: parse 的业务结果
     """
     attempt = 1
     while True:
-        answer = await ask_ai_notool(messages, reasoning_effort="low",
+        answer = await ask_ai_notool(messages, reasoning_effort=reasoning_effort,
                                      response_format="json_object")
         content = answer.content or ""
         try:

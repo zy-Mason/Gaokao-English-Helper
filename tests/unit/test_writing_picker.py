@@ -30,49 +30,56 @@ def _write(image_name: str, items: list[schema.WordItem]) -> str:
     ("practical", "practical"),
     (" Continuation ", "continuation"),
     ("BOTH", "both"),
-    ("unimportant", "unimportant"),
 ])
 def test_parse_tag_accepts_known_values(raw, expected):
     assert writing_picker._parse_tag(raw) == expected
 
 
-@pytest.mark.parametrize("raw", [None, "", "unknown", "应用文"])
+@pytest.mark.parametrize("raw", [None, "", "unknown", "应用文", "unimportant"])
 def test_parse_tag_rejects_unknown_value(raw):
     with pytest.raises(ValueError, match="无法解析的标签"):
         writing_picker._parse_tag(raw)
 
 
-def test_tag_page_sends_only_en_zh_and_forwards_expected_en(monkeypatch):
+def test_tag_page_sends_only_en_zh_and_accepts_subset_without_order(monkeypatch):
     captured = {}
 
     async def fake_retry(messages, expected, what, fields, max_attempts, parse,
-                         expected_en=None):
+                         expected_en=None, reasoning_effort="low"):
         captured.update(messages=messages, expected=expected, what=what,
                         fields=fields, max_attempts=max_attempts,
-                        expected_en=expected_en)
+                        expected_en=expected_en,
+                        reasoning_effort=reasoning_effort)
         sent = json.loads(messages[1]["content"])
-        return parse([{"en": s["en"], "zh": s["zh"], "tag": "Both"} for s in sent])
+        # 模型倒序返回部分词条、不输出 zh；未返回的 cat 在本地记为 unimportant
+        return parse([
+            {"en": sent[1]["en"], "tag": " Both "},
+            {"en": sent[0]["en"], "tag": "practical"},
+        ])
 
     monkeypatch.setattr(writing_picker, "ask_json_with_retry", fake_retry)
     items = [_item("apple", "苹果", tag="practical", score=8.0),
-             _item("banana", "香蕉", tag="continuation", score=6.0)]
+             _item("banana", "香蕉", tag="continuation", score=6.0),
+             _item("cat", "猫")]
 
     tags = asyncio.run(writing_picker.tag_page(items))
 
-    assert tags == ["both", "both"]
+    assert tags == ["practical", "both", "unimportant"]
     payload = json.loads(captured["messages"][1]["content"])
-    assert payload == [{"en": "apple", "zh": "苹果"}, {"en": "banana", "zh": "香蕉"}]
-    assert captured["expected"] == 2
-    assert captured["expected_en"] == ["apple", "banana"]
+    assert payload == [{"en": "apple", "zh": "苹果"}, {"en": "banana", "zh": "香蕉"},
+                       {"en": "cat", "zh": "猫"}]
+    assert captured["expected"] is None
+    assert captured["expected_en"] is None
     assert captured["what"] == "标签"
-    assert captured["fields"] == "en、zh、tag"
+    assert captured["fields"] == "en、tag"
     assert captured["max_attempts"] == writing_picker.MAX_ATTEMPTS
+    assert captured["reasoning_effort"] == "max"
 
 
 def test_tag_page_retries_after_invalid_tag(monkeypatch):
     replies = [
-        '{"items": [{"en": "apple", "zh": "苹果", "tag": "bad"}]}',
-        '{"items": [{"en": "apple", "zh": "苹果", "tag": "practical"}]}',
+        '{"items": [{"en": "apple", "tag": "bad"}]}',
+        '{"items": [{"en": "apple", "tag": "practical"}]}',
     ]
     calls = []
 
@@ -85,7 +92,86 @@ def test_tag_page_retries_after_invalid_tag(monkeypatch):
     assert asyncio.run(writing_picker.tag_page([_item("apple", "苹果")])) == ["practical"]
     assert len(calls) == 2
     assert calls[1][-1]["role"] == "user"
-    assert "tag" in calls[1][-1]["content"]
+    correction = calls[1][-1]["content"]
+    assert "tag" in correction and "en、tag" in correction
+    assert "原样输出全部" not in correction
+
+
+def test_tag_page_retries_after_unknown_en(monkeypatch):
+    replies = [
+        '{"items": [{"en": "pear", "tag": "practical"}]}',
+        '{"items": [{"en": "apple", "tag": "continuation"}]}',
+    ]
+    calls = []
+
+    async def fake(messages, *args, **kwargs):
+        calls.append(list(messages))
+        return SimpleNamespace(content=replies[len(calls) - 1])
+
+    monkeypatch.setattr(json_retry, "ask_ai_notool", fake)
+
+    assert asyncio.run(writing_picker.tag_page([_item("apple", "苹果")])) == ["continuation"]
+    assert len(calls) == 2
+    assert "不在输入词条范围内" in calls[1][-1]["content"]
+
+
+def test_tag_page_retries_after_empty_items_for_nonempty_input(monkeypatch):
+    replies = [
+        '{"items": []}',
+        '{"items": [{"en": "apple", "tag": "practical"}]}',
+    ]
+    calls = []
+
+    async def fake(messages, *args, **kwargs):
+        calls.append(list(messages))
+        return SimpleNamespace(content=replies[len(calls) - 1])
+
+    monkeypatch.setattr(json_retry, "ask_ai_notool", fake)
+
+    assert asyncio.run(writing_picker.tag_page([_item("apple", "苹果")])) == ["practical"]
+    assert len(calls) == 2
+    assert "items 为空" in calls[1][-1]["content"]
+
+
+def test_tag_page_rejects_empty_items_after_max_attempts(monkeypatch):
+    async def fake(messages, *args, **kwargs):
+        return SimpleNamespace(content='{"items": []}')
+
+    monkeypatch.setattr(json_retry, "ask_ai_notool", fake)
+    with pytest.raises(ValueError, match="共尝试 3 次仍不合格：items 为空"):
+        asyncio.run(writing_picker.tag_page([_item("apple", "苹果")]))
+
+
+def test_tag_page_maps_matching_en_to_all_duplicate_items(monkeypatch):
+    async def fake_retry(messages, expected, what, fields, max_attempts, parse,
+                         expected_en=None, reasoning_effort="low"):
+        return parse([{"en": " Apple ", "tag": "practical"}])
+
+    monkeypatch.setattr(writing_picker, "ask_json_with_retry", fake_retry)
+    items = [_item("apple", "苹果"), _item("Apple", "苹果公司"),
+             _item("banana", "香蕉")]
+
+    assert asyncio.run(writing_picker.tag_page(items)) == [
+        "practical", "practical", "unimportant"]
+
+
+def test_tag_page_retries_after_conflicting_duplicate_en(monkeypatch):
+    replies = [
+        '{"items": [{"en": "apple", "tag": "practical"}, '
+        '{"en": "apple", "tag": "both"}]}',
+        '{"items": [{"en": "apple", "tag": "both"}]}',
+    ]
+    calls = []
+
+    async def fake(messages, *args, **kwargs):
+        calls.append(list(messages))
+        return SimpleNamespace(content=replies[len(calls) - 1])
+
+    monkeypatch.setattr(json_retry, "ask_ai_notool", fake)
+
+    assert asyncio.run(writing_picker.tag_page([_item("apple", "苹果")])) == ["both"]
+    assert len(calls) == 2
+    assert "冲突的标签" in calls[1][-1]["content"]
 
 
 def test_tag_library_persists_tags_once_and_skips_on_rerun(workspace, monkeypatch):
@@ -155,6 +241,24 @@ def test_tag_library_skips_failed_page_and_keeps_other(workspace, monkeypatch, c
     assert store.load_items(bad)[0].get(schema.TAG_KEY) is None
     assert store.load_items(good)[0][schema.TAG_KEY] == "continuation"
     assert "标签请求失败，跳过" in capsys.readouterr().out
+
+
+def test_tag_library_skips_result_with_wrong_length(workspace, monkeypatch, capsys):
+    first = _write("a.jpg", [_item("apple", "苹果"), _item("banana", "香蕉")])
+    second = _write("b.jpg", [_item("cat", "猫")])
+
+    async def fake_tag_page(items: list[schema.WordItem]) -> list[str]:
+        if items[0][schema.EN_KEY] == "apple":
+            return ["practical"]
+        return ["continuation" for _ in items]
+
+    monkeypatch.setattr(writing_picker, "tag_page", fake_tag_page)
+    items = asyncio.run(writing_picker.tag_library())
+
+    assert [item.get(schema.TAG_KEY) for item in items] == [None, None, "continuation"]
+    assert [item.get(schema.TAG_KEY) for item in store.load_items(first)] == [None, None]
+    assert store.load_items(second)[0][schema.TAG_KEY] == "continuation"
+    assert "不一致" in capsys.readouterr().out
 
 
 def test_tag_library_returns_empty_without_item_files(workspace, capsys):

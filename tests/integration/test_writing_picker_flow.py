@@ -36,7 +36,6 @@ def test_writing_to_pdf_tags_each_page_once_and_builds_two_column_md(
     tags = {
         "decidedly": "practical",
         "oil the wheels": "both",
-        "big": "unimportant",
         "be overwhelmed": "continuation",
     }
     payloads: list[list[dict[str, str]]] = []
@@ -44,8 +43,10 @@ def test_writing_to_pdf_tags_each_page_once_and_builds_two_column_md(
     def responder(messages):
         sent = json.loads(messages[1]["content"])
         payloads.append(sent)
+        # 不输出 zh、不要求原样顺序，并允许丢弃不重要的 big；其余按 en 映射回本地词条
+        chosen = [entry for entry in reversed(sent) if entry["en"] in tags]
         return json.dumps({"items": [
-            {"en": s["en"], "zh": s["zh"], "tag": tags[s["en"]]} for s in sent
+            {"en": entry["en"], "tag": tags[entry["en"]]} for entry in chosen
         ]}, ensure_ascii=False)
 
     _fake_model(monkeypatch, responder)
@@ -79,7 +80,7 @@ def test_writing_to_pdf_tags_each_page_once_and_builds_two_column_md(
     assert [item[schema.TAG_KEY] for item in store.load_items(first)] == [
         "practical", "both"]
     assert [item[schema.TAG_KEY] for item in store.load_items(second)] == [
-        "unimportant", "continuation"]
+        "unimportant", "continuation"]  # 模型丢弃的 big 本地记为 unimportant
     assert [item[schema.SCORE_KEY] for item in store.load_items(first)] == [9.0, 8.0]
 
     # 再次运行不重复请求模型，只按已有标签重新生成 md/PDF

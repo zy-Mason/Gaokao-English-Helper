@@ -10,8 +10,8 @@ import time
 from datetime import datetime
 from typing import Any
 
-from ..core.schema import (EN_KEY, TAG_KEY, TAG_VALUES, ZH_KEY, WordItem,
-                           has_tag, normalize_tag)
+from ..core.schema import (EN_KEY, TAG_KEY, ZH_KEY, WordItem, has_tag,
+                           normalize_tag)
 from ..core.store import flatten_library, load_library, save_items
 from ..infra.io import get_file_object, unique_path
 from ..infra.log import task_context
@@ -39,20 +39,30 @@ _SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("读后续写", ("continuation", "both")),
 )
 
+# 模型允许返回的标签；unimportant 由本地丢弃词条生成，不接受模型显式返回
+_MODEL_TAGS: tuple[str, ...] = ("practical", "continuation", "both")
+
 
 def _parse_tag(value: Any) -> str:
-    """把模型返回的标签规范成合法取值；不在允许集合内时抛 ValueError 触发追问重发。"""
+    """把模型返回的标签规范成允许取值；不在模型允许集合内时抛 ValueError 触发追问重发。"""
     tag = normalize_tag(value)
-    if tag not in TAG_VALUES:
+    if tag not in _MODEL_TAGS:
         raise ValueError(f"无法解析的标签：{value!r}")
     return tag
 
 
-async def tag_page(items: list[WordItem]) -> list[str]:
-    """把一页词条（只含 en/zh，不含分数与已有标签）交给模型，返回等长顺序一致的标签列表。
+def _en_key(value: Any) -> str:
+    """按忽略首尾空白与大小写的方式匹配 en，与历史校验口径一致。"""
+    return str(value or "").strip().casefold()
 
-    JSON 解析、条数校验、en 原文对应校验与不合格重发由 ask_json_with_retry 统一处理；
-    这里只校验并规范化 tag，en/zh 始终使用本地词条，不信任模型回填。
+
+async def tag_page(items: list[WordItem]) -> list[str]:
+    """把一页词条（只含 en/zh，不含分数与已有标签）交给模型，返回与输入等长顺序一致的标签列表。
+
+    模型可以只输出有用的词条、不要求原样输出与顺序，也不输出 zh；返回项只需 en
+    在输入词条范围内且标签属于模型允许取值。非空输入返回空列表会触发追问；
+    被模型丢弃的词条在本地记为 unimportant，保证标签落盘后重跑不重复请求；
+    en/zh 始终使用本地词条，不信任模型回填。
     """
     payload: list[dict[str, str]] = [
         {EN_KEY: item[EN_KEY], ZH_KEY: item[ZH_KEY]} for item in items]
@@ -60,10 +70,32 @@ async def tag_page(items: list[WordItem]) -> list[str]:
         {"role": "system", "content": get_prompt("writing_picker")},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
     ]
+    by_en: dict[str, list[int]] = {}
+    for index, item in enumerate(items):
+        by_en.setdefault(_en_key(item[EN_KEY]), []).append(index)
+
+    def parse(results: list[dict[str, Any]]) -> list[str]:
+        if items and not results:
+            raise ValueError("items 为空：请从输入词条中选出有用的词条，只有确实不重要的才可丢弃")
+        chosen: dict[str, str] = {}
+        for result in results:
+            raw_en = result.get(EN_KEY)
+            key = _en_key(raw_en)
+            if key not in by_en:
+                raise ValueError(f"返回的 en 不在输入词条范围内：{raw_en!r}")
+            tag = _parse_tag(result.get(TAG_KEY))
+            if key in chosen and chosen[key] != tag:
+                raise ValueError(f"同一 en 返回了冲突的标签：{raw_en!r}")
+            chosen[key] = tag
+        tags = ["unimportant"] * len(items)
+        for key, tag in chosen.items():
+            for index in by_en[key]:
+                tags[index] = tag
+        return tags
+
     return await ask_json_with_retry(
-        messages, len(items), "标签", "en、zh、tag", MAX_ATTEMPTS,
-        parse=lambda results: [_parse_tag(res.get(TAG_KEY)) for res in results],
-        expected_en=[item[EN_KEY] for item in items])
+        messages, None, "标签", "en、tag", MAX_ATTEMPTS, parse,
+        reasoning_effort="max")
 
 
 async def tag_library() -> list[WordItem]:
@@ -118,6 +150,14 @@ async def tag_library() -> list[WordItem]:
             with task_context(f"标签 {os.path.basename(path)}"):
                 _LOGGER.error("标签请求失败，跳过（%d 个词条）：%s",
                               len(pending), result, exc_info=result)
+            continue
+        if len(result) != len(indices):
+            reason = f"返回 {len(result)} 个标签，与待打标签的 {len(indices)} 个词条不一致"
+            print(f"标签请求失败，跳过：{path}：{reason}")
+            failed_pages += 1
+            with task_context(f"标签 {os.path.basename(path)}"):
+                _LOGGER.error("标签请求失败，跳过（%d 个词条）：%s",
+                              len(pending), reason)
             continue
         for item_index, tag in zip(indices, result):
             items[item_index][TAG_KEY] = tag
