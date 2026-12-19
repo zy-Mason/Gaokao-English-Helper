@@ -14,11 +14,13 @@
     控制台默认 WARNING（``DEBUG=true`` 时为 DEBUG），文件默认跟随全局；
   - ``GEH_LOG_LEVEL_<LAYER>``（LAYER 为 INFRA/CORE/FLOWS/LLM/MAIN）：按层覆盖级别；
   - ``GEH_LOG_TRACE=true``：函数调用追踪模式，每个 src 下函数被调用时记一条 TRACE 日志，
-    默认写入文件（控制台仍按 ``GEH_LOG_CONSOLE_LEVEL`` 过滤，可设为 TRACE 同步显示）。
+    默认写入文件（控制台仍按 ``GEH_LOG_CONSOLE_LEVEL`` 过滤，可设为 TRACE 同步显示；
+    Web 页面只接收 DEBUG 及以上日志，不显示 TRACE 调用记录）。
 """
 import logging
 import logging.handlers
 import os
+import re
 import sys
 import threading
 from collections.abc import Iterator
@@ -69,6 +71,13 @@ _LEVELS: dict[str, int] = {
     "NONE": logging.CRITICAL + 1,
 }
 _TRUTHY = {"1", "true", "yes", "on"}
+# TRACE 参数摘要的脱敏规则：敏感参数名整个隐藏，其他文本里的 key: value 与 sk- 令牌也替换掉
+_SENSITIVE_NAME_RE = re.compile(
+    r"(?i)(^|_)(api_?key|key|token|secret|password|passwd|authorization|credential)($|_)")
+_SENSITIVE_VALUE_RE = re.compile(
+    r"(?i)((?:api[_-]?key|token|secret|password|passwd|authorization)['\"]?\s*[:=]\s*['\"]?)"
+    r"([^'\"\s,}\]]+)")
+_SECRET_TOKEN_RE = re.compile(r"sk-[A-Za-z0-9_-]{6,}")
 
 logging.addLevelName(TRACE_LEVEL, "TRACE")
 _TASK_CONTEXT: ContextVar[str] = ContextVar("geh_task_context", default="")
@@ -207,7 +216,8 @@ def configure_logging() -> None:
     debug_compat = _env_flag("DEBUG")
     default_global = logging.DEBUG if debug_compat else logging.INFO
     global_level = _read_level(LOG_LEVEL_ENV, default_global, warnings)
-    base_level = TRACE_LEVEL if trace_enabled else global_level
+    # 追踪日志由 src.call_trace 自身级别放行，不抬高全局 logger 级别，避免顺手打开全仓 DEBUG
+    base_level = global_level
     # 默认只在文件记 INFO；控制台默认 WARNING，避免与 CLI 原有 print 文案重复刷屏，
     # 兼容旧 DEBUG=true 时控制台保持 DEBUG
     console_default = logging.DEBUG if debug_compat else logging.WARNING
@@ -277,6 +287,14 @@ def attach_file_handler(workspace: str) -> str | None:
             target, maxBytes=_MAX_BYTES, backupCount=_BACKUP_COUNT,
             encoding="utf-8", delay=True)
     except OSError:
+        # 切换工作目录时新日志文件创建失败：关闭并摘掉旧文件 handler，避免继续写旧目录
+        if _file_handler is not None:
+            base.removeHandler(_file_handler)
+            try:
+                _file_handler.close()
+            except OSError:
+                pass
+            _file_handler = None
         _LOGGER.warning("无法创建日志文件：%s，已降级为仅控制台输出", target,
                         exc_info=True)
         return None
@@ -335,6 +353,12 @@ def _short_repr(value: object, limit: int = 100) -> str:
     return text
 
 
+def _redact_text(text: str) -> str:
+    """把文本里的敏感字段值（含字典里的 api_key）与 sk- 令牌替换为 ***。"""
+    text = _SENSITIVE_VALUE_RE.sub(r"\1***", text)
+    return _SECRET_TOKEN_RE.sub("sk-***", text)
+
+
 def _describe_call(frame: FrameType) -> str:
     code = frame.f_code
     try:
@@ -347,7 +371,10 @@ def _describe_call(frame: FrameType) -> str:
     pieces: list[str] = []
     for name in code.co_varnames[:arg_count]:
         if name in frame.f_locals:
-            pieces.append(f"{name}={_short_repr(frame.f_locals[name])}")
+            if _SENSITIVE_NAME_RE.search(name):
+                pieces.append(f"{name}='<已脱敏>'")
+            else:
+                pieces.append(f"{name}={_redact_text(_short_repr(frame.f_locals[name]))}")
     return f"{relative}:{code.co_firstlineno} {qualname}({', '.join(pieces)})"
 
 
@@ -368,13 +395,14 @@ def _profile(frame: FrameType, event: str, arg: object) -> None:
 
 
 def enable_call_trace() -> None:
-    """开启函数调用追踪模式：每个 src 下函数被调用时写一条 TRACE 日志到文件。"""
+    """开启函数调用追踪模式：每个 src 下函数被调用时写一条 TRACE 日志到文件。
+
+    TRACE 记录由 src.call_trace 自身级别放行，不改全局 logger 级别；
+    控制台与 Web 页面分别按自己的处理器级别过滤。
+    """
     global _trace_installed, _prev_profile, _prev_thread_profile
     if _trace_installed:
         return
-    base = logging.getLogger(_BASE_LOGGER)
-    if base.level == logging.NOTSET or base.level > TRACE_LEVEL:
-        base.setLevel(TRACE_LEVEL)
     if _file_handler is not None and _file_handler.level > TRACE_LEVEL:
         _file_handler.setLevel(TRACE_LEVEL)
     _TRACE_LOGGER.setLevel(TRACE_LEVEL)

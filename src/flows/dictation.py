@@ -180,7 +180,8 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
     _LOGGER.info("中文默写版 Markdown 已保存：%s", new_mdpath)
 
     # md_to_pdf 是同步阻塞调用，放进线程避免卡住事件循环
-    pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
+    with task_context("PDF 1/1"):
+        pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
     print(f"中文默写版 PDF 已生成：{pdfpath}")
     _LOGGER.info("中文默写版 PDF 已生成：%s", pdfpath)
     _LOGGER.info("中文默写版完成：片段 %d 条（去重后 %d 条），耗时 %.2f 秒",

@@ -74,9 +74,11 @@ def ask_md_path() -> str | None:
         try:
             return ensure_in_workspace(path, "md 路径")
         except ValueError as exc:
+            _LOGGER.warning("md 路径无效：%s", exc)
             print(exc)
             return None
     if not default:
+        _LOGGER.warning("%s 下没有可用的 md，请先生成故事", workspace_dir())
         print(f"{workspace_dir()} 下没有可用的 md，请先生成故事")
         return None
     print(f"使用默认 md：{default}")
@@ -106,6 +108,7 @@ def create_config_template() -> None:
     try:
         template_path, upper = create_template(workspace_dir())
     except ConfigError as exc:
+        _LOGGER.warning("生成配置文件模板失败：%s", exc)
         print(exc)
         return
     print(f"配置文件模板已生成：{template_path}")
@@ -133,11 +136,13 @@ async def run_choice(choice: str) -> None:
         if mdpath:
             new_mdpath = dictation(mdpath)
             # md_to_pdf 是同步阻塞调用，放进线程避免卡住事件循环
-            pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
+            with task_context("PDF 1/1"):
+                pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
             print(f"PDF 已生成：{pdfpath}")
     elif choice == "7":
         # 批量转换是同步阻塞调用，放进线程避免卡住事件循环
-        converted, skipped = await asyncio.to_thread(md_dir_to_pdf)
+        with task_context("批量转 PDF"):
+            converted, skipped = await asyncio.to_thread(md_dir_to_pdf)
         for pdfpath in converted:
             print(f"PDF 已生成：{pdfpath}")
         for pdfpath in skipped:
@@ -173,12 +178,15 @@ def _ask_image_source() -> str:
             "工作目录下没有 images 文件夹，请输入图片来源目录（其中的图片会复制进 images）："
         ).strip().strip('"')
         if not source:
+            _LOGGER.debug("图片来源目录输入为空，等待重新输入")
             print("图片来源目录不能为空，请重新输入")
             continue
         if not os.path.isdir(source):
+            _LOGGER.warning("图片来源目录不存在：%s", source)
             print(f"目录不存在：{source}")
             continue
         if not find_images(source):
+            _LOGGER.warning("图片来源目录下没有图片：%s", source)
             print(f"该目录下没有图片：{source}")
             continue
         return os.path.abspath(source)
@@ -195,11 +203,13 @@ def ask_workspace() -> str:
         # 去掉首尾空白，兼容从资源管理器复制的带引号路径
         path = input("请输入工作目录：").strip().strip('"')
         if not path:
+            _LOGGER.debug("工作目录输入为空，等待重新输入")
             print("工作目录不能为空，请重新输入")
             continue
         try:
             root = validate_workspace(path)
         except NotADirectoryError as exc:
+            _LOGGER.warning("工作目录无效：%s", exc)
             print(exc)
             continue
         source = ""
@@ -211,12 +221,15 @@ def ask_workspace() -> str:
                     # 先复制到 root/images，成功后再 prepare_workspace 切换全局工作目录
                     copied = copy_images(source, os.path.join(root, "images"))
                 except OSError as exc:
+                    _LOGGER.warning("复制图片失败：%s → %s：%s", source,
+                                    os.path.join(root, "images"), exc)
                     print(f"复制图片失败：{exc}，请重新选择图片来源目录")
                     continue
                 break
         try:
             workspace = prepare_workspace(root)
         except OSError as exc:
+            _LOGGER.error("无法准备工作目录：%s：%s", root, exc, exc_info=True)
             print(f"无法准备工作目录：{exc}")
             continue
         if source:
@@ -258,9 +271,9 @@ async def interact() -> None:
             print("无效的选项，请重新输入")
             continue
         title = _menu_title(choice)
-        _LOGGER.info("开始执行菜单选项：%s（%s）", choice, title)
         started = time.perf_counter()
         with task_context(f"选项{choice}"):
+            _LOGGER.info("开始执行菜单选项：%s（%s）", choice, title)
             try:
                 await run_choice(choice)
             except Exception as exc:  # 单个流程失败不退出，回到菜单重新选择

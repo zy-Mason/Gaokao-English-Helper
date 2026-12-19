@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Mason 朱懿
 """md → pdf 落盘位置：pdf 固定写到 output/pdf，批量转换跳过已存在的 pdf。"""
+import logging
 import sys
 import types
 from pathlib import Path
@@ -37,7 +38,8 @@ def test_md_to_pdf_writes_into_pdf_dir_with_same_stem(monkeypatch, workspace):
     assert calls == [(str(source), str(Path(paths.pdf_dir()) / "story.pdf"))]
 
 
-def test_md_dir_to_pdf_converts_missing_and_skips_existing(monkeypatch, workspace):
+def test_md_dir_to_pdf_converts_missing_and_skips_existing(monkeypatch, workspace, caplog):
+    caplog.set_level(logging.INFO, logger="src.infra.pdf")
     calls = _fake_pdfpecker(monkeypatch)
     md_root = Path(paths.md_dir())
     (md_root / "a.md").write_text("a", encoding="utf-8")
@@ -56,6 +58,7 @@ def test_md_dir_to_pdf_converts_missing_and_skips_existing(monkeypatch, workspac
     converted, skipped = pdf.md_dir_to_pdf()
     assert converted == []
     assert [Path(path).name for path in skipped] == ["a.pdf", "b.pdf"]
+    assert "批量转换 PDF 完成：新生成 0 篇，跳过 2 篇" in caplog.text
 
 
 def test_md_dir_to_pdf_returns_empty_when_md_dir_missing(monkeypatch, tmp_path):

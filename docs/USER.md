@@ -213,20 +213,20 @@ python -m src.main_web
 | --- | --- | --- |
 | 文件 `data/logs/geh.log` | logger 级别（`GEH_LOG_LEVEL` / 分层变量）≥ 文件级别（`GEH_LOG_FILE_LEVEL`） | `INFO`（`DEBUG=true` 时 `DEBUG`；`GEH_LOG_TRACE=true` 时 `TRACE`） |
 | 终端（stderr） | logger 级别 ≥ 控制台级别（`GEH_LOG_CONSOLE_LEVEL`） | `WARNING`（`DEBUG=true` 时 `DEBUG`） |
-| 网页「运行日志」 | 只看 logger 级别（不受控制台/文件级别限制），同时显示原有的 `print` 输出 | 跟随全局（默认 `INFO`，`DEBUG=true` 时 `DEBUG`） |
+| 网页「运行日志」 | logger 级别 ≥ Web 页面级别（固定为 `DEBUG`，不显示 TRACE），同时显示原有的 `print` 输出 | 跟随全局（默认 `INFO`，`DEBUG=true` 时 `DEBUG`） |
 
 - 两级过滤的关系：
   - **logger 级别**决定日志记录是否产生；**handler 级别**只对已经产生的记录做二次过滤，调低文件或控制台级别不能突破 logger 级别，调高则可以让对应输出更安静。
-  - 例：只让 `flows` 产生 DEBUG 日志时，设置 `GEH_LOG_LEVEL_FLOWS=DEBUG` 后还要让目标输出允许 DEBUG——文件加 `GEH_LOG_FILE_LEVEL=DEBUG`，终端加 `GEH_LOG_CONSOLE_LEVEL=DEBUG`；网页日志不受文件/控制台级别限制，会直接显示这些 DEBUG。
+  - 例：只让 `flows` 产生 DEBUG 日志时，设置 `GEH_LOG_LEVEL_FLOWS=DEBUG` 后还要让目标输出允许 DEBUG——文件加 `GEH_LOG_FILE_LEVEL=DEBUG`，终端加 `GEH_LOG_CONSOLE_LEVEL=DEBUG`；网页日志不受文件/控制台级别限制，只要达到 DEBUG 就会直接显示。
 - 变量说明（Windows PowerShell 用 `$env:名字 = "值"` 设置后再启动；macOS / Linux 用 `export 名字="值"`）：
   - `GEH_LOG_LEVEL`：全局 logger 级别，默认 `INFO`；可填 `TRACE`、`DEBUG`、`INFO`、`WARNING`、`ERROR`、`CRITICAL`、`OFF`（也接受对应数字）；文件级别默认跟随它。
   - `GEH_LOG_CONSOLE_LEVEL`：终端输出级别，默认 `WARNING`；设为 `OFF` 可关闭终端诊断日志。
   - `GEH_LOG_FILE_LEVEL`：日志文件输出级别，默认跟随全局（`DEBUG=true` 时为 `DEBUG`，`GEH_LOG_TRACE=true` 时为 `TRACE`，除非显式设置本变量）。
   - `GEH_LOG_LEVEL_INFRA`、`GEH_LOG_LEVEL_CORE`、`GEH_LOG_LEVEL_FLOWS`、`GEH_LOG_LEVEL_LLM`、`GEH_LOG_LEVEL_MAIN`：按层覆盖 logger 级别（对应 `infra`、`core`、`flows`、`llm` 和两个入口）；例如只把 `flows` 调到 `DEBUG`。`GEH_LOG_LEVEL_LLM=DEBUG` 会记录每次模型调用的耗时与 token 用量。
-  - `GEH_LOG_TRACE=true`：函数调用追踪模式（也接受 `1`、`yes`、`on` 等真值），每个 `src` 下的 Python 函数被调用时记一条 `TRACE` 日志（带截断的参数摘要，`infra/log.py` 自身除外）；会把全局 logger 级别提为 `TRACE`，文件默认级别提为 `TRACE`。控制台仍按控制台级别过滤，想在终端看追踪需设 `GEH_LOG_CONSOLE_LEVEL=TRACE`；网页日志也会显示这些 TRACE 记录。排查完建议关闭，避免文件和页面刷屏。
-  - `DEBUG=true`：旧开关，未显式设置上述级别时，全局与终端默认级别都变为 `DEBUG`；模型客户端的 `DEBUG` 日志还会附带推理内容摘要（最多 4000 字符）。显式设置的 `GEH_LOG_LEVEL` / `GEH_LOG_CONSOLE_LEVEL` / `GEH_LOG_FILE_LEVEL` 优先于旧开关。
+  - `GEH_LOG_TRACE=true`：函数调用追踪模式（也接受 `1`、`yes`、`on` 等真值），每个 `src` 下的 Python 函数被调用时记一条 `TRACE` 日志（带截断并脱敏的参数摘要，`infra/log.py` 自身除外）；不会改变普通 logger 的全局级别，文件默认级别自动降为 `TRACE`（若显式设置了 `GEH_LOG_FILE_LEVEL` 则以它为准）以落盘追踪日志。控制台仍按控制台级别过滤，想在终端看追踪需设 `GEH_LOG_CONSOLE_LEVEL=TRACE`；网页运行日志不显示 TRACE 调用记录，避免刷屏。排查完建议关闭，避免日志文件增长过快。
+  - `DEBUG=true`：旧开关，真值 `1/true/yes/on` 会在未显式设置上述级别时把全局与终端默认级别都变为 `DEBUG`；仅当 `DEBUG` 恰为小写 `true` 时，模型客户端的 `DEBUG` 日志还会附带推理内容摘要（最多 4000 字符）。显式设置的 `GEH_LOG_LEVEL` / `GEH_LOG_CONSOLE_LEVEL` / `GEH_LOG_FILE_LEVEL` 优先于旧开关。
   - 级别值非法时会被忽略并按默认值处理，同时在日志里记一条 WARNING。
-- 日志只会写在工作目录内；选定工作目录前产生的日志先暂存在内存缓冲中，选定后自动补写进 `data/logs/geh.log`（控制台同时按控制台级别显示）；如果一直没选定工作目录，则不会生成日志文件。
+- 日志只会写在工作目录内；选定工作目录前产生的日志先暂存在内存缓冲中（缓冲有上限，满了丢弃最旧记录），选定后自动补写进 `data/logs/geh.log`（控制台同时按控制台级别显示）；如果一直没选定工作目录，则不会生成日志文件。
 
 ### 6.3 生成的文件名
 

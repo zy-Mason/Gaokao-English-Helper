@@ -73,19 +73,26 @@ def md_dir_to_pdf() -> tuple[list[str], list[str]]:
     返回 (新生成的 pdf 路径列表, 因已存在而跳过的 pdf 路径列表)，均按文件名排序；
     md 目录不存在或里面没有 md 时返回两个空列表。
     """
-    if not os.path.isdir(md_dir()):
+    started = time.perf_counter()
+    md_root = md_dir()
+    if not os.path.isdir(md_root):
+        _LOGGER.debug("md 目录不存在，跳过批量转 PDF：%s", md_root)
         return [], []
+    _LOGGER.info("开始批量转换 PDF：目录=%s", md_root)
     converted: list[str] = []
     skipped: list[str] = []
-    for name in sorted(os.listdir(md_dir())):
+    for name in sorted(os.listdir(md_root)):
         if not name.lower().endswith(".md"):
             continue
-        md_path = os.path.join(md_dir(), name)
+        md_path = os.path.join(md_root, name)
         if not os.path.isfile(md_path):
             continue
         pdf_path = _pdf_path_for(md_path)
         if os.path.isfile(pdf_path):
             skipped.append(pdf_path)
+            _LOGGER.debug("PDF 已存在，跳过：%s", pdf_path)
             continue
         converted.append(md_to_pdf(md_path))
+    _LOGGER.info("批量转换 PDF 完成：新生成 %d 篇，跳过 %d 篇，耗时 %.2f 秒",
+                 len(converted), len(skipped), time.perf_counter() - started)
     return converted, skipped

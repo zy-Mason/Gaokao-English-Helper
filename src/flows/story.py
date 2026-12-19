@@ -68,7 +68,7 @@ async def make_stories(word_num: int, pool_num: int | None = None,
     items = await rank_library()
     if not items:
         print("词条库里没有可用的词条，请先识别图片再生成故事")
-        _LOGGER.warning("词条库里没有可用的词条，无法生成故事")
+        _LOGGER.warning("词条库里没有可用的词条，请先识别图片再生成故事")
         return []
     count = max(1, count)
     started = time.perf_counter()
@@ -132,12 +132,23 @@ async def story_to_pdf(word_num: int, pool_num: int | None = None,
             return await asyncio.to_thread(md_to_pdf, path)
 
     # md_to_pdf 是同步阻塞调用，放进线程并并发转换多个 PDF
-    try:
-        pdfpaths = await asyncio.gather(
-            *(convert(index, path) for index, path in enumerate(mdpaths, 1)))
-    except Exception:
-        _LOGGER.error("故事转 PDF 失败（共 %d 篇）", total_pdf, exc_info=True)
-        raise
+    results = await asyncio.gather(
+        *(convert(index, path) for index, path in enumerate(mdpaths, 1)),
+        return_exceptions=True)
+    pdfpaths: list[str] = []
+    first_error: BaseException | None = None
+    for index, (path, result) in enumerate(zip(mdpaths, results), 1):
+        if isinstance(result, BaseException):
+            with task_context(f"PDF {index}/{total_pdf}"):
+                _LOGGER.error("故事转 PDF 失败（第 %d/%d 篇：%s）：%s",
+                              index, total_pdf, path, result,
+                              exc_info=result)
+            if first_error is None:
+                first_error = result
+        else:
+            pdfpaths.append(result)
+    if first_error is not None:
+        raise first_error
     for pdfpath in pdfpaths:
         print(f"PDF 已生成：{pdfpath}")
     _LOGGER.info("故事 PDF 转换完成：%d 篇，耗时 %.2f 秒", len(pdfpaths),

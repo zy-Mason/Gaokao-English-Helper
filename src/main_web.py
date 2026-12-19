@@ -58,8 +58,10 @@ _LOG_LINES: deque[tuple[int, str]] = deque(maxlen=LOG_MAX_LINES)
 # 写日志的线程可能不是事件循环线程（如 to_thread 里的三方库输出），统一加锁
 _LOG_LOCK = threading.Lock()
 _LOG_SEQ = 0
-# 最近从 stdout 抓到的 print 行，用于避免与同名 INFO 日志在网页上重复显示
+# 最近从 stdout 抓到的 print 行，用于避免与同名日志在网页上重复显示
 _RECENT_PRINT_LINES: deque[tuple[float, str]] = deque(maxlen=200)
+# 最近已写入网页的普通日志消息，用于反向抑制随后到达的重复 print 行
+_RECENT_LOG_MESSAGES: deque[tuple[float, str]] = deque(maxlen=200)
 _DEDUP_WINDOW_SECONDS = 2.0
 # 正在运行的流程名，空串表示空闲；进程内同时只跑一个流程
 _RUNNING = ""
@@ -78,13 +80,34 @@ def _append_log(line: str, *, from_stdout: bool = False) -> None:
             _RECENT_PRINT_LINES.append((time.monotonic(), line))
 
 
-def _recent_print_contains(message: str) -> bool:
-    """检查消息是否刚通过 print 进入过网页日志，避免同一内容显示两次。"""
+def _messages_match(message: str, counterpart: str) -> bool:
+    """两条消息相同，或一条只是另一条追加了耗时/说明等括号或冒号后缀时视为重复。"""
+    if message == counterpart:
+        return True
+    for longer, shorter in ((message, counterpart), (counterpart, message)):
+        if longer.startswith(shorter):
+            suffix = longer[len(shorter):]
+            if suffix.startswith(("（", "：", "(", " - ")):
+                return True
+    return False
+
+
+def _consume_recent(recent: deque[tuple[float, str]], message: str) -> bool:
+    """在最近窗口里消费一条匹配消息；消费制避免一条记录误伤多条后续日志。"""
     deadline = time.monotonic() - _DEDUP_WINDOW_SECONDS
     with _LOG_LOCK:
-        while _RECENT_PRINT_LINES and _RECENT_PRINT_LINES[0][0] < deadline:
-            _RECENT_PRINT_LINES.popleft()
-        return any(text == message for _, text in _RECENT_PRINT_LINES)
+        while recent and recent[0][0] < deadline:
+            recent.popleft()
+        for index, (_, text) in enumerate(recent):
+            if _messages_match(message, text):
+                del recent[index]
+                return True
+        return False
+
+
+def _remember_log_message(message: str) -> None:
+    with _LOG_LOCK:
+        _RECENT_LOG_MESSAGES.append((time.monotonic(), message))
 
 
 class _Tee:
@@ -96,8 +119,12 @@ class _Tee:
     def write(self, text: str) -> int:
         self._original.write(text)
         for line in text.splitlines():
-            if line.strip():
-                _append_log(line, from_stdout=True)
+            if not line.strip():
+                continue
+            # 日志记录先于 print 到达时（如 PDF 转换完成日志），保留带级别/耗时的日志行
+            if _consume_recent(_RECENT_LOG_MESSAGES, line):
+                continue
+            _append_log(line, from_stdout=True)
         return len(text)
 
     def flush(self) -> None:
@@ -109,23 +136,29 @@ class _Tee:
 
 
 class _WebLogHandler(logging.Handler):
-    """把标准日志（带时间/级别/logger 名/任务标识）写入网页环形缓冲。"""
+    """把 DEBUG 及以上标准日志（带时间/级别/logger 名/任务标识）写入网页环形缓冲。"""
+
+    def __init__(self) -> None:
+        # TRACE 调用追踪只落文件/控制台，不灌进网页（否则每个函数调用都会刷屏）
+        super().__init__(level=logging.DEBUG)
 
     def emit(self, record: logging.LogRecord) -> None:
-        # 已经在页面里用 _append_log 记过完整堆栈的异常不重复输出
-        if record.__dict__.get("geh_skip_web"):
-            return
-        # 与刚发生的 print 文案完全相同的记录跳过，避免同一行显示两次
-        if not record.exc_info and _recent_print_contains(record.getMessage()):
-            return
         try:
+            # 已经在页面里用 _append_log 记过完整堆栈的异常不重复输出
+            if record.levelno < logging.DEBUG or record.__dict__.get("geh_skip_web"):
+                return
+            message = record.getMessage()
+            # 与刚发生的 print 文案相同（或仅追加耗时候缀）的记录跳过
+            if not record.exc_info and _consume_recent(_RECENT_PRINT_LINES, message):
+                return
             text = self.format(record)
+            for line in text.splitlines() or [""]:
+                if line.strip():
+                    _append_log(line)
+            if not record.exc_info:
+                _remember_log_message(message)
         except Exception:
             self.handleError(record)
-            return
-        for line in text.splitlines() or [""]:
-            if line.strip():
-                _append_log(line)
 
 
 def _attach_web_log_handler() -> None:
@@ -347,8 +380,8 @@ class WebUI:
         global _RUNNING
         started = time.perf_counter()
         _append_log(f"===== 开始：{name} =====")
-        _LOGGER.info("Web 流程开始：%s", name)
         with task_context(name):
+            _LOGGER.info("Web 流程开始：%s", name)
             try:
                 await job()
             except Exception as exc:  # 单个流程失败不退出服务，只提示并记录堆栈
@@ -410,88 +443,100 @@ class WebUI:
         self._validating = True
         self._set_form_busy(True)
         started = time.perf_counter()
-        try:
-            _append_log(f"正在校验工作目录与配置：{raw_path}")
-            _LOGGER.info("正在校验工作目录与配置：%s", raw_path,
-                         extra={"geh_skip_web": True})
-            source_raw = (self.source_input.value or "").strip().strip('"')
+        with task_context("设置工作目录"):
+            try:
+                _append_log(f"正在校验工作目录与配置：{raw_path}")
+                _LOGGER.info("正在校验工作目录与配置：%s", raw_path,
+                             extra={"geh_skip_web": True})
+                source_raw = (self.source_input.value or "").strip().strip('"')
 
-            def run_check() -> tuple[str, str, ConfigCheckResult | None, str]:
+                def run_check() -> tuple[str, str, ConfigCheckResult | None, str]:
+                    try:
+                        root = validate_workspace(raw_path)
+                    except NotADirectoryError as exc:
+                        return "", "", None, str(exc)
+                    source = ""
+                    if not os.path.isdir(os.path.join(root, "images")):
+                        # 没有 images 时必须给出可用的来源目录，否则不能设置工作目录
+                        if not source_raw:
+                            return "", "", None, (
+                                "工作目录下没有 images 文件夹，请填写图片来源目录，"
+                                "程序会把其中的图片复制进 images")
+                        if not os.path.isdir(source_raw):
+                            return "", "", None, f"图片来源目录不存在：{source_raw}"
+                        if not find_images(source_raw):
+                            return "", "", None, f"图片来源目录下没有图片：{source_raw}"
+                        source = os.path.abspath(source_raw)
+                    return root, source, check_workspace_config(root), ""
+
                 try:
-                    root = validate_workspace(raw_path)
-                except NotADirectoryError as exc:
-                    return "", "", None, str(exc)
-                source = ""
-                if not os.path.isdir(os.path.join(root, "images")):
-                    # 没有 images 时必须给出可用的来源目录，否则不能设置工作目录
-                    if not source_raw:
-                        return "", "", None, (
-                            "工作目录下没有 images 文件夹，请填写图片来源目录，"
-                            "程序会把其中的图片复制进 images")
-                    if not os.path.isdir(source_raw):
-                        return "", "", None, f"图片来源目录不存在：{source_raw}"
-                    if not find_images(source_raw):
-                        return "", "", None, f"图片来源目录下没有图片：{source_raw}"
-                    source = os.path.abspath(source_raw)
-                return root, source, check_workspace_config(root), ""
+                    root, source, result, path_error = await asyncio.to_thread(run_check)
+                except Exception as exc:
+                    _append_log(f"校验出错：{exc}")
+                    _LOGGER.exception("校验工作目录与配置出错：%s", raw_path)
+                    self._notify(f"校验出错：{exc}", "negative")
+                    return
 
-            try:
-                root, source, result, path_error = await asyncio.to_thread(run_check)
-            except Exception as exc:
-                _append_log(f"校验出错：{exc}")
-                _LOGGER.exception("校验工作目录与配置出错：%s", raw_path)
-                self._notify(f"校验出错：{exc}", "negative")
-                return
-
-            if path_error:
-                _append_log(f"工作目录校验失败：{path_error}")
-                _LOGGER.warning("工作目录校验失败：%s（%s）", path_error, raw_path)
-                self._notify(path_error, "negative")
-                return
-            if result is None or not result.ok:
-                assert result is not None
-                _append_log(f"配置校验未通过：{result.error}")
-                _append_log(guide_text(result))
-                _LOGGER.warning("配置校验未通过：%s（%s）", result.error, raw_path)
-                self._show_config_error(result, root)
-                return
-            settings = result.settings
-            if settings is None:
-                return
-            if _RUNNING:
-                self._notify(f"「{_RUNNING}」正在运行，无法切换工作目录", "warning")
-                return
-            copied: list[str] = []
-            try:
-                if source:
-                    # 复制图片是同步 IO，放线程里避免卡住事件循环；先复制成功再切换工作目录
-                    copied = await asyncio.to_thread(
-                        copy_images, source, os.path.join(root, "images"))
+                if path_error:
+                    _append_log(f"工作目录校验失败：{path_error}")
+                    _LOGGER.warning(
+                        "工作目录校验失败：%s（%s）", path_error, raw_path,
+                        extra={"geh_skip_web": True})
+                    self._notify(path_error, "negative")
+                    return
+                if result is None or not result.ok:
+                    assert result is not None
+                    _append_log(f"配置校验未通过：{result.error}")
+                    _append_log(guide_text(result))
+                    _LOGGER.warning(
+                        "配置校验未通过：%s（%s）", result.error, raw_path,
+                        extra={"geh_skip_web": True})
+                    self._show_config_error(result, root)
+                    return
+                settings = result.settings
+                if settings is None:
+                    _LOGGER.warning("配置校验未通过：没有得到生效配置（%s）",
+                                    raw_path)
+                    return
                 if _RUNNING:
-                    # 复制期间有流程启动：不切换工作目录，避免流程写错目录
+                    _LOGGER.warning("工作目录切换被拒绝：「%s」正在运行（%s）",
+                                    _RUNNING, root)
                     self._notify(f"「{_RUNNING}」正在运行，无法切换工作目录", "warning")
                     return
-                applied = prepare_workspace(root)
-            except OSError as exc:
-                _append_log(f"设置工作目录失败：{exc}")
-                _LOGGER.error("设置工作目录失败：%s（%s）", exc, root, exc_info=True)
-                self._notify(f"设置工作目录失败：{exc}", "negative")
-                return
-            attach_file_handler(applied)
-            _LOGGER.info("Web 工作目录已设置：%s（校验耗时 %.2f 秒）",
-                         applied, time.perf_counter() - started)
-            if source:
-                _append_log(f"已从 {source} 复制 {len(copied)} 张图片到：{images_dir()}")
-                self._notify(f"已复制 {len(copied)} 张图片到 images", "positive")
-            _apply_settings(settings)
-            config_desc = settings.path or "未找到 geh_settings.json，使用内置配置与环境变量"
-            _append_log(f"工作目录已设置为：{applied}")
-            _append_log(f"当前配置：{config_desc}")
-            self._notify("工作目录已设置，配置校验通过", "positive")
-            self.refresh_status()
-        finally:
-            self._validating = False
-            self._set_form_busy(False)
+                copied: list[str] = []
+                try:
+                    if source:
+                        # 复制图片是同步 IO，放线程里避免卡住事件循环；先复制成功再切换工作目录
+                        copied = await asyncio.to_thread(
+                            copy_images, source, os.path.join(root, "images"))
+                    if _RUNNING:
+                        # 复制期间有流程启动：不切换工作目录，避免流程写错目录
+                        _LOGGER.warning("工作目录切换被拒绝：「%s」正在运行（%s）",
+                                        _RUNNING, root)
+                        self._notify(f"「{_RUNNING}」正在运行，无法切换工作目录", "warning")
+                        return
+                    applied = prepare_workspace(root)
+                except OSError as exc:
+                    _append_log(f"设置工作目录失败：{exc}")
+                    _LOGGER.error("设置工作目录失败：%s（%s）", exc, root,
+                                  exc_info=True, extra={"geh_skip_web": True})
+                    self._notify(f"设置工作目录失败：{exc}", "negative")
+                    return
+                attach_file_handler(applied)
+                _LOGGER.info("Web 工作目录已设置：%s（校验耗时 %.2f 秒）",
+                             applied, time.perf_counter() - started)
+                if source:
+                    _append_log(f"已从 {source} 复制 {len(copied)} 张图片到：{images_dir()}")
+                    self._notify(f"已复制 {len(copied)} 张图片到 images", "positive")
+                _apply_settings(settings)
+                config_desc = settings.path or "未找到 geh_settings.json，使用内置配置与环境变量"
+                _append_log(f"工作目录已设置为：{applied}")
+                _append_log(f"当前配置：{config_desc}")
+                self._notify("工作目录已设置，配置校验通过", "positive")
+                self.refresh_status()
+            finally:
+                self._validating = False
+                self._set_form_busy(False)
 
     def _show_config_error(self, result: ConfigCheckResult, root: str) -> None:
         """弹出配置校验失败提示；用户修改文件后点击“重新校验”原地重试。"""
@@ -658,7 +703,8 @@ class WebUI:
         async def job() -> None:
             # dictation 只读写本地 md、很快；PDF 转换慢，放进线程避免卡住事件循环
             new_mdpath = dictation(mdpath)
-            pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
+            with task_context("PDF 1/1"):
+                pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
             print(f"PDF 已生成：{pdfpath}")
 
         self.start_flow("英文默写版", job)
@@ -675,7 +721,8 @@ class WebUI:
             return
 
         async def job() -> None:
-            pdfpath = await asyncio.to_thread(md_to_pdf, mdpath)
+            with task_context("PDF 1/1"):
+                pdfpath = await asyncio.to_thread(md_to_pdf, mdpath)
             print(f"PDF 已生成：{pdfpath}")
 
         self.start_flow("转 PDF", job)
