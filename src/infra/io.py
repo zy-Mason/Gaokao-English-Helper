@@ -116,8 +116,8 @@ def find_latest_md(exclude_dictation: bool = True) -> str | None:
     """返回 output/md 下最近修改的 md 路径；工作目录未设置或没有时返回 None。
 
     所有生成的 md 都落在 output/md，这里只扫这一个目录；默认跳过默写版
-    （文件名含 _dictation），避免把生成结果当成故事原文。修改时间相同时按
-    路径排序，保证每次选到的是同一个文件。
+    （文件名含 _dictation）与写作表达整理（writing_ 前缀），避免把生成结果
+    当成故事原文。修改时间相同时按路径排序，保证每次选到的是同一个文件。
     """
     if not workspace_dir():
         return None
@@ -128,7 +128,7 @@ def find_latest_md(exclude_dictation: bool = True) -> str | None:
     for name in os.listdir(root):
         if not name.lower().endswith(".md"):
             continue
-        if exclude_dictation and "_dictation" in name:
+        if exclude_dictation and ("_dictation" in name or name.startswith("writing_")):
             continue
         path = os.path.join(root, name)
         if os.path.isfile(path):

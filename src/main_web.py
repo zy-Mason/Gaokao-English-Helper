@@ -37,6 +37,7 @@ from .flows.dictation import dictation, dictation_zh
 from .flows.ocr import recognize_images
 from .flows.rank import rank_library
 from .flows.story import STORY_CONCURRENCY, story_to_pdf
+from .flows.writing_picker import writing_to_pdf
 from .infra.config import (ConfigCheckResult, ConfigError, Settings,
                            check_workspace_config, create_template, guide_text)
 from .infra.io import copy_images, find_images, find_latest_md
@@ -246,7 +247,9 @@ class WebUI:
                 ui.button("识别 images", on_click=self.on_recognize)
                 ui.button("给未打分词条打分", on_click=self.on_rank)
                 ui.button("清除全部分数", on_click=self.on_clear_scores).props("outline")
-            ui.label("每张图片写一个同名 json，已识别过的图片跳过；打分只请求还没有分数的词条。").classes(
+                ui.button("整理写作表达", on_click=self.on_writing_picker)
+            ui.label("每张图片写一个同名 json，已识别过的图片跳过；打分只请求还没有分数的词条；"
+                     "写作表达整理会按页打标签并落盘，再按标签生成两列对照 md 与 PDF。").classes(
                 "text-xs text-gray-500")
 
     def _build_story(self) -> None:
@@ -604,6 +607,11 @@ class WebUI:
             clear_scores(json_dir())
 
         self.start_flow("清除分数", job)
+
+    def on_writing_picker(self) -> None:
+        if not self._require_workspace():
+            return
+        self.start_flow("写作表达整理", writing_to_pdf)
 
     def _confirm_story_count(self, count: int, start: Callable[[], None]) -> None:
         """篇数不超过并发上限直接执行；超过时弹确认框，点“确定”才执行 start。

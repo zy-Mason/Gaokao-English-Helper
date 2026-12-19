@@ -9,7 +9,7 @@
 ```
 src/                          包根：内部导入全部是相对导入（启动用 python -m src.main_cli）
 main_cli.py / main_web.py     入口：命令行菜单 / NiceGUI 网页
-  └── flows/                  业务流程（ocr → rank → story → dictation）与 JSON 容错
+  └── flows/                  业务流程（ocr → rank → story → dictation → writing_picker）与 JSON 容错
         ├── core/             数据契约、词条库、选词、渲染
         │     └── infra/      路径、文件 IO、PDF、命令行输入
         └── llm/              模型调用与提示词（零内部依赖，与 infra 同为最底层适配器）
@@ -22,7 +22,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 ```
 
 - `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
-- `flows` 之间的横向依赖必须显式列入白名单：`flows.story → flows.rank`（写故事前自动补打分），以及 `rank` / `ocr` / `dictation` → `flows.json_retry`（共用 JSON 容错）。
+- `flows` 之间的横向依赖必须显式列入白名单：`flows.story → flows.rank`（写故事前自动补打分），以及 `rank` / `ocr` / `dictation` / `writing_picker` → `flows.json_retry`（共用 JSON 容错）。
 - 该规则由 `tests/integration/test_layers.py` 用 AST 扫描全部 import 检查，违规直接判定失败。
 - `core` 不碰文件系统，`select` / `render` / `schema` 是纯逻辑；所有路径都由调用方传入或从 `infra.paths` 取。
 - **导入一律用相对导入**：`src` 是唯一的包根（`src/__init__.py`），同层用 `.schema`、跨包用 `..core.schema`（入口在包根，用 `.core.store`）；不写 `sys.path` 补丁，也不用 `core.*` 这类顶层绝对名，避免依赖启动目录或与第三方包重名。
@@ -40,7 +40,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 | `src/infra/` | 第 0 层：工作目录状态、文件读写、PDF、命令行输入、配置、启动预检与统一日志 | [src/infra/README.md](../src/infra/README.md) |
 | `src/llm/` | 第 0 层：模型客户端与提示词文本，零内部依赖 | [src/llm/README.md](../src/llm/README.md) |
 | `src/core/` | 第 1 层：数据契约、词条库、选词、渲染 | [src/core/README.md](../src/core/README.md) |
-| `src/flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版的编排与 JSON 容错 | [src/flows/README.md](../src/flows/README.md) |
+| `src/flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版 → 写作表达整理的编排与 JSON 容错 | [src/flows/README.md](../src/flows/README.md) |
 | `src/dev/` | 手动调试脚本，真实调用模型，不进离线测试 | [src/dev/README.md](../src/dev/README.md) |
 
 每个模块的职责一句话写在模块 docstring 里，包 README 的“模块一览”与它同源。这是[项目规范 C3](CONVENTIONS.md#c3-文档与代码对齐)的强制要求：`tests/integration/test_docs.py` 会校验“每个包有 README”“每个模块都被所属 README 提到”“文档引用的名称真实存在”。
@@ -52,15 +52,16 @@ class WordItem(TypedDict):
     en: str            # 英文单词 / 短语 / 搭配
     zh: str            # 中文释义
     score: float | None  # 未打分为 None；已打分为多轮平均分（一位小数）
+    tag: str | None      # 写作分类标签：practical / continuation / both / unimportant / None（未打标签）
 ```
 
-每张图片对应一个词条文件，固定为 `{"items": [WordItem, ...]}`：`images/<名>.<后缀>` 对应 `data/json/<名>.json`（同一目录里主名相同、后缀不同时按路径排序依次加 `_2`、`_3`），对应关系只由文件名决定，文件里不写来源字段。`data/json` 下全部 `*.json` 合起来就是词条库：打分与写故事时由 `core.store.load_library` 在运行时汇总成一份全局列表，磁盘上不再有汇总文件，分数写回各自所属的图片文件。旧版的 `data/json/words.json` 不迁移、不删除，若存在就作为其中一个普通词条文件继续参与汇总。
+每张图片对应一个词条文件，固定为 `{"items": [WordItem, ...]}`：`images/<名>.<后缀>` 对应 `data/json/<名>.json`（同一目录里主名相同、后缀不同时按路径排序依次加 `_2`、`_3`），对应关系只由文件名决定，文件里不写来源字段。`data/json` 下全部 `*.json` 合起来就是词条库：打分与写故事时由 `core.store.load_library` 在运行时汇总成一份全局列表，磁盘上不再有汇总文件，分数、标签写回各自所属的图片文件。旧版的 `data/json/words.json` 不迁移、不删除，若存在就作为其中一个普通词条文件继续参与汇总。
 
 修改字段时必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 里各提示词的 JSON 结构说明 → `tests/unit/test_schema.py` 等纯函数断言。
 
 ### 3.1 配置文件契约
 
-`geh_settings.json` 允许的字段只有 `api_key`、`base_url`、`model`、`prompts`，不写 `version`。`prompts` 只允许 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker` 五个键；任意层级的未知字段、类型错误都会在读取时抛 `ConfigError`。空字符串语义：`api_key` 空串时读取 `DEEPSEEK_API_KEY`；`base_url`、`model` 空串使用内置值；`prompts` 某键为空串或纯空白时不覆盖该项，非空值按原文使用。模板由 `infra.config.build_template()` 统一生成，字段顺序固定为 `api_key`、`base_url`、`model`、`prompts`。
+`geh_settings.json` 允许的字段只有 `api_key`、`base_url`、`model`、`prompts`，不写 `version`。`prompts` 只允许 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 六个键；任意层级的未知字段、类型错误都会在读取时抛 `ConfigError`。空字符串语义：`api_key` 空串时读取 `DEEPSEEK_API_KEY`；`base_url`、`model` 空串使用内置值；`prompts` 某键为空串或纯空白时不覆盖该项，非空值按原文使用。模板由 `infra.config.build_template()` 统一生成，字段顺序固定为 `api_key`、`base_url`、`model`、`prompts`。
 
 ## 4. 关键设计决策
 
@@ -69,7 +70,7 @@ class WordItem(TypedDict):
 3. **识别落盘不加锁**：每张图片写入自己的同名 json，`save_items` 是同步阻塞写、中间没有 `await`，在单个事件循环内不会被其他协程打断；若将来改成多线程或多进程写入，必须自行加锁串行化。
 4. **同步阻塞调用进线程**：`md_to_pdf`、`image_to_base64` 都通过 `asyncio.to_thread` 执行，避免卡住事件循环。
 5. **路径沙箱**：所有手输路径都经 `ensure_in_workspace`，越界抛 `ValueError` 由上层提示；派生路径一律从 `infra.paths` 取，不在业务层拼字符串。
-6. **幂等优先**：识别跳过已存在的同名图片 json、打分跳过已有分数、故事名冲突自动追加序号、选项 7 批量转 PDF 跳过已存在的同名 PDF，重复执行不覆盖也不重复付费。
+6. **幂等优先**：识别跳过已存在的同名图片 json、打分跳过已有分数、写作表达整理跳过已有合法 `tag` 的词条（每页未打标签词条一组只请求一次并写回 json）、故事名冲突自动追加序号、选项 7 批量转 PDF 跳过已存在的同名 PDF，重复执行不覆盖也不重复付费。
 7. **两层容错、职责正交**：传输类故障交给 `AsyncOpenAI(max_retries=2)` 由 SDK 退避重试（不改对话、不重试 4xx）；模型已答但内容不合格（结构、条数不对，或返回的 `en` 与输入顺序/原文对不上）由 `flows/json_retry.py` 的 `ask_json_with_retry` 在同一对话里追问（最多 3 次）。两者不叠加；内容 3 次仍不合格即放弃该组，相关词条保持未打分，下次自动补打。
 8. **单流程失败不退出**：`interact` 捕获异常打印后回到菜单，交互不中断。
 9. **统一日志不破坏界面输出**：界面提示继续走 `print` 到 stdout（现有 CLI 文案与测试契约不变）；诊断日志走 `logging`，控制台写 stderr、文件写工作目录 `data/logs/geh.log`（1MB × 3 份轮转）。挂盘前的记录先在内存缓冲，工作目录确定后补写落盘；`llm` 只用标准库 `logging`，不 import `infra.log`，保持零内部依赖。
@@ -83,7 +84,8 @@ class WordItem(TypedDict):
 | `BATCH_SIZE`                        | `flows/rank.py`                                         | 25                        | 一次打分请求的词条数                                     |
 | `ROUNDS`                            | `flows/rank.py`                                         | 3                         | 随机分组打分轮数，决定请求量与稳定性                             |
 | `MAX_CONCURRENCY`                   | `flows/rank.py`                                         | 50                        | 同时进行的打分请求数                                     |
-| `MAX_ATTEMPTS`                      | `flows/rank.py` / `flows/ocr.py` / `flows/dictation.py` | 3                         | 模型返回内容不合格时同一对话追问的最大尝试次数（含首次）                   |
+| `MAX_ATTEMPTS`                      | `flows/rank.py` / `flows/ocr.py` / `flows/dictation.py` / `flows/writing_picker.py` | 3                         | 模型返回内容不合格时同一对话追问的最大尝试次数（含首次）                   |
+| `PICK_CONCURRENCY`                  | `flows/writing_picker.py`                              | 10                        | 同时进行的写作标签按页请求数；每页未打标签词条一组只请求一次            |
 | `max_retries`                       | `llm/client.py`                                         | 2                         | 传输类故障由 SDK 重试的次数（总尝试 3 次），含退避并遵循 `Retry-After` |
 | `STORY_CONCURRENCY`                 | `flows/story.py`                                        | 5                         | 同时生成的故事数上限；篇数超过它时 CLI / Web 入口先要求二次确认          |
 | `UNDERLINE_RATIO` / `MIN_UNDERLINE` | `flows/dictation.py`                                    | 0.5 / 4                   | 横线长度比例与最短长度                                    |
@@ -131,14 +133,15 @@ python -m mypy                            # 类型检查，配置在 mypy.ini，
 
 | 文件 | 覆盖内容 |
 | --- | --- |
-| `tests/unit/test_schema.py` / `test_render.py` / `test_select.py` / `test_rank.py` / `test_dictation_blanks.py` / `test_dictation_zh.py` | 纯函数与隔离后的流程：词条契约、渲染、选词、分数归一化到 1–10、跨文件汇总打分与写回、全局 shuffle 分组、默写横线长度与序号、中文翻译按 (英文, 段落) 映射与逐处替换 |
+| `tests/unit/test_schema.py` / `test_render.py` / `test_select.py` / `test_rank.py` / `test_dictation_blanks.py` / `test_dictation_zh.py` / `test_writing_picker.py` | 纯函数与隔离后的流程：词条契约（含 tag）、渲染、选词、分数归一化到 1–10、跨文件汇总打分与写回、全局 shuffle 分组、默写横线长度与序号、中文翻译按 (英文, 段落) 映射与逐处替换、写作标签解析与落盘跳过、两列 md 生成与转义/去重/both 双章节边界 |
 | `tests/unit/test_paths.py` / `test_io.py` / `test_store.py` | `unique_path` 多级冲突、`get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`find_json_files` 排序与缺失目录、`find_latest_md` 边界、工作目录沙箱与校验报错、`validate_workspace` 不要求 images 且拒绝被文件占位的 images、`prepare_workspace`（创建 `images`、`data`、`output/md`、`output/pdf`）、`item_json_path` 图片同名映射、`copy_images` 只复制图片并自动建目标目录、复制失败不留半截目录、目标已存在时合并覆盖、`save/load` 往返与畸形词条库、`load_library` 分组与坏文件跳过、`flatten_library` 汇总、目录级 `clear_scores` |
-| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf` 同名文件；`md_dir_to_pdf` 批量转换、跳过已存在 PDF、缺少 md 目录返回空列表 |
+| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf` 同名文件、附加样式表与 `writing_` 前缀自动套用写作样式；`md_dir_to_pdf` 批量转换、跳过已存在 PDF、缺少 md 目录返回空列表 |
 | `tests/unit/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段/类型报错、`base_url`/`model` 规范化、空值合并、向上查找、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
 | `tests/unit/test_cli.py` / `test_preflight.py` / `test_prompts.py` / `test_json_retry.py` | 输入归一化与篇数二次确认、依赖预检与失败退出、提示词按 key 覆盖与未知键、`ask_json_with_retry` 的追问重试/条数校验/en 对应校验/耗尽（mock 模型） |
 | `tests/integration/test_import_chain.py` | 四个业务包下所有模块加 `src.main_cli`、`src.main_web` 两个入口都能导入；导入后没把 `pdfpecker` 拖进来（懒加载未被破坏） |
 | `tests/integration/test_ocr_flow.py` / `test_dictation_flows.py` | 每张图片写同名 json、同名跳过不调模型、同名不同后缀加序号、单张失败不拖累其它、空图片目录不发请求；默写版与中文默写版落盘及 PDF 调用 |
 | `tests/integration/test_story_flow.py` | 写故事时汇总全部图片词条文件，高分取词与按分数概率抽词都跨文件 |
+| `tests/integration/test_writing_picker_flow.py` | 写作表达整理：按页一次请求且只发 en/zh、标签写回 json、both 双章节/unimportant 丢弃、重跑不重复请求模型并生成一份两列 md/PDF |
 | `tests/integration/test_model_chain.py`（样本在 `tests/fixtures/`，说明见 `tests/fixtures/README.md`） | 真实模型返回（OCR 拆词、打分、旧版去重翻译、故事、两类坏回复）驱动解析与重发追问、3 轮打分与整组失败保留原分、写故事与单篇失败兜底、默写与中文默写（12 处加粗按段落语境逐处翻译）；只替换 `ask_ai_notool`，其余走生产代码 |
 | `tests/integration/test_workspace_config.py` | 工作目录配置校验链路：无配置按失败类型决定是否自动生成模板、已有配置不被改动、模板写入失败提示 |
 | `tests/integration/test_workspace_setup.py` | 工作目录设置：已有 images 不再询问；没有 images 时询问来源目录并复制图片（保留原照片）；来源目录不存在或没有图片时重输；工作目录不存在时重输；images 被同名文件占位时提示重输；复制失败时 CLI 重问来源目录且不切换工作目录，Web 保持 busy 到复制结束、复制失败不改工作目录、成功才切换并应用配置 |
@@ -199,7 +202,8 @@ python -m mypy                            # 类型检查，配置在 mypy.ini，
 - **全局单工作目录**：`_WORKSPACE` 是进程级状态，一个进程同时只能处理一个工作目录；Web 端运行中会拒绝切换（`on_set_workspace` 检查 `_RUNNING`），`main_cli.py` 只在开头设置一次，换目录需重启。
 - **运行时全量汇总**：打分与写故事每次都在内存里汇总 `data/json` 下全部词条文件，词条量大时汇总与选词是 O(全量) 的内存操作；打分只写回有变化的文件。
 - **多轮打分成本**：`ROUNDS=3` 意味着约 3 倍请求量，词条多时耗时与费用明显。
-- **模型链路以手动验证为主**：离线测试（`tests/` 的 `unit` / `integration`）只覆盖纯函数、基础设施与隔离后的解析/容错逻辑；`tests/live/` 目前只有 Key 校验冒烟，真实 OCR / 打分 / 写故事 / 翻译回归仍需人工运行 `tests/live` 扩展用例或 `src/dev/` 下的脚本。
+- **模型链路以手动验证为主**：离线测试（`tests/` 的 `unit` / `integration`）只覆盖纯函数、基础设施与隔离后的解析/容错逻辑；`tests/live/` 目前只有 Key 校验冒烟，真实 OCR / 打分 / 写故事 / 翻译 / 写作表达整理回归仍需人工运行 `tests/live` 扩展用例或 `src/dev/` 下的脚本。
+- **写作标签已落盘**：`writing_picker` 把每个词条的 `tag` 写回各自 json，重复运行只处理未打标签词条并重新生成 md/PDF；想对已打标签词条重新分类，需手动删除 json 里的 `tag` 字段（或改为其他非法值），暂无独立清除标签菜单。
 
 ## 10. 许可
 

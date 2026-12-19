@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Mason 朱懿
-"""提示词注册表：五个内置提示词文本，以及按 key 独立覆盖的配置入口。"""
-# 提示词文本中的 JSON 格式契约（items/en/zh/score）以 core/schema.py 为唯一定义点，
+"""提示词注册表：六个内置提示词文本，以及按 key 独立覆盖的配置入口。"""
+# 提示词文本中的 JSON 格式契约（items/en/zh/score/tag）以 core/schema.py 为唯一定义点，
 # 修改数据结构时请人工同步这里的提示词说明。
 
 __all__ = [
@@ -173,13 +173,21 @@ writing_picker ='''
 ##评分标准
 应用文要求功能性词汇，短语表达。
 应用文（书信、通知、投稿等）的核心是有效交际。词汇的“高级”体现在用更精准、正式的语汇替换基础词，以体现语域和素养，而非堆砌生僻的东西。把基础、简单的表达替换为更书面、得体、高级的表达。与此同时，要写的丰富。让贫瘠的语言丰满起来。使用丰富的形容词，副词。
-因此，拥有practical标签的词语应当是：精准地道的表达，好的形容词和名词
+因此，拥有practical标签的词语应当是：精准地道的表达，好的形容词和名词。**求“活”不求“难”**
+
 例子
+in line with(地道小词并且表达精准) /reach a consusens(好表意) /vital (替换important) / extend a warm welcome (准确正式的语言) / 
+
+---
 读后续写的评分看重“使用词汇的准确性、恰当性和多样性”，以及描写的生动性。词汇积累的目标是在读者脑海中“放电影”，避免流水账式的干瘪叙述。
 因此拥有continuation标签的词应当是：生动形象的动词及短语表达（小词也可以用的很好），好的形容词及名词，地道小词，独特的表意功能。另外，续写的结尾升华表达也值得注意
+例子
+be seized with panic(优质心理描写)/fly into rage(生动神态心理描写)/duck one's head,(one's hair) prickle up (生动动词，前一个名词动化尤其棒棒)
+be engraved in one's memory (可以用于结尾升华) / gloom sky ,drizzle(好的环境描写,画面感)
 
-减分项：极其生僻 专有名词 过于普通 spontaneous 
-
+减分项：极其生僻 专有名词 过于普通
+例子 
+spontaneous（晦涩且装逼，差劲！） 
 ##输出格式与例子
 只输出一个合法 JSON 对象，不要输出 Markdown 代码围栏、解释、注释或任何前后缀文字。：
 {"items": [{"en": "英文", "zh": "中文", "tag":"continuation"}]}
@@ -188,6 +196,7 @@ writing_picker ='''
 1.items 的数量和顺序必须与输入完全一致。
 2.en 和 zh 必须原样照抄输入，不得改写、翻译、合并或拆分。
 3.不要新增输入里没有的词条，也不要遗漏任何词条。
+4.tag 只能是 practical、continuation、both、unimportant 之一。
 '''
 # endregion
 

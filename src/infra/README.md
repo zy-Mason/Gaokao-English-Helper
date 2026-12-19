@@ -17,7 +17,7 @@
 | `paths.py` | 工作目录状态与目录布局：整个进程共用一个工作目录，`images`/`data`/`output` 都归到它下面，md 与 pdf 分置 `output` 子目录 | `workspace_dir`、`images_dir`、`data_dir`、`json_dir`、`log_dir`、`item_json_path`、`output_dir`、`md_dir`、`pdf_dir`、`validate_workspace`、`set_workspace`、`prepare_workspace`、`is_in_workspace`、`ensure_in_workspace` |
 | `log.py` | 统一日志配置：分层级别、环境变量控制、轮转文件落盘与函数调用追踪 | `LOG_LEVEL_ENV`、`CONSOLE_LEVEL_ENV`、`FILE_LEVEL_ENV`、`LAYER_LEVEL_ENV_PREFIX`、`TRACE_ENV`、`TRACE_LEVEL`、`configure_logging`、`attach_file_handler`、`detach_file_handler`、`enable_call_trace`、`disable_call_trace`、`make_formatter`、`task_context` |
 | `io.py` | 文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验 | `get_file_object`、`find_images`、`copy_images`、`find_json_files`、`find_latest_md`、`unique_path` |
-| `pdf.py` | md → pdf 转换：md 统一来自 `output/md`、pdf 统一写到 `output/pdf`；`pdfpecker` 在函数内导入，不做 PDF 的流程不必拖入这个重量级依赖 | `md_dir_to_pdf`、`md_to_pdf` |
+| `pdf.py` | md → pdf 转换：md 统一来自 `output/md`、pdf 统一写到 `output/pdf`；`pdfpecker` 在函数内导入，不做 PDF 的流程不必拖入这个重量级依赖 | `WRITING_STYLE_SHEET`、`md_dir_to_pdf`、`md_to_pdf` |
 | `cli.py` | 命令行输入的小工具：统一输入归一化和正整数校验，供菜单和完整流程共用 | `normalize_digits`、`ask_positive_int`、`ask_yes_no`、`ask_word_num`、`ask_story_count` |
 | `preflight.py` | 启动前依赖预检：检查当前入口所需的第三方依赖是否已安装且可导入 | `ENTRY_DEPENDENCIES`、`ENTRY_LABELS`、`check_dependencies`、`run_dependency_check` |
 | `config.py` | 配置文件（`geh_settings.json`）的查找、校验、模板生成与 API Key 有效性检查 | `CONFIG_FILENAME`、`API_KEY_ENV`、`DEFAULT_BASE_URL`、`DEFAULT_MODEL`、`API_KEY_TIMEOUT`、`PROMPT_KEYS`、`TOP_LEVEL_KEYS`、`ConfigError`、`Settings`、`KeyCheckResult`、`ConfigCheckResult`、`discover_config`、`load_config`、`resolve_settings`、`build_template`、`create_template`、`check_api_key`、`check_workspace_config`、`guide_text` |
@@ -39,13 +39,13 @@
 - `find_images(path)` 只看一层，按后缀白名单过滤。
 - `copy_images(source_dir, dest_dir)` 把来源目录下一层的图片复制进目标目录（不递归、保留文件名与修改时间、目标目录自动创建、同名覆盖），返回目标路径列表。先复制到同级临时目录，全部成功后才整体移入目标目录（目标不存在时一次改名，已存在时逐文件覆盖）：中途失败不会留下半截图片或空的 `images/`，临时目录也会清理。来源目录不是目录时抛 `NotADirectoryError`，复制失败抛 `OSError`。
 - `find_json_files(path)` 列出目录下一层全部 `.json` 并按文件名排序；目录不存在时返回空列表（首次识别前 `data/json` 还没建）。
-- `find_latest_md(exclude_dictation=True)` 只扫描 `output/md`，默认排除文件名含 `_dictation` 的产物，按 `(mtime, path)` 取最大，保证结果稳定；工作目录未设置或目录不存在时返回 `None`。
+- `find_latest_md(exclude_dictation=True)` 只扫描 `output/md`，默认排除文件名含 `_dictation` 与 `writing_` 前缀的产物，按 `(mtime, path)` 取最大，保证结果稳定；工作目录未设置或目录不存在时返回 `None`。
 - `unique_path(path)` 冲突时追加 `_2`、`_3`。
 
 ### `pdf.py`
 
-- `md_to_pdf(md_path)` 先做沙箱校验，再 `import pdfpecker`（**函数内懒加载**，导入业务模块时不触发）。
-- 用字体栈 `cjk_style_sheet` 让正文与 code/pre 都能命中中文字体。
+- `md_to_pdf(md_path, extra_style_sheet="")` 先做沙箱校验，再 `import pdfpecker`（**函数内懒加载**，导入业务模块时不触发）。
+- 用字体栈 `cjk_style_sheet` 让正文与 code/pre 都能命中中文字体；`extra_style_sheet` 非空时追加在中文样式之后；未显式传样式且文件名以 `writing_` 开头时自动套用 `WRITING_STYLE_SHEET`（写作表达整理两列版式），批量转 PDF 与 Web 转 PDF 也能保住版式。
 - 输出固定写到 `output/pdf` 下与源文件同名的 PDF，目录不存在时自动创建。
 - `md_dir_to_pdf()` 扫描 `output/md` 下所有 md 逐个转换，目标 PDF 已存在的跳过；返回 `(新生成的 pdf 路径列表, 跳过的 pdf 路径列表)`，md 目录不存在时返回两个空列表；开始时记 INFO，跳过的文件记 DEBUG，结束时记新生成/跳过数量与耗时。
 
@@ -79,7 +79,7 @@
 
 - `CONFIG_FILENAME = "geh_settings.json"`；`discover_config` 从工作目录逐级向上找，找到第一个文件即停止。
 - `load_config` 拒绝未知顶层字段、未知 `prompts` 键与类型错误，并报告语法错误行列。
-- `resolve_settings` 合并空值与环境变量：`api_key` 空串回退 `DEEPSEEK_API_KEY`，`base_url` / `model` 空串用内置值，`prompts` 五个键各自独立、空白串不覆盖。
+- `resolve_settings` 合并空值与环境变量：`api_key` 空串回退 `DEEPSEEK_API_KEY`，`base_url` / `model` 空串用内置值，`prompts` 六个键各自独立、空白串不覆盖。
 - `build_template` 生成字段顺序固定的模板字典；`create_template` 在指定工作目录根写模板（不写 `version`），已存在拒绝覆盖，上层已有配置时仍写入并返回上层路径。
 - `check_api_key` 用 `urllib` 请求 `<base_url>models`，区分 `ok` / `missing` / `invalid` / `insufficient` / `http_error` / `network`（401/403 判无效、402 判余额不足、非 200 判服务异常、连接或超时判网络不可用）。
 - `check_workspace_config` 在扫描不到配置且结果为 `missing` 或 `invalid` 时自动在工作目录根创建模板，已有配置或其他失败类型不创建。
@@ -97,7 +97,7 @@
 | --- | --- |
 | `tests/unit/test_paths.py` | 工作目录沙箱、`validate_workspace`（含 `images` 被文件占位报错）/ `prepare_workspace`、`md_dir` / `pdf_dir` 布局、越界报错、`unique_path` |
 | `tests/unit/test_io.py` | `get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`copy_images` 只复制图片并自动建目标目录、复制中途失败不留半截目录、目标已存在时合并覆盖、`find_json_files`、`find_latest_md` 边界（只扫 `output/md`） |
-| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf`、`md_dir_to_pdf` 批量转换与跳过已存在 PDF |
+| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf`、附加样式表追加、`writing_` 前缀自动套用写作样式、`md_dir_to_pdf` 批量转换与跳过已存在 PDF |
 | `tests/unit/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段报错、空值合并、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
 | `tests/unit/test_cli.py` | 输入归一化与篇数二次确认 |
 | `tests/unit/test_log.py` | 分层级别与环境变量、缓冲补写、轮转备份、切换工作目录、挂盘失败降级、调用追踪与敏感参数脱敏、任务上下文与 PDF 上下文、Web 日志过滤/去重与模型客户端日志 |

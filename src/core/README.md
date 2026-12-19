@@ -14,7 +14,7 @@
 
 | 模块 | 职责（与模块 docstring 同源） | 公开接口 |
 | --- | --- | --- |
-| `schema.py` | 词条数据结构与 JSON 契约的唯一定义点 | `ITEMS_KEY`、`EN_KEY`、`ZH_KEY`、`SCORE_KEY`、`WordItem`、`new_item`、`has_score`、`loads_object` |
+| `schema.py` | 词条数据结构与 JSON 契约的唯一定义点 | `ITEMS_KEY`、`EN_KEY`、`ZH_KEY`、`SCORE_KEY`、`TAG_KEY`、`TAG_VALUES`、`WordItem`、`new_item`、`has_score`、`has_tag`、`normalize_tag`、`loads_object` |
 | `store.py` | 词条库读写：每张图片对应一个同名词条文件，支持单文件读写、目录汇总与分数清除 | `load_items`、`save_items`、`load_library`、`flatten_library`、`clear_scores` |
 | `select.py` | 按分数抽取词条：只处理内存中的列表，无 IO、无网络 | `pick_by_score`、`select_items` |
 | `render.py` | 把词条 JSON 渲染成给模型看的扁平文本（写故事的 user 消息） | `render` |
@@ -23,9 +23,9 @@
 
 ### `schema.py`
 
-- `ITEMS_KEY` / `EN_KEY` / `ZH_KEY` / `SCORE_KEY` 均为 `Final` 常量（让 mypy 推出 `Literal` 类型，`TypedDict.get(KEY)` 才合法）。
-- `WordItem` 为 `TypedDict`，字段 `en` / `zh` / `score`；`new_item(en, zh)` 的 `score` 初始为 `None`。
-- `has_score(item)` 判断分数是否合法（打分跳过与清除统计共用同一口径）。
+- `ITEMS_KEY` / `EN_KEY` / `ZH_KEY` / `SCORE_KEY` / `TAG_KEY` 均为 `Final` 常量（让 mypy 推出 `Literal` 类型，`TypedDict.get(KEY)` 才合法）；`TAG_VALUES` 为写作分类标签的合法取值。
+- `WordItem` 为 `TypedDict`，字段 `en` / `zh` / `score` / `tag`；`new_item(en, zh)` 的 `score` 与 `tag` 初始为 `None`。
+- `has_score(item)` 判断分数是否合法（打分跳过与清除统计共用同一口径）；`normalize_tag(value)` 把标签规范化成去首尾空白的小写字符串，`has_tag(item)` 基于它判断标签是否为 `TAG_VALUES` 中的合法值（`writing_picker` 跳过已打标签词条与 md 分组共用同一口径，读写的归一化保持一致）。
 - `loads_object(text)` 截取最外层 `{}`，兼容模型返回的代码围栏。
 
 ### `store.py`

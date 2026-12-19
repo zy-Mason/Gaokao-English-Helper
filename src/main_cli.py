@@ -26,6 +26,7 @@ from .flows.dictation import dictation, dictation_zh
 from .flows.ocr import recognize_images
 from .flows.rank import rank_library
 from .flows.story import STORY_CONCURRENCY, story_to_pdf
+from .flows.writing_picker import writing_to_pdf
 from .infra.cli import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
 from .infra.config import (ConfigError, Settings, check_workspace_config,
                            create_template, guide_text)
@@ -49,10 +50,11 @@ MENU: str = """请选择要执行的流程：
   8. 生成中文默写版（译文+横线）并转 PDF
   9. 按分数概率写故事并转 PDF（前 x 个中抽 y 个，可并发生成 n 个）
   10. 生成配置文件模板（工作目录下 geh_settings.json）
+  11. 整理写作表达（按页打标签并落盘，按标签生成两列对照 md 并转 PDF）
   0. 退出"""
 
 # 菜单可选编号，必须与 MENU 保持一致；输入会先归一化，全角的 ９ 也算 9
-CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
+CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"}
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -160,6 +162,8 @@ async def run_choice(choice: str) -> None:
         await story_to_pdf(word_num, pool_num, count=ask_story_count(STORY_CONCURRENCY))
     elif choice == "10":
         create_config_template()
+    elif choice == "11":
+        await writing_to_pdf()
 
 
 def _menu_title(choice: str) -> str:

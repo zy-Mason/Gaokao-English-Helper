@@ -22,7 +22,7 @@ python -m src.dev.ai        # 手动调试脚本
 | `infra/` | 第 0 层：工作目录、文件读写、PDF、命令行输入、配置与启动预检 | [infra/README.md](infra/README.md) |
 | `llm/` | 第 0 层：模型客户端与提示词文本，零内部依赖 | [llm/README.md](llm/README.md) |
 | `core/` | 第 1 层：数据契约、词条库、选词、渲染 | [core/README.md](core/README.md) |
-| `flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版的编排与 JSON 容错 | [flows/README.md](flows/README.md) |
+| `flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版 → 写作表达整理的编排与 JSON 容错 | [flows/README.md](flows/README.md) |
 | `dev/` | 手动调试脚本：真实调用模型看输出，不进离线测试 | [dev/README.md](dev/README.md) |
 
 分层与依赖方向见[开发者手册 · 架构总览](../docs/DEVELOPER.md#1-架构总览)，硬约束与判定方式见[项目规范 · C1](../docs/CONVENTIONS.md#c1-单向依赖不得反向)。
@@ -33,7 +33,7 @@ python -m src.dev.ai        # 手动调试脚本
 
 | 名称 | 职责 |
 | --- | --- |
-| `MENU` / `CHOICES` | 菜单文案与合法编号（含选项 10 生成配置模板），**两处必须同步**；新增选项两处都要改 |
+| `MENU` / `CHOICES` | 菜单文案与合法编号（含选项 10 生成配置模板、选项 11 整理写作表达），**两处必须同步**；新增选项两处都要改 |
 | `read_choice` | NFKC 归一化输入（全角 `９` → `9`） |
 | `ask_md_path` | 询问 md 路径，回车则用 `find_latest_md()` 的默认值，并做工作目录沙箱校验 |
 | `create_config_template` | 选项 10：调用 `infra.config.create_template(workspace_dir())`，报告模板路径；上层已有配置时打印“新模板优先生效”提示；已存在时打印拒绝原因 |
@@ -54,7 +54,7 @@ python -m src.dev.ai        # 手动调试脚本
 | `_Tee`（私有） | 接管 `sys.stdout`，把 flows 里的 `print` 同时写进网页日志和后台输出；`__getattr__` 透传 `isatty` 等属性，uvicorn 配置日志时会用到 |
 | `_WebLogHandler`（私有） | 挂到项目根 logger 的 logging handler：固定 DEBUG 级别（不接收 TRACE），把带时间、级别、logger 名与任务标识的日志写入网页环形缓冲；与 print 文案做消费制去重（支持仅追加耗时候缀，并在日志先到时反向抑制 print），跳过带 `geh_skip_web` 的记录 |
 | `_attach_web_log_handler`（私有） | 把 `_WebLogHandler` 挂到 `src` logger，重复调用不叠加；入口启动时调用 |
-| `WebUI._build` | 页面骨架：工作目录 → 词条库 → 写故事 → 默写版与 PDF → 运行日志 |
+| `WebUI._build` | 页面骨架：工作目录 → 词条库（含整理写作表达） → 写故事 → 默写版与 PDF → 运行日志 |
 | `WebUI.start_flow` / `_execute` | `asyncio.create_task` 跑流程：点击立即返回、页面不卡；进程内 `_RUNNING` 保证同时只跑一个流程，异常只记日志不中断服务 |
 | `WebUI._notify` | 包一层 `ui.notify`，页面已关闭（无 slot 上下文）时抛的 `RuntimeError` 直接吞掉，避免未捕获异常刷服务端日志 |
 | `WebUI.refresh_status` | 刷新工作目录、词条统计与最新故事；它跑在页面构建路径上，所以读词条库时只用 `load_library`（单个畸形文件已降级成打印并跳过），不抛异常（否则整页 500 打不开） |
@@ -85,3 +85,4 @@ python -m src.dev.ai        # 手动调试脚本
 | `tests/integration/test_menu.py` | `MENU` / `CHOICES` / `run_choice` 三处同步 |
 | `tests/integration/test_import_chain.py` | 四个业务包与两个入口都能导入；导入后 `pdfpecker` 未被加载 |
 | `tests/integration/test_workspace_config.py` | 工作目录配置校验链路（建模板、拒绝覆盖、失败提示） |
+| `tests/unit/test_writing_picker.py` / `tests/integration/test_writing_picker_flow.py` | 写作表达整理：标签解析与落盘、每页一次请求、两列 md 与 PDF 生成 |

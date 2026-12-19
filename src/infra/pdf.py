@@ -7,9 +7,32 @@ import time
 
 from .paths import ensure_in_workspace, md_dir, pdf_dir
 
-__all__ = ["md_dir_to_pdf", "md_to_pdf"]
+__all__ = ["WRITING_STYLE_SHEET", "md_dir_to_pdf", "md_to_pdf"]
 
 _LOGGER = logging.getLogger(__name__)
+
+# 写作表达整理 md 的两列版式样式：文件名以 writing_ 开头且未显式传样式时自动套用
+WRITING_STYLE_SHEET = """
+h1 { font-size: 18px; text-align: center; margin: 0 0 10px 0; }
+h2 { font-size: 14px; margin: 12px 0 6px 0; }
+table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin: 0 0 10px 0;
+}
+thead, th { display: none; }
+tr { page-break-inside: avoid; break-inside: avoid; }
+td {
+  width: 25%;
+  padding: 4px 8px;
+  vertical-align: top;
+  border-bottom: 1px solid #d0d0d0;
+  font-size: 11px;
+}
+td:nth-child(2) { border-right: 2px solid #888888; }
+td:nth-child(2), td:nth-child(4) { padding-right: 12px; }
+"""
 
 
 def _pdf_path_for(md_path: str) -> str:
@@ -18,10 +41,11 @@ def _pdf_path_for(md_path: str) -> str:
     return os.path.join(pdf_dir(), stem + ".pdf")
 
 
-def md_to_pdf(md_path: str) -> str:
+def md_to_pdf(md_path: str, extra_style_sheet: str = "") -> str:
     """将 md 文件转换为 pdf，返回 pdf 路径；md 必须位于工作目录内。
 
-    pdf 固定写到 output/pdf，文件名与 md 一一对应（同名不同后缀）。
+    pdf 固定写到 output/pdf，文件名与 md 一一对应（同名不同后缀）；
+    extra_style_sheet 追加在中文样式之后，供特定版式（如写作表达两列表格）覆盖。
     """
 
     # 按 Linux → Windows → macOS 顺序回退；找不到会自动跳过下一个，
@@ -43,6 +67,9 @@ def md_to_pdf(md_path: str) -> str:
     md_path = ensure_in_workspace(md_path, "md 路径")
     if not os.path.isfile(md_path):
         raise FileNotFoundError(f"文件不存在: {md_path}")
+    # 批量转 PDF、Web 转 PDF 等不带额外样式的调用也要保住写作整理的两列版式
+    if not extra_style_sheet and os.path.basename(md_path).startswith("writing_"):
+        extra_style_sheet = WRITING_STYLE_SHEET
 
     pdf_path = _pdf_path_for(md_path)
     os.makedirs(pdf_dir(), exist_ok=True)
@@ -52,12 +79,14 @@ def md_to_pdf(md_path: str) -> str:
 
     started = time.perf_counter()
     _LOGGER.info("开始转换 PDF：%s → %s", md_path, pdf_path)
+    style_sheet = (f"{cjk_style_sheet}\n{extra_style_sheet}"
+                   if extra_style_sheet else cjk_style_sheet)
     try:
         pdfpecker.markdown_file_to_pdf(
             md_path,
             pdf_path,
-            use_system_fonts=True,              # 允许按 font-family 查系统字体
-            user_style_sheet=cjk_style_sheet,  # 正文与 code/pre 用同一套字体栈
+            use_system_fonts=True,       # 允许按 font-family 查系统字体
+            user_style_sheet=style_sheet,  # 正文与 code/pre 用同一套字体栈，附加样式在后
         )
     except Exception:
         _LOGGER.error("PDF 转换失败：%s → %s", md_path, pdf_path, exc_info=True)

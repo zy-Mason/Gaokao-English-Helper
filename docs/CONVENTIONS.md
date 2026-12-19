@@ -31,7 +31,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 
 - **C1.1** 只能依赖同层或更低层；高层被低层 import 即违规。
 - **C1.2** `llm` 与 `infra` 互不依赖：`llm` 不发业务 JSON、`infra` 不调模型。两者的默认配置值是**两份人工同步的常量**（`llm/client.py` 与 `infra/config.py`），改一处必须改另一处。
-- **C1.3** `flows` 同层横向依赖必须登记在 `tests/integration/test_layers.py` 的 `FLOWS_WHITELIST`，并在注释里写明理由。现有四条：`flows.story → flows.rank`、`flows.rank` / `flows.ocr` / `flows.dictation` → `flows.json_retry`。**没登记就是违规**，不要靠“就这一次”绕过去。
+- **C1.3** `flows` 同层横向依赖必须登记在 `tests/integration/test_layers.py` 的 `FLOWS_WHITELIST`，并在注释里写明理由。现有五条：`flows.story → flows.rank`、`flows.rank` / `flows.ocr` / `flows.dictation` / `flows.writing_picker` → `flows.json_retry`。**没登记就是违规**，不要靠“就这一次”绕过去。
 - **C1.4** 包内导入一律相对导入（同层 `.schema`、跨包 `..core.schema`）；不写 `sys.path` 补丁，不写 `core.*` 这种顶层名字。
 - **C1.5** `src/dev/` 不参与分层检查（脚本性质），但也别把业务逻辑写进去——验证完的逻辑要落到 `flows/` 或 `infra/`。
 - **C1.6** “顺手 import 一下”不是理由：确需越层，先改分层设计（调层号或加白名单）并写清理由，再改代码。
@@ -120,7 +120,7 @@ pytest tests/integration/test_docs.py
 - **C4.2** 离线测试**不联网、不需要 API Key**：模型调用用 stub/mock，`openai` 与 `nicegui` 缺失时由 `tests/conftest.py` 注入 stub。任何让默认 `pytest` 需要真 Key 或联网的改动都不合规范。
 - **C4.3** 新增功能必须有测试；修 bug 先补一条能复现的失败用例；纯函数放 `unit`，跨模块链路/契约放 `integration`。真实调模型的回归放 `tests/live` 或 `src/dev/`，不进默认测试。
 - **C4.4** 覆盖率按 `.coveragerc` 的口径统计：`source = src`，`omit` 掉 `dev/*`、`main_cli.py`、`main_web.py`、`infra/pdf.py`。理由见表下“豁免”。
-- **C4.5** 覆盖率是**棘轮**：`fail_under` 是底线，只能往上抬。当前实测 **91%**（890 语句、漏 80），底线设在 **90%**；把覆盖率提上去之后，请同步把 `fail_under` 调到新的实测值减一，别让底线长期滞后。
+- **C4.5** 覆盖率是**棘轮**：`fail_under` 是底线，只能往上抬。当前实测 **92.97%**（1466 语句、漏 103），底线设在 **92%**；把覆盖率提上去之后，请同步把 `fail_under` 调到新的实测值减一，别让底线长期滞后。
 - **C4.6** 覆盖率需在提交前本地执行 `pytest --cov`（CI 尚未接入）；跌破 `fail_under` 会直接失败，别只看 `pytest` 是否绿。
 - **C4.7** 静态类型检查由 mypy 守住：`python -m mypy`（配置在 `mypy.ini`，`files = src`，目标 Python 3.11）必须 **0 报错**，提交前本地执行。
   - 新增或改动的函数要带完整参数与返回注解；`check_untyped_defs` 已开启，没写注解的函数体也会被检查。
@@ -132,11 +132,11 @@ pytest tests/integration/test_docs.py
 
 | 范围 | 语句 | 覆盖率 | 说明 |
 | --- | --- | --- | --- |
-| `core` | 101 | 99% | 仅 `store.py` 个别跳过分支未覆盖 |
-| `infra`（不含 `pdf.py`） | 355 | 99% | 仅 `config.py` 少量错误分支未覆盖 |
-| `flows` | 366 | 89% | `json_retry`、`dictation` 100%、`ocr` 82%、`rank` 84%、`story` 85%；剩余缺口集中在 `ocr` 图片识别与失败分支 |
-| `llm` | 68 | 49% | `prompts` 100%；`client.py` 的请求构造只在 stub 下走到开头 |
-| 合计（统计口径内） | 890 | 91% | 全仓口径（含入口与 `dev/`）是 66%，被 UI 回调与脚本拉低 |
+| `core` | 111 | 99% | 仅 `store.py` 个别跳过分支未覆盖 |
+| `infra`（不含 `pdf.py`） | 661 | 93% | 缺口集中在 `log.py` 的 Web 日志/异常分支与 `config.py` 少量错误分支 |
+| `flows` | 612 | 92% | `json_retry`、`dictation`、`writing_picker` 100%；`ocr` 81%、`rank` 83%、`story` 95% |
+| `llm` | 81 | 93% | `prompts` 100%；`client.py` 的请求构造只在 stub 下走到开头 |
+| 合计（统计口径内） | 1466 | 92.97% | 全仓口径（含入口与 `dev/`）低于此值，被 UI 回调与脚本拉低 |
 
 **豁免清单**（这些文件不进覆盖率分母，但豁免不等于可以不测）
 
@@ -160,7 +160,7 @@ python -m mypy                     # 类型检查，输出 Success 才算过
 改动最后一次提交前，逐条确认：
 
 1. `pytest` 全绿（默认离线测试，不含 `live`）。
-2. `pytest --cov` 不低于 78%，且没有为凑数字写空壳用例。
+2. `pytest --cov` 不低于 92%，且没有为凑数字写空壳用例。
 3. `python -m mypy` 零报错；新加的 `# type: ignore` 都带错误码与原因，新函数没有漏注解。
 4. 新增/改名的公开名称已进 `__all__`，私有名称以下划线开头。
 5. 没引入反向依赖；若动了 `flows` 横向依赖，已登记 `FLOWS_WHITELIST` 并写理由。

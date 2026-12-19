@@ -4,7 +4,7 @@
 
 分层位置：**第 2 层**，可依赖 `core` / `infra` / `llm`，被两个入口调用；本包不 import 入口模块（`main_cli` / `main_web`）。
 
-同层横向依赖必须列入 `tests/integration/test_layers.py` 的 `FLOWS_WHITELIST`，目前只有四条：`flows.story → flows.rank`（写故事前自动补打分），以及 `flows.rank` / `flows.ocr` / `flows.dictation` → `flows.json_retry`（共用 JSON 容错）。
+同层横向依赖必须列入 `tests/integration/test_layers.py` 的 `FLOWS_WHITELIST`，目前只有五条：`flows.story → flows.rank`（写故事前自动补打分），以及 `flows.rank` / `flows.ocr` / `flows.dictation` / `flows.writing_picker` → `flows.json_retry`（共用 JSON 容错）。
 
 ## 模块一览
 
@@ -15,6 +15,7 @@
 | `rank.py` | 词条打分：汇总全部图片词条文件后全局随机分组，每批打 1–10 分，多轮取平均并写回各自文件 | `BATCH_SIZE`、`ROUNDS`、`MAX_CONCURRENCY`、`MAX_ATTEMPTS`、`score_items`、`rank_json`、`rank_library` |
 | `story.py` | 批量生成英语小故事：选词 → 调模型写作 → 落盘 md → 转 PDF | `STORY_CONCURRENCY`、`draft_story`、`make_stories`、`story_to_pdf` |
 | `dictation.py` | 默写版生成：把故事里的加粗短语挖成横线（英文版），或换成中文并补横线（中文版） | `BOLD_PATTERN`、`UNDERLINE_RATIO`、`MIN_UNDERLINE`、`MAX_ATTEMPTS`、`add_blanks`、`dictation`、`dictation_zh` |
+| `writing_picker.py` | 写作表达整理：按页给未打标签的词条打标签并落盘，再按标签生成两列对照 md 与 PDF | `MAX_ATTEMPTS`、`PICK_CONCURRENCY`、`tag_page`、`tag_library`、`build_markdown`、`writing_to_pdf` |
 
 ## 逐模块要点
 
@@ -56,6 +57,13 @@
 - 私有 `_context_of` 取加粗片段所在段落作为语境（空行分段）；`_bold_entries` 按出现顺序给出 `(英文, 语境)`，同段落内同短语去重后交给 `_translate`，请求项是 `{"en", "context"}`，走 `ask_json_with_retry` 并带 `expected_en` 校验，拿到 `{(英文, 语境): 中文}`；私有 `_add_zh_blanks` 按出现位置替换为中文后补横线——同一个英文在不同段落里各用各自语境的译文（避免 `run` 一律译成“经营”）。
 - `dictation_zh(md_path)` 在 `output/md` 写 `_dictation_zh.md` 并转 PDF（PDF 落在 `output/pdf`），返回 `(md, pdf)`。
 
+### `writing_picker.py`
+
+- `tag_page(items)` 把一页词条（仅 `en/zh`，不含分数与已有标签）交给 `writing_picker` 提示词，走 `ask_json_with_retry` 并带 `expected_en`；`parse` 只取并校验 `tag`（先用 `normalize_tag` 去空白转小写，合法值见 `TAG_VALUES`），`en/zh` 始终用本地词条。
+- `tag_library()` 按页收集未打标签的词条（每页一组、每批只请求一次，不做多轮重复请求），信号量控并发、`gather(return_exceptions=True)` 跳过失败页；成功后把标签写回各自 json（`tag` 字段）并保存，已有合法标签的跳过，重跑不重复付费。
+- `build_markdown(items)` 生成一份 md：应用文与读后续写各一个四列表格（等价于两列，每列中英文左/右对齐）；`both` 同时进入两个章节不单独成节，`unimportant` 不展示；同章节内相同 `(en, zh)` 去重，标签读取经 `normalize_tag` 归一化，单元格转义 `|`、换行与 HTML 特殊字符；无内容时返回空串。
+- `writing_to_pdf()` 串起打标签、落盘 `output/md/writing_时间戳.md`（`unique_path` 防覆盖）并调用 `md_to_pdf` 传入 `infra.pdf.WRITING_STYLE_SHEET` 两列表格样式转 PDF；无可整理内容或词条库为空时返回 `None` 不落盘。
+
 ## 边界与不做的事
 
 - 不解析菜单输入、不做交互确认（那在 `infra/cli.py` 与入口里）。
@@ -71,3 +79,4 @@
 | `tests/unit/test_dictation_blanks.py` / `tests/unit/test_dictation_zh.py` | 默写横线长度与序号、中文翻译按 (英文, 段落) 映射、同一短语在不同段落各用各自译文 |
 | `tests/integration/test_ocr_flow.py` / `tests/integration/test_dictation_flows.py` | 每张图片写同名 json、同名跳过不调模型、同名不同后缀加序号、空目录不发请求、单张失败不拖累其它；默写版与中文默写版落盘及 PDF 调用 |
 | `tests/integration/test_story_flow.py` | 写故事时汇总全部图片词条，高分取词与按概率抽词都跨文件 |
+| `tests/unit/test_writing_picker.py` / `tests/integration/test_writing_picker_flow.py` | 标签解析与非法标签追问、每页一次请求且只发 en/zh、标签落盘与重跑跳过、失败页跳过、两列 md 配对/转义/去重/both 双章节/unimportant 丢弃、空库与全 unimportant 边界、md/PDF 落盘与附加样式 |

@@ -20,6 +20,7 @@ FLOWS_WHITELIST = {
     ("flows.rank", "flows.json_retry"),   # 共用 JSON 容错
     ("flows.ocr", "flows.json_retry"),
     ("flows.dictation", "flows.json_retry"),
+    ("flows.writing_picker", "flows.json_retry"),
 }
 
 
