@@ -55,6 +55,66 @@ def test_find_images_keeps_whitelisted_suffix_only(tmp_path):
         io.find_images(str(tmp_path / "missing"))
 
 
+def test_copy_images_copies_only_images_and_creates_dest(tmp_path):
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "a.jpg").write_bytes(b"img")
+    (source / "b.PNG").write_bytes(b"img2")
+    (source / "c.txt").write_text("x", encoding="utf-8")
+    (source / "sub").mkdir()
+    dest = tmp_path / "dest"
+    copied = io.copy_images(str(source), str(dest))
+    assert sorted(os.path.basename(path) for path in copied) == ["a.jpg", "b.PNG"]
+    assert sorted(path.name for path in dest.iterdir()) == ["a.jpg", "b.PNG"]
+    assert (dest / "a.jpg").read_bytes() == b"img"
+
+
+def test_copy_images_rejects_missing_source(tmp_path):
+    with pytest.raises(NotADirectoryError):
+        io.copy_images(str(tmp_path / "missing"), str(tmp_path / "dest"))
+
+
+def test_copy_images_failure_leaves_no_partial_dest(tmp_path, monkeypatch):
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "a.jpg").write_bytes(b"1")
+    (source / "b.jpg").write_bytes(b"2")
+    real_copy2 = io.shutil.copy2
+    calls: list[str] = []
+
+    def flaky_copy2(src: str, dst: str) -> object:
+        calls.append(src)
+        if len(calls) == 2:
+            raise OSError("磁盘已满")
+        return real_copy2(src, dst)
+
+    monkeypatch.setattr(io.shutil, "copy2", flaky_copy2)
+    dest = tmp_path / "dest"
+    with pytest.raises(OSError):
+        io.copy_images(str(source), str(dest))
+    # 失败时目标目录不出现，临时目录也清理干净
+    assert not dest.exists()
+    assert [path.name for path in tmp_path.iterdir()] == ["src"]
+
+
+def test_copy_images_merges_into_existing_dest(tmp_path):
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "a.jpg").write_bytes(b"new")
+    (source / "b.png").write_bytes(b"b")
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    (dest / "a.jpg").write_bytes(b"old")
+    (dest / "keep.txt").write_text("k", encoding="utf-8")
+
+    io.copy_images(str(source), str(dest))
+
+    assert (dest / "a.jpg").read_bytes() == b"new"
+    assert (dest / "b.png").read_bytes() == b"b"
+    assert (dest / "keep.txt").read_text(encoding="utf-8") == "k"
+    assert not any(path.name.startswith(".copy_images_") for path in tmp_path.iterdir())
+
+
 def test_find_json_files_returns_sorted_json_only(tmp_path):
     (tmp_path / "b.json").write_text("", encoding="utf-8")
     (tmp_path / "a.JSON").write_text("", encoding="utf-8")

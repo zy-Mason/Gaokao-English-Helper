@@ -13,15 +13,18 @@ _WORKSPACE = ""
 
 
 def validate_workspace(path: str) -> str:
-    """校验工作目录存在且含 images 文件夹，返回其绝对路径；不修改全局状态。
+    """校验工作目录存在且 images（若已存在）是文件夹，返回其绝对路径；不修改全局状态。
 
-    data、output 不要求预先存在，运行时由调用方创建。
+    images、data、output 都不要求预先存在：images 缺失时由入口询问图片来源目录并复制，
+    data 与 output 由 prepare_workspace 创建；若已有同名文件占着 images 的位置，
+    直接报错让用户先处理，避免后续创建目录时才抛 FileExistsError。
     """
     abs_path = os.path.abspath(path)
     if not os.path.isdir(abs_path):
         raise NotADirectoryError(f"目录不存在：{abs_path}")
-    if not os.path.isdir(os.path.join(abs_path, "images")):
-        raise FileNotFoundError(f"工作目录下没有 images 文件夹：{abs_path}，请先创建 images 文件夹")
+    images = os.path.join(abs_path, "images")
+    if os.path.lexists(images) and not os.path.isdir(images):
+        raise NotADirectoryError(f"工作目录下的 images 不是文件夹：{images}，请改名或删除后再试")
     return abs_path
 
 
@@ -82,12 +85,14 @@ def pdf_dir() -> str:
 
 
 def prepare_workspace(path: str) -> str:
-    """设置工作目录并创建 data、output/md、output/pdf 子目录，返回绝对路径。
+    """设置工作目录并创建 images、data、output/md、output/pdf 子目录，返回绝对路径。
 
-    images 必须预先存在（由 set_workspace 校验）；data、output 不要求预存，
-    启动时统一创建，避免写文件时缺目录。命令行与 Web 入口共用这一处。
+    四个子目录都不要求预先存在，启动时统一创建，避免写文件时缺目录；
+    images 缺失时的图片来源复制在入口里完成（本层不负责交互与复制）。
+    命令行与 Web 入口共用这一处。
     """
     workspace = set_workspace(path)
+    os.makedirs(images_dir(), exist_ok=True)
     os.makedirs(data_dir(), exist_ok=True)
     os.makedirs(md_dir(), exist_ok=True)
     os.makedirs(pdf_dir(), exist_ok=True)

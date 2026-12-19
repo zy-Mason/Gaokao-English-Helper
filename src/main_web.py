@@ -37,8 +37,8 @@ from .flows.rank import rank_library
 from .flows.story import STORY_CONCURRENCY, story_to_pdf
 from .infra.config import (ConfigCheckResult, ConfigError, Settings,
                            check_workspace_config, create_template, guide_text)
-from .infra.io import find_latest_md
-from .infra.paths import (ensure_in_workspace, json_dir, md_dir,
+from .infra.io import copy_images, find_images, find_latest_md
+from .infra.paths import (ensure_in_workspace, images_dir, json_dir, md_dir,
                           output_dir, pdf_dir, prepare_workspace,
                           validate_workspace, workspace_dir)
 from .infra.pdf import md_to_pdf
@@ -137,11 +137,15 @@ class WebUI:
     def _build_workspace(self) -> None:
         with ui.card().classes("w-full"):
             ui.label("1. 工作目录").classes("text-base font-semibold")
-            ui.label("工作目录里需要有 images 文件夹；data、output/md、output/pdf 会自动创建。").classes(
+            ui.label("工作目录没有 images 文件夹时，填写图片来源目录，程序会把其中的图片复制进 "
+                     "images；images、data、output/md、output/pdf 都会自动创建。").classes(
                 "text-xs text-gray-500")
             with ui.row().classes("w-full items-end gap-2"):
                 self.workspace_input = ui.input(
                     label="工作目录", placeholder=r"D:\笔记\第五单元").classes("flex-1")
+                self.source_input = ui.input(
+                    label="图片来源目录（工作目录没有 images 时填写）",
+                    placeholder=r"D:\笔记\第五单元\照片").classes("flex-1")
                 self.workspace_button = ui.button("设置", on_click=self.on_set_workspace)
                 self.template_button = ui.button(
                     "生成配置文件模板", on_click=self.on_create_template).props("flat")
@@ -156,7 +160,7 @@ class WebUI:
                 ui.button("识别 images", on_click=self.on_recognize)
                 ui.button("给未打分词条打分", on_click=self.on_rank)
                 ui.button("清除全部分数", on_click=self.on_clear_scores).props("outline")
-            ui.label("识别只往后追加，不会覆盖已有词条；打分只请求还没有分数的词条。").classes(
+            ui.label("每张图片写一个同名 json，已识别过的图片跳过；打分只请求还没有分数的词条。").classes(
                 "text-xs text-gray-500")
 
     def _build_story(self) -> None:
@@ -333,57 +337,89 @@ class WebUI:
         await self._validate_candidate(path)
 
     async def _validate_candidate(self, raw_path: str) -> None:
-        """在后台线程完成目录、配置与 Key 校验，成功才设置工作目录并应用配置。"""
+        """在后台线程完成目录、配置与 Key 校验，成功才设置工作目录并应用配置。
+
+        整个校验与复制期间保持 busy（禁用按钮、拒绝重复进入）；没有 images 时先把图片
+        复制到候选目录的 images，复制成功后才切换全局工作目录并应用配置，失败不留下
+        半截图片或空 images 目录，也不改变当前工作目录。
+        """
         if self._validating:
             return
         self._validating = True
         self._set_form_busy(True)
-        _append_log(f"正在校验工作目录与配置：{raw_path}")
-
-        def run_check() -> tuple[str, ConfigCheckResult | None, str]:
-            try:
-                root = validate_workspace(raw_path)
-            except (NotADirectoryError, FileNotFoundError) as exc:
-                return "", None, str(exc)
-            return root, check_workspace_config(root), ""
-
         try:
-            root, result, path_error = await asyncio.to_thread(run_check)
-        except Exception as exc:
-            _append_log(f"校验出错：{exc}")
-            self._notify(f"校验出错：{exc}", "negative")
-            return
+            _append_log(f"正在校验工作目录与配置：{raw_path}")
+            source_raw = (self.source_input.value or "").strip().strip('"')
+
+            def run_check() -> tuple[str, str, ConfigCheckResult | None, str]:
+                try:
+                    root = validate_workspace(raw_path)
+                except NotADirectoryError as exc:
+                    return "", "", None, str(exc)
+                source = ""
+                if not os.path.isdir(os.path.join(root, "images")):
+                    # 没有 images 时必须给出可用的来源目录，否则不能设置工作目录
+                    if not source_raw:
+                        return "", "", None, (
+                            "工作目录下没有 images 文件夹，请填写图片来源目录，"
+                            "程序会把其中的图片复制进 images")
+                    if not os.path.isdir(source_raw):
+                        return "", "", None, f"图片来源目录不存在：{source_raw}"
+                    if not find_images(source_raw):
+                        return "", "", None, f"图片来源目录下没有图片：{source_raw}"
+                    source = os.path.abspath(source_raw)
+                return root, source, check_workspace_config(root), ""
+
+            try:
+                root, source, result, path_error = await asyncio.to_thread(run_check)
+            except Exception as exc:
+                _append_log(f"校验出错：{exc}")
+                self._notify(f"校验出错：{exc}", "negative")
+                return
+
+            if path_error:
+                _append_log(f"工作目录校验失败：{path_error}")
+                self._notify(path_error, "negative")
+                return
+            if result is None or not result.ok:
+                assert result is not None
+                _append_log(f"配置校验未通过：{result.error}")
+                _append_log(guide_text(result))
+                self._show_config_error(result, root)
+                return
+            settings = result.settings
+            if settings is None:
+                return
+            if _RUNNING:
+                self._notify(f"「{_RUNNING}」正在运行，无法切换工作目录", "warning")
+                return
+            copied: list[str] = []
+            try:
+                if source:
+                    # 复制图片是同步 IO，放线程里避免卡住事件循环；先复制成功再切换工作目录
+                    copied = await asyncio.to_thread(
+                        copy_images, source, os.path.join(root, "images"))
+                if _RUNNING:
+                    # 复制期间有流程启动：不切换工作目录，避免流程写错目录
+                    self._notify(f"「{_RUNNING}」正在运行，无法切换工作目录", "warning")
+                    return
+                applied = prepare_workspace(root)
+            except OSError as exc:
+                _append_log(f"设置工作目录失败：{exc}")
+                self._notify(f"设置工作目录失败：{exc}", "negative")
+                return
+            if source:
+                _append_log(f"已从 {source} 复制 {len(copied)} 张图片到：{images_dir()}")
+                self._notify(f"已复制 {len(copied)} 张图片到 images", "positive")
+            _apply_settings(settings)
+            config_desc = settings.path or "未找到 geh_settings.json，使用内置配置与环境变量"
+            _append_log(f"工作目录已设置为：{applied}")
+            _append_log(f"当前配置：{config_desc}")
+            self._notify("工作目录已设置，配置校验通过", "positive")
+            self.refresh_status()
         finally:
             self._validating = False
             self._set_form_busy(False)
-
-        if path_error:
-            _append_log(f"工作目录校验失败：{path_error}")
-            self._notify(path_error, "negative")
-            return
-        if result is None or not result.ok:
-            assert result is not None
-            _append_log(f"配置校验未通过：{result.error}")
-            _append_log(guide_text(result))
-            self._show_config_error(result, root)
-            return
-        settings = result.settings
-        if settings is None:
-            return
-        if _RUNNING:
-            self._notify(f"「{_RUNNING}」正在运行，无法切换工作目录", "warning")
-            return
-        try:
-            applied = prepare_workspace(root)
-        except (NotADirectoryError, FileNotFoundError) as exc:
-            self._notify(str(exc), "negative")
-            return
-        _apply_settings(settings)
-        config_desc = settings.path or "未找到 geh_settings.json，使用内置配置与环境变量"
-        _append_log(f"工作目录已设置为：{applied}")
-        _append_log(f"当前配置：{config_desc}")
-        self._notify("工作目录已设置，配置校验通过", "positive")
-        self.refresh_status()
 
     def _show_config_error(self, result: ConfigCheckResult, root: str) -> None:
         """弹出配置校验失败提示；用户修改文件后点击“重新校验”原地重试。"""

@@ -1,14 +1,16 @@
 # Copyright (C) 2026 Mason 朱懿
 """文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验。"""
 import os
+import shutil
+import tempfile
 from pathlib import Path
 from typing import TextIO, cast
 
 from .paths import md_dir, workspace_dir
 
 __all__ = [
-    "find_images", "find_json_files", "find_latest_md", "get_file_object",
-    "unique_path",
+    "copy_images", "find_images", "find_json_files", "find_latest_md",
+    "get_file_object", "unique_path",
 ]
 
 
@@ -55,6 +57,35 @@ def find_images(path: str) -> list[str]:
         for f in p.iterdir()
         if f.is_file() and f.suffix.lower() in img_exts
     ]
+
+
+def copy_images(source_dir: str, dest_dir: str) -> list[str]:
+    """把 source_dir 下一层的图片复制进 dest_dir，返回复制后的目标路径列表。
+
+    只复制 find_images 认得的图片文件（不递归，保留原文件名与修改时间）；
+    目标目录不存在时自动创建，已存在时同名文件覆盖。复制先落到同级的临时目录，
+    全部成功后才整体移入目标目录：中途失败不会留下半截图片或空的 images 目录。
+    源目录不是目录时抛 NotADirectoryError；复制失败抛 OSError。
+    """
+    sources = find_images(source_dir)
+    dest_abs = os.path.abspath(dest_dir)
+    parent = os.path.dirname(dest_abs)
+    os.makedirs(parent, exist_ok=True)
+    staging = tempfile.mkdtemp(prefix=".copy_images_", dir=parent)
+    try:
+        for source in sources:
+            shutil.copy2(source, os.path.join(staging, os.path.basename(source)))
+        if not os.path.exists(dest_abs):
+            # 目标目录还不存在：整体改名一次到位，失败时目标目录不会出现
+            os.replace(staging, dest_abs)
+            staging = ""
+        else:
+            for name in os.listdir(staging):
+                os.replace(os.path.join(staging, name), os.path.join(dest_abs, name))
+    finally:
+        if staging:
+            shutil.rmtree(staging, ignore_errors=True)
+    return [os.path.join(dest_abs, os.path.basename(source)) for source in sources]
 
 
 def find_json_files(path: str) -> list[str]:

@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Mason 朱懿
 """命令行入口：菜单交互，把输入校验后交给 flows 层的流程，单流程出错只提示不退出。"""
 import asyncio
+import os
 
 __all__ = [
     "CHOICES", "MENU", "ask_md_path", "ask_workspace",
@@ -26,9 +27,10 @@ from .flows.story import STORY_CONCURRENCY, story_to_pdf
 from .infra.cli import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
 from .infra.config import (ConfigError, Settings, check_workspace_config,
                            create_template, guide_text)
-from .infra.io import find_latest_md
-from .infra.paths import (ensure_in_workspace, json_dir, md_dir, output_dir,
-                          pdf_dir, prepare_workspace, workspace_dir)
+from .infra.io import copy_images, find_images, find_latest_md
+from .infra.paths import (ensure_in_workspace, images_dir, json_dir, md_dir,
+                          output_dir, pdf_dir, prepare_workspace,
+                          validate_workspace, workspace_dir)
 from .infra.pdf import md_dir_to_pdf, md_to_pdf
 from .llm.client import configure as configure_client
 from .llm.prompts import configure_prompts
@@ -150,20 +152,61 @@ async def run_choice(choice: str) -> None:
         create_config_template()
 
 
+def _ask_image_source() -> str:
+    """交互读取图片来源目录：要求目录存在且下一层有图片，返回其绝对路径。"""
+    while True:
+        source = input(
+            "工作目录下没有 images 文件夹，请输入图片来源目录（其中的图片会复制进 images）："
+        ).strip().strip('"')
+        if not source:
+            print("图片来源目录不能为空，请重新输入")
+            continue
+        if not os.path.isdir(source):
+            print(f"目录不存在：{source}")
+            continue
+        if not find_images(source):
+            print(f"该目录下没有图片：{source}")
+            continue
+        return os.path.abspath(source)
+
+
 def ask_workspace() -> str:
-    """交互读取工作目录：要求目录存在且含 images 文件夹，data、output 运行时自动创建。"""
+    """交互读取工作目录：目录必须存在；没有 images 时询问图片来源目录并复制进去。
+
+    images、data、output 都不要求预先存在，prepare_workspace 会一并创建。
+    没有 images 时先复制图片、复制成功后再切换工作目录：复制失败只提示并重问来源目录，
+    不会留下半截图片或空的 images 目录，下次启动仍会要求提供来源目录。
+    """
     while True:
         # 去掉首尾空白，兼容从资源管理器复制的带引号路径
-        path = input("请输入工作目录（需包含 images 文件夹）：").strip().strip('"')
+        path = input("请输入工作目录：").strip().strip('"')
         if not path:
             print("工作目录不能为空，请重新输入")
             continue
         try:
-            # data、output 不要求预先存在，prepare_workspace 会一并创建
-            workspace = prepare_workspace(path)
-        except (NotADirectoryError, FileNotFoundError) as exc:
+            root = validate_workspace(path)
+        except NotADirectoryError as exc:
             print(exc)
             continue
+        source = ""
+        copied: list[str] = []
+        if not os.path.isdir(os.path.join(root, "images")):
+            while True:
+                source = _ask_image_source()
+                try:
+                    # 先复制到 root/images，成功后再 prepare_workspace 切换全局工作目录
+                    copied = copy_images(source, os.path.join(root, "images"))
+                except OSError as exc:
+                    print(f"复制图片失败：{exc}，请重新选择图片来源目录")
+                    continue
+                break
+        try:
+            workspace = prepare_workspace(root)
+        except OSError as exc:
+            print(f"无法准备工作目录：{exc}")
+            continue
+        if source:
+            print(f"已从 {source} 复制 {len(copied)} 张图片到：{images_dir()}")
         print(f"工作目录：{workspace}")
         print(f"词条库目录：{json_dir()}")
         print(f"输出目录：{output_dir()}（md：{md_dir()}，pdf：{pdf_dir()}）")

@@ -39,7 +39,7 @@ python -m src.dev.ai        # 手动调试脚本
 | `create_config_template` | 选项 10：调用 `infra.config.create_template(workspace_dir())`，报告模板路径；上层已有配置时打印“新模板优先生效”提示；已存在时打印拒绝原因 |
 | `run_full_pipeline` | 完整流程：识别无产出则提前结束 → 打分 → 询问取词数与故事数 → 生成并转 PDF |
 | `run_choice` | 单个选项的分发；每个分支只做“取输入 + 调用一个 flow 入口” |
-| `ask_workspace` | 校验并设置工作目录、创建 `data/`、`output/md/`、`output/pdf/`；`images/` 必须已存在 |
+| `ask_workspace` | 校验并设置工作目录，创建 `images/`、`data/`、`output/md/`、`output/pdf/`；工作目录没有 `images/` 时由私有 `_ask_image_source` 询问图片来源目录，先把图片复制进 `images`、成功后再切换工作目录；复制失败提示并重问来源目录，不会留下半截图片或空的 `images/` |
 | `interact` | 先确认工作目录 → `check_workspace_config` 校验配置与 Key → 失败打印原因与 `guide_text` 并 `SystemExit(1)`；通过后由私有 `_apply_settings` 应用到 llm 客户端与提示词，之后每个流程执行完都回到菜单，单流程异常只打印并继续 |
 | `_apply_settings`（私有） | 把 `Settings` 拆给 `llm.client.configure` 与 `llm.prompts.configure_prompts`；私有名称，别的外部模块不得导入 |
 
@@ -57,7 +57,7 @@ python -m src.dev.ai        # 手动调试脚本
 | `WebUI._notify` | 包一层 `ui.notify`，页面已关闭（无 slot 上下文）时抛的 `RuntimeError` 直接吞掉，避免未捕获异常刷服务端日志 |
 | `WebUI.refresh_status` | 刷新工作目录、词条统计与最新故事；它跑在页面构建路径上，所以读词条库时只用 `load_library`（单个畸形文件已降级成打印并跳过），不抛异常（否则整页 500 打不开） |
 | `WebUI._flush_log` | `ui.timer(0.5)` 按序号把新日志推给页面，多个标签页各自维护进度；同时把进程级 `_RUNNING` 同步到本页状态，别的标签页发起流程时本页也能看到“正在运行” |
-| `WebUI.on_set_workspace` / `_validate_candidate` | 校验异步执行（`asyncio.to_thread`）：先 `validate_workspace` 校验目录，再 `check_workspace_config` 查找配置并联网校验 Key；全部通过后才 `prepare_workspace` 设置全局工作目录并应用配置。校验期间禁用设置与模板按钮；`_RUNNING` 非空拒绝切换，等待网络返回后会再次检查 `_RUNNING`，防止校验期间有流程启动 |
+| `WebUI.on_set_workspace` / `_validate_candidate` | 校验异步执行（`asyncio.to_thread`）：先 `validate_workspace` 校验目录（已有 `images` 必须是文件夹），目录没有 `images/` 时校验「图片来源目录」输入（必须存在且含图片），再 `check_workspace_config` 查找配置并联网校验 Key；全部通过且 `_RUNNING` 为空时，先在后台线程把来源图片复制进候选目录的 `images`（复制失败只提示，不切换工作目录、不留下半截目录），再 `prepare_workspace` 设置全局工作目录并应用配置。`_validating` 与设置/模板按钮的禁用状态保持到复制结束；等待网络与复制后各检查一次 `_RUNNING`，防止期间有流程启动 |
 | `WebUI._show_config_error` | 校验失败弹出 `ui.dialog`：显示错误原因与 `guide_text`，按钮为“取消”和异步“重新校验”；重新校验使用同一候选目录重新读取磁盘配置并联网校验，失败则刷新弹窗内容，通过后按成功分支应用工作目录 |
 | `WebUI.on_create_template` | 当前工作目录按钮：写入 `geh_settings.json` 模板；已存在时通知拒绝原因；上层已有配置时仍生成并提示新模板优先生效 |
 | `WebUI._confirm_story_count` | 篇数不超过 `STORY_CONCURRENCY` 直接执行；超过时弹 `ui.dialog` 确认，点“确定”才真正 `start_flow` |

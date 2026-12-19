@@ -37,12 +37,13 @@ def test_unique_path_increments_until_free(tmp_path):
     assert os.path.basename(found) == "a_4.txt"
 
 
-def test_prepare_workspace_creates_data_and_output(workspace, tmp_path):
+def test_prepare_workspace_creates_all_subdirs(workspace, tmp_path):
     # 申请 workspace 夹具：它记下了旧工作目录，用例结束时会还原
     fresh = tmp_path / "fresh"
-    (fresh / "images").mkdir(parents=True)
+    fresh.mkdir()
     result = paths.prepare_workspace(str(fresh))
     assert paths.workspace_dir() == result
+    assert os.path.isdir(paths.images_dir())
     assert os.path.isdir(os.path.join(result, "data"))
     assert paths.md_dir() == os.path.join(result, "output", "md")
     assert paths.pdf_dir() == os.path.join(result, "output", "pdf")
@@ -55,10 +56,17 @@ def test_validate_workspace_rejects_missing_directory(tmp_path):
         paths.validate_workspace(str(tmp_path / "missing"))
 
 
-def test_validate_workspace_requires_images_folder(tmp_path):
+def test_validate_workspace_allows_missing_images_folder(tmp_path):
     root = tmp_path / "ws"
     root.mkdir()
-    with pytest.raises(FileNotFoundError):
+    assert paths.validate_workspace(str(root)) == os.path.abspath(str(root))
+
+
+def test_validate_workspace_rejects_images_as_file(tmp_path):
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / "images").write_text("x", encoding="utf-8")
+    with pytest.raises(NotADirectoryError, match="images 不是文件夹"):
         paths.validate_workspace(str(root))
 
 
