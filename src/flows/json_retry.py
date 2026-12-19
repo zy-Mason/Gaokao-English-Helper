@@ -1,12 +1,12 @@
 # Copyright (C) 2026 Mason 朱懿
-"""结构化 JSON 调用的容错：结构或条数不合格时，把回答接回同一对话追问重发。
+"""结构化 JSON 调用的容错：结构、条数或词条对应不合格时，把回答接回同一对话追问重发。
 
 放在 flows 而不是 llm：llm 只负责「发消息拿文本」，什么算合格的 JSON 属于业务口径，
 因此这里可以自由依赖 core.schema 与 llm.client，llm 自身则零内部依赖、位于最底层。
 """
 from typing import Any, Callable, TypeVar
 
-from ..core.schema import ITEMS_KEY, loads_object
+from ..core.schema import EN_KEY, ITEMS_KEY, loads_object
 from ..llm.client import ask_ai_notool
 
 __all__ = ["ask_json_with_retry"]
@@ -15,10 +15,24 @@ __all__ = ["ask_json_with_retry"]
 _R = TypeVar("_R")
 
 
+def _ensure_same_en(expected_en: list[str], items: list[dict[str, Any]]) -> None:
+    """校验模型按输入顺序原样返回 en；改写或重排会让分数/译文静默配错词条。"""
+    if len(items) != len(expected_en):
+        raise ValueError(
+            f"你返回了 {len(items)} 项，与输入的 {len(expected_en)} 项不一致")
+    for index, (want, item) in enumerate(zip(expected_en, items), 1):
+        got = str(item.get(EN_KEY) or "").strip()
+        # 只比较去除首尾空白后的原文，大小写差异不影响按位置对应
+        if got.casefold() != want.strip().casefold():
+            raise ValueError(
+                f"第 {index} 项 en 与输入不一致：应为 {want!r}，实际为 {got!r}")
+
+
 async def ask_json_with_retry(messages: list[dict[str, Any]], expected: int | None, what: str,
                               fields: str, max_attempts: int,
-                              parse: Callable[[list[dict[str, Any]]], _R]) -> _R:
-    """调用模型取 JSON，结构或条数不符时把回答接回对话要求重发。
+                              parse: Callable[[list[dict[str, Any]]], _R],
+                              expected_en: list[str] | None = None) -> _R:
+    """调用模型取 JSON，结构、条数或词条对应不符时把回答接回对话要求重发。
 
     用于 flows/rank.py、flows/dictation.py（条数固定）与 flows/ocr.py（条数不定），
     三处只提供各自的 parse 回调。传输类故障不在此处理，由 SDK 重试后向上抛。
@@ -30,6 +44,8 @@ async def ask_json_with_retry(messages: list[dict[str, Any]], expected: int | No
     :param max_attempts: 最大尝试次数（含首次）
     :param parse: 回调 parse(items) -> 业务结果，在结构校验后于 try 内执行；
                   抛 ValueError/KeyError/AttributeError 同样触发重发
+    :param expected_en: 输入各项的 en（按顺序）；提供时校验模型返回的 en 与之一一对应，
+                        防止改写或重排后按位置把分数、译文配错
     :return: parse 的业务结果
     """
     attempt = 1
@@ -44,6 +60,8 @@ async def ask_json_with_retry(messages: list[dict[str, Any]], expected: int | No
             if expected is not None and len(items) != expected:
                 raise ValueError(
                     f"你返回了 {len(items)} 项，与输入的 {expected} 项不一致")
+            if expected_en is not None:
+                _ensure_same_en(expected_en, items)
             return parse(items)
         except (ValueError, KeyError, AttributeError) as exc:
             reason = str(exc)

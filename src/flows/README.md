@@ -10,7 +10,7 @@
 
 | 模块 | 职责（与模块 docstring 同源） | 公开接口 |
 | --- | --- | --- |
-| `json_retry.py` | 结构化 JSON 调用的容错：结构或条数不合格时，把回答接回同一对话追问重发 | `ask_json_with_retry` |
+| `json_retry.py` | 结构化 JSON 调用的容错：结构、条数或词条对应不合格时，把回答接回同一对话追问重发 | `ask_json_with_retry` |
 | `ocr.py` | 图片识别流程：图片 → 文字 → 词条 → 写入该图片同名的词条 json | `IMAGE_CONCURRENCY`、`MAX_ATTEMPTS`、`dsocr`、`aijsoner`、`process_images`、`recognize_dir`、`recognize_images` |
 | `rank.py` | 词条打分：汇总全部图片词条文件后全局随机分组，每批打 1–10 分，多轮取平均并写回各自文件 | `BATCH_SIZE`、`ROUNDS`、`MAX_CONCURRENCY`、`MAX_ATTEMPTS`、`score_items`、`rank_json`、`rank_library` |
 | `story.py` | 批量生成英语小故事：选词 → 调模型写作 → 落盘 md → 转 PDF | `STORY_CONCURRENCY`、`draft_story`、`make_stories`、`story_to_pdf` |
@@ -20,7 +20,7 @@
 
 ### `json_retry.py`
 
-- `ask_json_with_retry(messages, expected, what, parse, max_attempts=...)`：取 JSON → 校验 `items` 是列表、条数等于 `expected`（`expected=None` 时跳过条数校验，供 OCR 用）→ 执行 `parse` 回调 → 不合格则把模型回答接回**同一对话**要求重发，最多 `max_attempts` 次；捕获 `ValueError` / `KeyError` / `AttributeError`。
+- `ask_json_with_retry(messages, expected, what, parse, max_attempts=..., expected_en=...)`：取 JSON → 校验 `items` 是列表、条数等于 `expected`（`expected=None` 时跳过条数校验，供 OCR 用）→ 给了 `expected_en` 时再逐项校验返回的 `en` 与输入一致（拆分、改写、重排即判不合格，比较时忽略首尾空白与大小写）→ 执行 `parse` 回调 → 不合格则把模型回答接回**同一对话**要求重发，最多 `max_attempts` 次；捕获 `ValueError` / `KeyError` / `AttributeError`。
 - 打分、翻译与 OCR 词条整理共用这一套，各自只提供 `parse`。
 - **传输类异常不在这里捕获**，原样上抛给 SDK 已重试后的结果。
 - 它属于编排层的容错策略，因此放在 `flows` 而不是 `llm`——`llm` 不知道“什么算合格的业务 JSON”。
@@ -28,7 +28,7 @@
 ### `ocr.py`
 
 - `dsocr(image_path)`：读图 → base64 → `ocrer`，是一次模型调用。
-- `aijsoner(text)`：文本 → `jsoner` + `json_object`，走 `ask_json_with_retry`（`parse` 是私有的 `_to_words`，缺 `en` / `zh` 触发同对话追问，不重跑 OCR）。
+- `aijsoner(text)`：文本 → `jsoner` + `json_object`，走 `ask_json_with_retry`（`parse` 是私有的 `_to_words`，缺 `en` / `zh` 触发同对话追问，不重跑 OCR）；`jsoner` 提示词要求把词典版面换行当折行，被换行断开的意群合并成一项。
 - `process_images(picpath)` 串成两步，得到 `score=None` 的新词条。
 - 每张图片写一个同名 json（`a.jpg` → `data/json/a.json`），识别完**立即落盘**；中间没有 `await`，单事件循环内不会被其他协程打断（改成多线程写入时必须自己加锁）。
 - 同名 json 已存在时直接跳过，不调模型；同一目录里主名相同、后缀不同的图片（`a.jpg` 与 `a.png`）按路径排序后一个接一个追加 `_2`、`_3`，保证一张图一个文件（私有 `_target_paths`）。
@@ -53,7 +53,7 @@
 - `BOLD_PATTERN = \*\*(.+?)\*\*` 非贪婪匹配加粗片段。
 - 私有 `_blank_length` 按可见字符数（不计空白）× `UNDERLINE_RATIO` 计算横线长度，最少 `MIN_UNDERLINE`；`add_blanks(text)` 在原加粗后追加“序号.横线”。
 - `dictation(md_path)` 在 `output/md` 生成 `_dictation.md`。
-- 私有 `_translate` 先对加粗片段去重保序，再走 `ask_json_with_retry` 拿到 `{英文: 中文}`；私有 `_add_zh_blanks` 替换为中文后补横线。
+- 私有 `_context_of` 取加粗片段所在段落作为语境（空行分段）；`_bold_entries` 按出现顺序给出 `(英文, 语境)`，同段落内同短语去重后交给 `_translate`，请求项是 `{"en", "context"}`，走 `ask_json_with_retry` 并带 `expected_en` 校验，拿到 `{(英文, 语境): 中文}`；私有 `_add_zh_blanks` 按出现位置替换为中文后补横线——同一个英文在不同段落里各用各自语境的译文（避免 `run` 一律译成“经营”）。
 - `dictation_zh(md_path)` 在 `output/md` 写 `_dictation_zh.md` 并转 PDF（PDF 落在 `output/pdf`），返回 `(md, pdf)`。
 
 ## 边界与不做的事
@@ -66,8 +66,8 @@
 
 | 测试文件 | 覆盖内容 |
 | --- | --- |
-| `tests/unit/test_json_retry.py` | 追问重试、条数校验、尝试耗尽（mock 模型） |
+| `tests/unit/test_json_retry.py` | 追问重试、条数校验、en 对应校验（重排判不合格、忽略大小写空白）、尝试耗尽（mock 模型） |
 | `tests/unit/test_rank.py` | 分数归一化到 1–10、跨文件汇总打分与写回、全局 shuffle 分组、已打分跳过 |
-| `tests/unit/test_dictation_blanks.py` / `tests/unit/test_dictation_zh.py` | 默写横线长度与序号、中文翻译映射与替换 |
+| `tests/unit/test_dictation_blanks.py` / `tests/unit/test_dictation_zh.py` | 默写横线长度与序号、中文翻译按 (英文, 段落) 映射、同一短语在不同段落各用各自译文 |
 | `tests/integration/test_ocr_flow.py` / `tests/integration/test_dictation_flows.py` | 每张图片写同名 json、同名跳过不调模型、同名不同后缀加序号、空目录不发请求、单张失败不拖累其它；默写版与中文默写版落盘及 PDF 调用 |
 | `tests/integration/test_story_flow.py` | 写故事时汇总全部图片词条，高分取词与按概率抽词都跨文件 |

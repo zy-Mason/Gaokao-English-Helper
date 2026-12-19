@@ -23,7 +23,7 @@
 
 ### `prompts.py`
 
-- 五个内置提示词 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker` 与注册表 `PROMPT_DEFAULTS`。
+- 五个内置提示词 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker` 与注册表 `PROMPT_DEFAULTS`；`jsoner` 明确把词典版面换行当折行、被断开的意群要合并，`translator` 的输入每项带 `context` 段落并据此区分同一英文的不同含义。
 - `_story_maker_source` 是保留的旧版文本，不对外使用，改了不影响生成结果。
 - `configure_prompts(overrides)` 每次先回内置文本，再按 key 独立应用非空覆盖（空白串或缺键不覆盖），未知键抛 `ValueError`。
 - `get_prompt(name)` 返回当前生效文本；`flows` 在每次调用时读取，所以配置可以随时切换。

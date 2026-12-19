@@ -50,7 +50,8 @@ async def _score_batch(batch: list[WordItem]) -> list[int]:
     ]
     return await ask_json_with_retry(
         messages, len(batch), "打分", "en、zh、score", MAX_ATTEMPTS,
-        parse=lambda items: [_parse_score(res.get(SCORE_KEY)) for res in items])
+        parse=lambda items: [_parse_score(res.get(SCORE_KEY)) for res in items],
+        expected_en=[item[EN_KEY] for item in batch])
 
 
 async def score_items(items: list[WordItem]) -> list[WordItem]:

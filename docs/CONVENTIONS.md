@@ -120,7 +120,7 @@ pytest tests/integration/test_docs.py
 - **C4.2** 离线测试**不联网、不需要 API Key**：模型调用用 stub/mock，`openai` 与 `nicegui` 缺失时由 `tests/conftest.py` 注入 stub。任何让默认 `pytest` 需要真 Key 或联网的改动都不合规范。
 - **C4.3** 新增功能必须有测试；修 bug 先补一条能复现的失败用例；纯函数放 `unit`，跨模块链路/契约放 `integration`。真实调模型的回归放 `tests/live` 或 `src/dev/`，不进默认测试。
 - **C4.4** 覆盖率按 `.coveragerc` 的口径统计：`source = src`，`omit` 掉 `dev/*`、`main_cli.py`、`main_web.py`、`infra/pdf.py`。理由见表下“豁免”。
-- **C4.5** 覆盖率是**棘轮**：`fail_under` 是底线，只能往上抬。当前实测 **79%**（781 语句、漏 164），底线设在 **78%**；把覆盖率提上去之后，请同步把 `fail_under` 调到新的实测值减一，别让底线长期滞后。
+- **C4.5** 覆盖率是**棘轮**：`fail_under` 是底线，只能往上抬。当前实测 **91%**（890 语句、漏 80），底线设在 **90%**；把覆盖率提上去之后，请同步把 `fail_under` 调到新的实测值减一，别让底线长期滞后。
 - **C4.6** 覆盖率需在提交前本地执行 `pytest --cov`（CI 尚未接入）；跌破 `fail_under` 会直接失败，别只看 `pytest` 是否绿。
 - **C4.7** 静态类型检查由 mypy 守住：`python -m mypy`（配置在 `mypy.ini`，`files = src`，目标 Python 3.11）必须 **0 报错**，提交前本地执行。
   - 新增或改动的函数要带完整参数与返回注解；`check_untyped_defs` 已开启，没写注解的函数体也会被检查。
@@ -132,11 +132,11 @@ pytest tests/integration/test_docs.py
 
 | 范围 | 语句 | 覆盖率 | 说明 |
 | --- | --- | --- | --- |
-| `core` | 88 | 100% | 纯逻辑，全部覆盖 |
-| `infra`（不含 `pdf.py`） | 319 | 99% | 仅 `config.py` 少量错误分支未覆盖 |
-| `flows` | 306 | 59% | `json_retry` 100%、`dictation` 96%；`ocr` 51%、`rank` 34%、`story` 33% 的缺口主要是传输异常与失败分支 |
+| `core` | 101 | 99% | 仅 `store.py` 个别跳过分支未覆盖 |
+| `infra`（不含 `pdf.py`） | 355 | 99% | 仅 `config.py` 少量错误分支未覆盖 |
+| `flows` | 366 | 89% | `json_retry`、`dictation` 100%、`ocr` 82%、`rank` 84%、`story` 85%；剩余缺口集中在 `ocr` 图片识别与失败分支 |
 | `llm` | 68 | 49% | `prompts` 100%；`client.py` 的请求构造只在 stub 下走到开头 |
-| 合计（统计口径内） | 781 | 79% | 全仓口径（含入口与 `dev/`）是 52%，被 UI 回调与脚本拉低 |
+| 合计（统计口径内） | 890 | 91% | 全仓口径（含入口与 `dev/`）是 66%，被 UI 回调与脚本拉低 |
 
 **豁免清单**（这些文件不进覆盖率分母，但豁免不等于可以不测）
 
@@ -147,7 +147,7 @@ pytest tests/integration/test_docs.py
 | `src/main_web.py` | NiceGUI 事件回调与页面构建，脱离浏览器无法驱动 |
 | `src/infra/pdf.py` | 依赖 `pdfpecker`，且按设计在函数内懒加载，离线环境不保证安装 |
 
-精细化目标：先在 `tests/unit/` 给 `rank.py`、`story.py`、`ocr.py` 的失败分支补 stub 用例（把 `59%` 的 `flows` 推到 85% 以上），再补 `llm/client.py` 的请求构造断言；**不要**为了提高数字去写只走一遍赋值语句的空壳用例。
+真实模型样本用例（`tests/integration/test_model_chain.py` + `tests/fixtures/`，样本说明见 `tests/fixtures/README.md`）已把 `flows` 推到 89%；下一步补 `ocr.py` 的图片识别与失败分支（82%）与 `llm/client.py` 的请求构造断言（29%）；**不要**为了提高数字去写只走一遍赋值语句的空壳用例。
 
 ```powershell
 pytest --cov                        # 离线测试 + 覆盖率，跌破 fail_under 直接失败

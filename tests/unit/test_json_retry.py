@@ -116,3 +116,50 @@ def test_empty_content_not_appended_as_assistant_message(monkeypatch):
     assert result == 1
     assert [message["role"] for message in calls[1][0]] == ["system", "user", "user"]
     assert calls[1][0][-1]["content"].startswith("模型没有返回 JSON 对象")
+
+
+def test_en_mismatch_triggers_retry(monkeypatch):
+    first = ('{"items": [{"en": "banana", "zh": "香蕉"}, '
+             '{"en": "apple", "zh": "苹果"}]}')
+    second = ('{"items": [{"en": "apple", "zh": "苹果"}, '
+              '{"en": "banana", "zh": "香蕉"}]}')
+    calls = _fake_asks(monkeypatch, [first, second])
+    result = asyncio.run(json_retry.ask_json_with_retry(
+        [{"role": "user", "content": "u"}], 2, "打分", "en、zh、score", 3,
+        parse=lambda items: [item["en"] for item in items],
+        expected_en=["apple", "banana"]))
+    assert result == ["apple", "banana"]
+    assert len(calls) == 2
+    assert "第 1 项 en 与输入不一致" in calls[1][0][-1]["content"]
+
+
+def test_en_compared_ignoring_case_and_surrounding_space(monkeypatch):
+    calls = _fake_asks(monkeypatch, ['{"items": [{"en": " Apple ", "zh": "苹果"}]}'])
+    result = asyncio.run(json_retry.ask_json_with_retry(
+        [{"role": "user", "content": "u"}], 1, "打分", "en、zh、score", 3,
+        parse=lambda items: [item["zh"] for item in items],
+        expected_en=["apple"]))
+    assert result == ["苹果"]
+    assert len(calls) == 1
+
+
+def test_expected_en_count_mismatch_retries_without_expected(monkeypatch):
+    calls = _fake_asks(monkeypatch, ['{"items": [{"en": "apple"}]}',
+                                     ('{"items": [{"en": "apple"}, '
+                                      '{"en": "banana"}]}')])
+    result = asyncio.run(json_retry.ask_json_with_retry(
+        [{"role": "user", "content": "u"}], None, "翻译", "en、zh", 3,
+        parse=lambda items: [item["en"] for item in items],
+        expected_en=["apple", "banana"]))
+    assert result == ["apple", "banana"]
+    assert len(calls) == 2
+    assert "你返回了 1 项，与输入的 2 项不一致" in calls[1][0][-1]["content"]
+
+
+def test_en_mismatch_exhausted_raises_value_error(monkeypatch):
+    calls = _fake_asks(monkeypatch, ['{"items": [{"en": "berry"}]}'] * 2)
+    with pytest.raises(ValueError, match="共尝试 2 次仍不合格：第 1 项 en 与输入不一致"):
+        asyncio.run(json_retry.ask_json_with_retry(
+            [{"role": "user", "content": "u"}], 1, "打分", "en、zh、score", 2,
+            parse=lambda items: len(items), expected_en=["apple"]))
+    assert len(calls) == 2

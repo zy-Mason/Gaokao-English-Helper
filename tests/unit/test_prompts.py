@@ -34,3 +34,11 @@ def test_new_configure_resets_previous_override():
     configure_prompts({"ranker": "自定义打分"})
     assert get_prompt("story_maker") == PROMPT_DEFAULTS["story_maker"]
     assert get_prompt("ranker") == "自定义打分"
+
+
+def test_builtin_prompts_keep_layout_and_context_rules():
+    """OCR 拆词要合并被版面换行断开的意群；翻译要带语境，区分同一英文的不同意思。"""
+    jsoner = get_prompt("jsoner")
+    assert "换行" in jsoner and "合并" in jsoner
+    translator = get_prompt("translator")
+    assert "context" in translator and "语境" in translator

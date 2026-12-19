@@ -73,46 +73,66 @@ def dictation(md_path: str) -> str:
     return new_mdpath
 
 
-def _build_mapping(phrases: list[str], items: list[dict[str, Any]]) -> dict[str, str]:
-    """把模型返回的 items 按输入顺序组装成 {英文: 中文}；缺译文时抛 ValueError。"""
-    mapping: dict[str, str] = {}
-    for phrase, item in zip(phrases, items):
+def _context_of(text: str, start: int, end: int) -> str:
+    """取加粗片段所在段落作为翻译上下文：同一表达在不同语境下意思可能不同。"""
+    left = text.rfind("\n\n", 0, start)
+    left = 0 if left == -1 else left + 2
+    right = text.find("\n\n", end)
+    right = len(text) if right == -1 else right
+    return text[left:right].strip()
+
+
+def _bold_entries(text: str) -> list[tuple[str, str]]:
+    """按出现顺序返回每个加粗片段的 (英文, 所在段落)。"""
+    return [(match.group(1), _context_of(text, match.start(), match.end()))
+            for match in BOLD_PATTERN.finditer(text)]
+
+
+def _build_mapping(entries: list[tuple[str, str]],
+                   items: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
+    """把模型返回的 items 按输入顺序组装成 {(英文, 段落): 中文}；缺译文时抛 ValueError。"""
+    mapping: dict[tuple[str, str], str] = {}
+    for index, (entry, item) in enumerate(zip(entries, items), 1):
         zh = str(item.get(ZH_KEY) or "").strip()
         if not zh:
-            raise ValueError(f"第 {len(mapping) + 1} 项缺少中文译文")
-        mapping[phrase] = zh
+            raise ValueError(f"第 {index} 项缺少中文译文")
+        mapping[entry] = zh
     return mapping
 
 
-async def _translate(phrases: list[str]) -> dict[str, str]:
-    """把加粗英文批量交给模型翻译，返回 {英文原文: 中文} 的映射。
+async def _translate(entries: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """把加粗片段连同所在段落交给模型翻译，返回 {(英文, 段落): 中文} 的映射。
 
-    JSON 解析、条数校验与不合格重发由 ask_json_with_retry 统一处理，
+    JSON 解析、条数校验、en 对应校验与不合格重发由 ask_json_with_retry 统一处理，
     _build_mapping 作为业务解析回调，缺译文时同样触发重发。
     """
-    payload: list[dict[str, str]] = [{EN_KEY: phrase} for phrase in phrases]
+    payload: list[dict[str, str]] = [
+        {EN_KEY: english, "context": context} for english, context in entries]
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": get_prompt("translator")},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
     ]
     return await ask_json_with_retry(
-        messages, len(phrases), "翻译", "en、zh", MAX_ATTEMPTS,
-        parse=lambda items: _build_mapping(phrases, items))
+        messages, len(entries), "翻译", "en、zh", MAX_ATTEMPTS,
+        parse=lambda items: _build_mapping(entries, items),
+        expected_en=[english for english, _ in entries])
 
 
-def _add_zh_blanks(text: str, mapping: dict[str, str]) -> str:
+def _add_zh_blanks(text: str, mapping: dict[tuple[str, str], str]) -> str:
     """把每个加粗英文换成中文译文，并在后面补上带序号的默写横线。
 
     形如 **Crowds jammed the entrance** → **人群挤满了入口** 1.___________，
-    横线长度按英文原文折算，方便学生对着中文默写英文。
+    横线长度按英文原文折算，方便学生对着中文默写英文；译文按出现位置取，
+    重复出现的短语各用自己那一段的译文。
     """
+    entries = iter(_bold_entries(text))
     number = 0
 
     def replace(match: re.Match) -> str:
         nonlocal number
         number += 1
         english = match.group(1)
-        return (f"**{mapping[english]}** "
+        return (f"**{mapping[next(entries)]}** "
                 f"{number}.{'_' * _blank_length(english)} ")
 
     return BOLD_PATTERN.sub(replace, text)
@@ -129,13 +149,15 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
 
     with get_file_object(md_path, "r") as datafile:
         text = datafile.read()
-    # 去重但保留出现顺序，同一个表达只请求一次翻译
-    phrases = list(dict.fromkeys(BOLD_PATTERN.findall(text)))
-    if not phrases:
+    occurrences = _bold_entries(text)
+    if not occurrences:
         raise ValueError(f"md 里没有加粗英文，无法生成默写版：{md_path}")
+    # 同一个英文在不同语境下可能是不同意思（run 可以指竞选、经营、刊登），
+    # 所以按 (英文, 所在段落) 去重，把段落一起交给模型分辨，而不是只按英文去重
+    entries = list(dict.fromkeys(occurrences))
 
-    print(f"共 {len(phrases)} 个加粗片段，正在让模型翻译……")
-    mapping = await _translate(phrases)
+    print(f"共 {len(occurrences)} 个加粗片段（去重后 {len(entries)} 个），正在让模型翻译……")
+    mapping = await _translate(entries)
 
     name, ext = os.path.splitext(os.path.basename(md_path))
     new_mdpath = os.path.join(md_dir(), f"{name}_dictation_zh{ext}")

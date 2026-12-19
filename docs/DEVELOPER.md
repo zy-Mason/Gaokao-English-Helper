@@ -69,7 +69,7 @@ class WordItem(TypedDict):
 4. **同步阻塞调用进线程**：`md_to_pdf`、`image_to_base64` 都通过 `asyncio.to_thread` 执行，避免卡住事件循环。
 5. **路径沙箱**：所有手输路径都经 `ensure_in_workspace`，越界抛 `ValueError` 由上层提示；派生路径一律从 `infra.paths` 取，不在业务层拼字符串。
 6. **幂等优先**：识别跳过已存在的同名图片 json、打分跳过已有分数、故事名冲突自动追加序号、选项 7 批量转 PDF 跳过已存在的同名 PDF，重复执行不覆盖也不重复付费。
-7. **两层容错、职责正交**：传输类故障交给 `AsyncOpenAI(max_retries=2)` 由 SDK 退避重试（不改对话、不重试 4xx）；模型已答但内容不合格由 `flows/json_retry.py` 的 `ask_json_with_retry` 在同一对话里追问（最多 3 次）。两者不叠加；内容 3 次仍不合格即放弃该组，相关词条保持未打分，下次自动补打。
+7. **两层容错、职责正交**：传输类故障交给 `AsyncOpenAI(max_retries=2)` 由 SDK 退避重试（不改对话、不重试 4xx）；模型已答但内容不合格（结构、条数不对，或返回的 `en` 与输入顺序/原文对不上）由 `flows/json_retry.py` 的 `ask_json_with_retry` 在同一对话里追问（最多 3 次）。两者不叠加；内容 3 次仍不合格即放弃该组，相关词条保持未打分，下次自动补打。
 8. **单流程失败不退出**：`interact` 捕获异常打印后回到菜单，交互不中断。
 9. **工作目录不强制 images**：`validate_workspace` 只校验目录存在、且已有 `images` 时必须是文件夹；入口在 `images` 缺失时先问图片来源目录（`_ask_image_source` / Web 的「图片来源目录」输入框），先由 `infra.io.copy_images` 把来源目录下一层的图片复制进 `<工作目录>/images`（只复制不移动；先落临时目录、全部成功后整体移入，失败不留半截图片或空目录），复制成功后才 `prepare_workspace` 统一创建目录并切换全局工作目录；复制失败不改工作目录，CLI 提示后重问来源目录，Web 保持 busy 直到复制结束并提示失败原因。
 
@@ -124,19 +124,20 @@ python -m mypy                            # 类型检查，配置在 mypy.ini，
 | 分类 | 判定与运行方式 |
 | --- | --- |
 | `tests/unit/`（`@pytest.mark.unit`） | 只验证单个模块行为；模型、HTTP、`input` 等外部依赖全部用 monkeypatch/stub/mock 隔离，数据用 `tmp_path` 或夹具自建；用例互不影响、与执行顺序无关，可任意单独运行 |
-| `tests/integration/`（`@pytest.mark.integration`） | 验证跨模块协作链路与进程/仓库级契约：真实落盘、全模块导入与 `sys.modules` 状态、工作目录配置校验建模板、全仓库分层与菜单同步、公开接口与文档对齐；建议按整套运行 |
+| `tests/integration/`（`@pytest.mark.integration`） | 验证跨模块协作链路与进程/仓库级契约：真实落盘、全模块导入与 `sys.modules` 状态、工作目录配置校验建模板、全仓库分层与菜单同步、公开接口与文档对齐、基于真实模型样本的解析/打分/写故事/默写回归；建议按整套运行 |
 | `tests/live/`（`@pytest.mark.live`） | 在线测试，人工运行：不隔离外部调用，读取真实配置（仓库根或上级的 `geh_settings.json`，或环境变量 `DEEPSEEK_API_KEY`）访问模型服务，可能消耗额度；依赖已安装正式依赖，不接入默认离线测试与 CI。当前含 1 条 Key 校验冒烟（只查 `/models`，不消耗 token） |
 
 | 文件 | 覆盖内容 |
 | --- | --- |
-| `tests/unit/test_schema.py` / `test_render.py` / `test_select.py` / `test_rank.py` / `test_dictation_blanks.py` / `test_dictation_zh.py` | 纯函数与隔离后的流程：词条契约、渲染、选词、分数归一化到 1–10、跨文件汇总打分与写回、全局 shuffle 分组、默写横线长度与序号、中文翻译映射与替换 |
+| `tests/unit/test_schema.py` / `test_render.py` / `test_select.py` / `test_rank.py` / `test_dictation_blanks.py` / `test_dictation_zh.py` | 纯函数与隔离后的流程：词条契约、渲染、选词、分数归一化到 1–10、跨文件汇总打分与写回、全局 shuffle 分组、默写横线长度与序号、中文翻译按 (英文, 段落) 映射与逐处替换 |
 | `tests/unit/test_paths.py` / `test_io.py` / `test_store.py` | `unique_path` 多级冲突、`get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`find_json_files` 排序与缺失目录、`find_latest_md` 边界、工作目录沙箱与校验报错、`validate_workspace` 不要求 images 且拒绝被文件占位的 images、`prepare_workspace`（创建 `images`、`data`、`output/md`、`output/pdf`）、`item_json_path` 图片同名映射、`copy_images` 只复制图片并自动建目标目录、复制失败不留半截目录、目标已存在时合并覆盖、`save/load` 往返与畸形词条库、`load_library` 分组与坏文件跳过、`flatten_library` 汇总、目录级 `clear_scores` |
 | `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf` 同名文件；`md_dir_to_pdf` 批量转换、跳过已存在 PDF、缺少 md 目录返回空列表 |
 | `tests/unit/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段/类型报错、`base_url`/`model` 规范化、空值合并、向上查找、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
-| `tests/unit/test_cli.py` / `test_preflight.py` / `test_prompts.py` / `test_json_retry.py` | 输入归一化与篇数二次确认、依赖预检与失败退出、提示词按 key 覆盖与未知键、`ask_json_with_retry` 的追问重试/条数校验/耗尽（mock 模型） |
+| `tests/unit/test_cli.py` / `test_preflight.py` / `test_prompts.py` / `test_json_retry.py` | 输入归一化与篇数二次确认、依赖预检与失败退出、提示词按 key 覆盖与未知键、`ask_json_with_retry` 的追问重试/条数校验/en 对应校验/耗尽（mock 模型） |
 | `tests/integration/test_import_chain.py` | 四个业务包下所有模块加 `src.main_cli`、`src.main_web` 两个入口都能导入；导入后没把 `pdfpecker` 拖进来（懒加载未被破坏） |
 | `tests/integration/test_ocr_flow.py` / `test_dictation_flows.py` | 每张图片写同名 json、同名跳过不调模型、同名不同后缀加序号、单张失败不拖累其它、空图片目录不发请求；默写版与中文默写版落盘及 PDF 调用 |
 | `tests/integration/test_story_flow.py` | 写故事时汇总全部图片词条文件，高分取词与按分数概率抽词都跨文件 |
+| `tests/integration/test_model_chain.py`（样本在 `tests/fixtures/`，说明见 `tests/fixtures/README.md`） | 真实模型返回（OCR 拆词、打分、旧版去重翻译、故事、两类坏回复）驱动解析与重发追问、3 轮打分与整组失败保留原分、写故事与单篇失败兜底、默写与中文默写（12 处加粗按段落语境逐处翻译）；只替换 `ask_ai_notool`，其余走生产代码 |
 | `tests/integration/test_workspace_config.py` | 工作目录配置校验链路：无配置按失败类型决定是否自动生成模板、已有配置不被改动、模板写入失败提示 |
 | `tests/integration/test_workspace_setup.py` | 工作目录设置：已有 images 不再询问；没有 images 时询问来源目录并复制图片（保留原照片）；来源目录不存在或没有图片时重输；工作目录不存在时重输；images 被同名文件占位时提示重输；复制失败时 CLI 重问来源目录且不切换工作目录，Web 保持 busy 到复制结束、复制失败不改工作目录、成功才切换并应用配置 |
 | `tests/integration/test_menu.py` / `test_layers.py` | `main_cli` 菜单三处同步；依赖方向禁止反向依赖、`flows` 横向依赖必须在 `FLOWS_WHITELIST` 中（`--strict-layers` 仅为兼容旧命令保留） |

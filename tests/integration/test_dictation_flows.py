@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""默写版落盘链路：dictation 生成 _dictation.md、dictation_zh 去重翻译后落盘并转 PDF。"""
+"""默写版落盘链路：dictation 生成 _dictation.md、dictation_zh 按段落去重翻译后落盘并转 PDF。"""
 import asyncio
 import os
 from pathlib import Path
@@ -32,13 +32,13 @@ def test_dictation_raises_when_source_missing(tmp_path):
 def test_dictation_zh_deduplicates_phrases_and_writes_translated_md(
         monkeypatch, workspace, tmp_path):
     source = tmp_path / "story.md"
-    source.write_text(
-        "I **look forward to** the trip and **look forward to** it.", encoding="utf-8")
+    content = "I **look forward to** the trip and **look forward to** it."
+    source.write_text(content, encoding="utf-8")
     seen = []
 
-    async def fake_translate(phrases):
-        seen.append(list(phrases))
-        return {"look forward to": "期待"}
+    async def fake_translate(entries):
+        seen.append(list(entries))
+        return {entry: "期待" for entry in entries}
 
     def fake_md_to_pdf(md_path):
         return os.path.join(paths.pdf_dir(), Path(md_path).stem + ".pdf")
@@ -48,7 +48,8 @@ def test_dictation_zh_deduplicates_phrases_and_writes_translated_md(
 
     md_path, pdf_path = asyncio.run(dictation.dictation_zh(str(source)))
 
-    assert seen == [["look forward to"]]
+    # 同一段落里重复的短语只请求一次翻译
+    assert seen == [[("look forward to", content)]]
     assert Path(md_path) == Path(paths.md_dir()) / "story_dictation_zh.md"
     assert Path(pdf_path) == Path(paths.pdf_dir()) / "story_dictation_zh.pdf"
     assert Path(md_path).read_text(encoding="utf-8") == (
