@@ -107,6 +107,8 @@ def _apply_settings(settings: Settings) -> None:
 class WebUI:
     """一个浏览器页面的视图与交互；每个标签各建一份，流程统一由 start_flow 串行执行。"""
 
+    log: Any  # nicegui 的日志组件，在 _build_log 里赋值；先声明类型，供构建期回调引用
+
     def __init__(self) -> None:
         self._seen = 0  # 已经推送到本页面的日志序号
         self._tasks: set[asyncio.Task[None]] = set()
@@ -460,9 +462,14 @@ class WebUI:
         dialog = ui.dialog()
         with dialog, ui.card():
             ui.label(f"并发上限 {STORY_CONCURRENCY} 篇，{count} 篇会排队分批生成，并产生相应费用。")
+
+            def confirm() -> None:
+                dialog.close()
+                start()
+
             with ui.row():
                 ui.button("取消", on_click=dialog.close).props("flat")
-                ui.button("确定", on_click=lambda: (dialog.close(), start()))
+                ui.button("确定", on_click=confirm)
         dialog.open()
 
     def on_story(self) -> None:

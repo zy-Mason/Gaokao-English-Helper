@@ -11,7 +11,7 @@
 | [C1](#c1-单向依赖不得反向) | 依赖单向，不得反向 | 低层 import 高层、`flows` 私自横向依赖 | `tests/integration/test_layers.py` |
 | [C2](#c2-公开接口与下划线私有) | 下划线不对外暴露，`__all__` 齐全 | 模块缺 `__all__`、跨模块导入私有名、星号导入 | `tests/integration/test_public_api.py` |
 | [C3](#c3-文档与代码对齐) | 文档与代码对齐，每包一份 README | 文档引用不存在的路径/名称、模块没有归属说明、旧文档与新代码打架 | `tests/integration/test_docs.py` |
-| [C4](#c4-测试与覆盖率) | 测试分层，覆盖率守住基线 | 用例漏标 marker、默认测试联网、覆盖率跌破底线 | `pytest.ini` + `tests/conftest.py` + `.coveragerc` |
+| [C4](#c4-测试覆盖率与类型检查) | 测试分层，覆盖率与类型守住基线 | 用例漏标 marker、默认测试联网、覆盖率跌破底线、类型注解对不上 mypy | `pytest.ini` + `tests/conftest.py` + `.coveragerc` + `mypy.ini` |
 | [C5](#c5-提交前自检) | 改动一次到位 | 改完接口忘了改文档/`__all__` | 人工评审（见检查清单） |
 
 ## C1 单向依赖，不得反向
@@ -106,7 +106,7 @@ pytest tests/integration/test_docs.py
 
 报错会指出哪个文件、哪一行、哪个引用不存在（或者是哪个模块没被 README 提到）。
 
-## C4 测试与覆盖率
+## C4 测试、覆盖率与类型检查
 
 **测试分层**（`pytest.ini` + `tests/conftest.py` 强制）
 
@@ -122,6 +122,11 @@ pytest tests/integration/test_docs.py
 - **C4.4** 覆盖率按 `.coveragerc` 的口径统计：`source = src`，`omit` 掉 `dev/*`、`main_cli.py`、`main_web.py`、`infra/pdf.py`。理由见表下“豁免”。
 - **C4.5** 覆盖率是**棘轮**：`fail_under` 是底线，只能往上抬。当前实测 **79%**（781 语句、漏 164），底线设在 **78%**；把覆盖率提上去之后，请同步把 `fail_under` 调到新的实测值减一，别让底线长期滞后。
 - **C4.6** 覆盖率需在提交前本地执行 `pytest --cov`（CI 尚未接入）；跌破 `fail_under` 会直接失败，别只看 `pytest` 是否绿。
+- **C4.7** 静态类型检查由 mypy 守住：`python -m mypy`（配置在 `mypy.ini`，`files = src`，目标 Python 3.11）必须 **0 报错**，提交前本地执行。
+  - 新增或改动的函数要带完整参数与返回注解；`check_untyped_defs` 已开启，没写注解的函数体也会被检查。
+  - `# type: ignore[...]` 只允许用在确实要与第三方 SDK 联合类型拉开距离的地方，必须带错误码（如 `[call-overload]`、`[arg-type]`）并写清原因；能用具体类型解决的不许用 ignore 糊。
+  - `openai` / `nicegui` / `pdfpecker` 不随测试依赖安装，`mypy.ini` 对这三个模块设了 `ignore_missing_imports`；因此**装与不装运行时依赖两种环境都要零报错**（已实测四种组合：openai 装／不装 × nicegui、pdfpecker 装／不装）。不要为了过检查去改依赖清单。
+  - 现状：29 个源文件 0 报错，没有 `disallow_untyped_defs` 这类更严的开关；想加更严的检查请先在 C6 里提规则，再改配置。
 
 **当前基线**
 
@@ -147,6 +152,7 @@ pytest tests/integration/test_docs.py
 ```powershell
 pytest --cov                        # 离线测试 + 覆盖率，跌破 fail_under 直接失败
 pytest --cov --cov-report=term-missing   # 看哪些行没覆盖
+python -m mypy                     # 类型检查，输出 Success 才算过
 ```
 
 ## C5 提交前自检
@@ -155,12 +161,13 @@ pytest --cov --cov-report=term-missing   # 看哪些行没覆盖
 
 1. `pytest` 全绿（默认离线测试，不含 `live`）。
 2. `pytest --cov` 不低于 78%，且没有为凑数字写空壳用例。
-3. 新增/改名的公开名称已进 `__all__`，私有名称以下划线开头。
-4. 没引入反向依赖；若动了 `flows` 横向依赖，已登记 `FLOWS_WHITELIST` 并写理由。
-5. 改到的模块：docstring 一句话职责仍然准确；所属包 README 的模块表与要点已同步；`docs/DEVELOPER.md` 若涉及架构/契约/参数已同步。
-6. 新增文档已登记进 `docs/README.md` 导航表，`pytest tests/integration/test_docs.py` 通过。
-7. 提示词或数据字段有变动时，`core/schema.py`、`llm/prompts.py`、用户手册三处一致。
-8. 文件首行是 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文，注释讲“为什么”不复述代码；类型注解完整。
+3. `python -m mypy` 零报错；新加的 `# type: ignore` 都带错误码与原因，新函数没有漏注解。
+4. 新增/改名的公开名称已进 `__all__`，私有名称以下划线开头。
+5. 没引入反向依赖；若动了 `flows` 横向依赖，已登记 `FLOWS_WHITELIST` 并写理由。
+6. 改到的模块：docstring 一句话职责仍然准确；所属包 README 的模块表与要点已同步；`docs/DEVELOPER.md` 若涉及架构/契约/参数已同步。
+7. 新增文档已登记进 `docs/README.md` 导航表，`pytest tests/integration/test_docs.py` 通过。
+8. 提示词或数据字段有变动时，`core/schema.py`、`llm/prompts.py`、用户手册三处一致。
+9. 文件首行是 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文，注释讲“为什么”不复述代码。
 
 ## C6 规范自身的修改
 

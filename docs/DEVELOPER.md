@@ -94,7 +94,7 @@ class WordItem(TypedDict):
 
 ```powershell
 pip install -r src/requirements.txt
-pip install -r src/requirements-dev.txt   # 可选：跑自动化测试与覆盖率需要 pytest、pytest-cov
+pip install -r src/requirements-dev.txt   # 可选：跑测试、覆盖率与类型检查需要 pytest、pytest-cov、mypy
 $env:DEEPSEEK_API_KEY = "sk-xxxx"
 python -m src.main_cli      # 命令行入口
 python -m src.main_web      # 网页入口，浏览器会自动打开 http://127.0.0.1:8080
@@ -113,6 +113,7 @@ pytest -m integration                    # 只跑集成测试（等价 pytest te
 pytest tests/unit/test_config.py         # 单文件、单用例可单独运行
 pytest tests/live                        # 在线测试（需真实 API Key，人工按需运行）
 pytest --cov                             # 离线测试 + 覆盖率，跌破 .coveragerc 的 fail_under 会失败（口径见项目规范 C4）
+python -m mypy                            # 类型检查，配置在 mypy.ini，必须 0 报错（口径见项目规范 C4.7）
 ```
 
 测试按**依赖隔离度与用例间是否相互影响/依赖执行顺序**拆成 `tests/unit`、`tests/integration` 与 `tests/live` 三个目录。前两者不联网、不需要 Key；`tests/live` 会读取真实配置、访问模型服务（可能消耗额度），不写入 `pytest.ini` 的默认 `testpaths`，收集阶段也会在未显式指定时跳过，因此默认 `pytest`、`pytest tests` 都不会收集，必须显式指定 `pytest tests/live`（或该目录下的测试文件）才会执行。`tests/conftest.py` 注入 `openai` / `nicegui` 的 stub 并隔离全局状态（工作目录、提示词覆盖、环境变量），未装依赖也能跑离线测试；`pytest.ini` 注册 `unit` / `integration` / `live` 标记并开启 `--strict-markers`，收集时还会强制校验目录与标记一致（`live` 用例只能放 `tests/live` 且只标 `live`），新增用例漏标或放错目录直接报错。
@@ -137,7 +138,7 @@ pytest --cov                             # 离线测试 + 覆盖率，跌破 .co
 | `tests/integration/test_docs.py` | 文档与代码对齐契约：每个包有 README、模块 docstring 非空、每个模块被所属 README 提到、`docs/` 导航收录全部文档、相对链接与锚点可解析、反引号引用的路径与公开名真实存在 |
 | `tests/live/test_live_api.py` | 在线回归：用真实配置调用 `/models` 校验 Key 可用；缺 Key 或配置非法时直接失败并提示配置路径或环境变量 |
 
-注意离线测试（`unit` / `integration`）中的模型调用均被 mock/stub 替换；`tests/live/` 不做替换、需要人工运行，真实 OCR、打分、写故事、翻译链路回归仍可结合 `src/dev/` 手动查看输出。本地离线测试与覆盖率只需要安装 `src/requirements-dev.txt`（离线用例不联网，缺 `openai` / `nicegui` 时由 conftest 注入 stub）。
+注意离线测试（`unit` / `integration`）中的模型调用均被 mock/stub 替换；`tests/live/` 不做替换、需要人工运行，真实 OCR、打分、写故事、翻译链路回归仍可结合 `src/dev/` 手动查看输出。本地离线测试、覆盖率与类型检查只需要安装 `src/requirements-dev.txt`（离线用例不联网，缺 `openai` / `nicegui` 时由 conftest 注入 stub；mypy 对这三个第三方库设了 `ignore_missing_imports`）。
 
 ### 6.3 手动调试脚本（会真实调用模型）
 
@@ -177,7 +178,7 @@ pytest --cov                             # 离线测试 + 覆盖率，跌破 .co
 
 - 每个文件首行 `# Copyright (C) 2026 Mason 朱懿`。
 - docstring 用中文说明“做什么、返回什么”；注释解释“为什么”，不复述代码；每个模块都要有一句话职责 docstring。
-- 保留完整类型注解（`list[WordItem]`、`str | None` 等），`mypy` 友好。
+- 保留完整类型注解（`list[WordItem]`、`str | None` 等），`python -m mypy` 零报错（配置见 `mypy.ini`，规则见项目规范 C4.7）。
 - 文件读写只走 `infra.io` / `infra.paths`，业务层不直接 `open()`；所有路径必须先过沙箱校验。
 - 常量集中放在模块顶部、全大写，并注释其对性能或成本的影响。
 - 不要为了“顺手”打破依赖方向；确需 `flows` 横向依赖时，显式加入 `FLOWS_WHITELIST` 并说明理由。

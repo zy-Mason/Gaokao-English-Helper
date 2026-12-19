@@ -46,10 +46,12 @@ async def ask_ai_notool(messages: list[dict[str, Any]],
     """返回一个message,使用.content,.reasoning_content获得内容。记得在协程里面await
 
     messages 按普通 dict 构造，与 openai 的联合类型不完全对齐；reasoning_effort
-    允许 DeepSeek 侧的取值（如 "max"），故这两处按第三方实现放宽检查。
+    允许 DeepSeek 侧的取值（如 "max"），故这几处按第三方实现放宽检查。
     """
     client = _get_client()
-    response = await client.chat.completions.create(
+    # 装了 openai 时整调用会因参数与 SDK 联合类型不完全对齐而落到 call-overload；
+    # 没装时这一行 ignore 用不到，mypy.ini 已关掉 warn_unused_ignores 以兼容两种环境
+    response = await client.chat.completions.create(  # type: ignore[call-overload]
         model=_MODEL,
         messages=messages,  # type: ignore[arg-type]
         stream=False,
