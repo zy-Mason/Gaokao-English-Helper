@@ -130,7 +130,7 @@ pytest tests/integration/test_docs.py
 | `core` | 88 | 100% | 纯逻辑，全部覆盖 |
 | `infra`（不含 `pdf.py`） | 319 | 99% | 仅 `config.py` 少量错误分支未覆盖 |
 | `flows` | 306 | 59% | `json_retry` 100%、`dictation` 96%；`ocr` 51%、`rank` 34%、`story` 33% 的缺口主要是传输异常与失败分支 |
-| `llm` | 68 | 48% | `prompts` 100%；`client.py` 的请求构造只在 stub 下走到开头 |
+| `llm` | 68 | 49% | `prompts` 100%；`client.py` 的请求构造只在 stub 下走到开头 |
 | 合计（统计口径内） | 781 | 79% | 全仓口径（含入口与 `dev/`）是 52%，被 UI 回调与脚本拉低 |
 
 **豁免清单**（这些文件不进覆盖率分母，但豁免不等于可以不测）

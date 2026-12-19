@@ -112,13 +112,10 @@ def _top_level_names(path: Path) -> set[str]:
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             names.add(node.target.id)
         elif isinstance(node, ast.Import):
-            names.add((node.names[0].asname or node.names[0].name.split(".")[0])
-                      if len(node.names) == 1 else "")
             names.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             names.update(alias.asname or alias.name for alias in node.names
                          if alias.name != "*")
-    names.discard("")
     return names
 
 
