@@ -4,6 +4,8 @@ import os
 
 from .paths import ensure_in_workspace
 
+__all__ = ["md_to_pdf"]
+
 
 def md_to_pdf(md_path: str) -> str:
     """将 md 文件转换为 pdf，返回 pdf 路径；md 必须位于工作目录内。"""

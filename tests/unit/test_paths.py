@@ -6,6 +6,8 @@ import pytest
 
 from src.infra import io, paths
 
+pytestmark = pytest.mark.unit
+
 
 def test_unique_path_appends_suffix(tmp_path):
     existing = tmp_path / "a.txt"
@@ -43,3 +45,33 @@ def test_prepare_workspace_creates_data_and_output(workspace, tmp_path):
     assert paths.workspace_dir() == result
     assert os.path.isdir(os.path.join(result, "data"))
     assert os.path.isdir(os.path.join(result, "output"))
+
+
+def test_validate_workspace_rejects_missing_directory(tmp_path):
+    with pytest.raises(NotADirectoryError):
+        paths.validate_workspace(str(tmp_path / "missing"))
+
+
+def test_validate_workspace_requires_images_folder(tmp_path):
+    root = tmp_path / "ws"
+    root.mkdir()
+    with pytest.raises(FileNotFoundError):
+        paths.validate_workspace(str(root))
+
+
+def test_validate_workspace_does_not_change_global_workspace(tmp_path):
+    root = tmp_path / "valid"
+    (root / "images").mkdir(parents=True)
+    before = paths.workspace_dir()
+    assert paths.validate_workspace(str(root)) == os.path.abspath(str(root))
+    assert paths.workspace_dir() == before
+
+
+def test_is_in_workspace_true_before_workspace_configured(monkeypatch):
+    monkeypatch.setattr(paths, "_WORKSPACE", "")
+    assert paths.is_in_workspace("/tmp/anywhere.txt")
+
+
+def test_ensure_in_workspace_returns_absolute_path_for_inside_file(workspace):
+    target = os.path.join(workspace, "sub", "new.md")
+    assert paths.ensure_in_workspace(target, "md 路径") == os.path.abspath(target)

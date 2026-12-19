@@ -10,6 +10,8 @@ from ..infra.io import get_file_object
 
 from .schema import ITEMS_KEY, SCORE_KEY, WordItem, has_score
 
+__all__ = ["clear_scores", "load_items", "save_items"]
+
 
 def load_items(path: str) -> list[WordItem]:
     """读取指定词条库文件并返回词条列表；文件为空时视为还没有任何词条。

@@ -44,6 +44,8 @@ from .infra.pdf import md_to_pdf
 from .llm.client import configure as configure_client
 from .llm.prompts import configure_prompts
 
+__all__ = ["LOG_MAX_LINES", "WebUI", "index"]
+
 # 网页日志保留的行数，只影响页面显示，不影响控制台
 LOG_MAX_LINES = 2000
 # 网页日志：全局环形缓冲，每个页面按序号取自己还没显示过的行

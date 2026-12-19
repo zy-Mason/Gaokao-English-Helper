@@ -2,6 +2,11 @@
 """命令行输入的小工具：统一输入归一化和正整数校验，供菜单和完整流程共用。"""
 import unicodedata
 
+__all__ = [
+    "ask_positive_int", "ask_story_count", "ask_word_num", "ask_yes_no",
+    "normalize_digits",
+]
+
 
 def normalize_digits(text: str) -> str:
     """NFKC 归一化并去掉首尾空白：全角数字（９）、上标数字（²）都转成半角数字。"""

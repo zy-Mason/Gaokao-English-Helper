@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from src.infra import io
+from src.infra import io, paths
+
+pytestmark = pytest.mark.unit
 
 
 def test_find_latest_md_picks_newest_and_skips_dictation(workspace):
@@ -49,3 +51,16 @@ def test_find_images_keeps_whitelisted_suffix_only(tmp_path):
     assert found == {"a.jpg", "b.PNG"}
     with pytest.raises(NotADirectoryError):
         io.find_images(str(tmp_path / "missing"))
+
+
+def test_find_latest_md_ignores_non_md_files(workspace):
+    (Path(workspace) / "notes.txt").write_text("x", encoding="utf-8")
+    assert io.find_latest_md() is None
+    md = Path(workspace) / "story.md"
+    md.write_text("", encoding="utf-8")
+    assert io.find_latest_md() == str(md)
+
+
+def test_find_latest_md_returns_none_when_workspace_missing(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, "_WORKSPACE", str(tmp_path / "missing"))
+    assert io.find_latest_md() is None

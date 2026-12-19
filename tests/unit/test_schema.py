@@ -4,6 +4,8 @@ import pytest
 
 from src.core import schema
 
+pytestmark = pytest.mark.unit
+
 
 def test_new_item_starts_unscored():
     item = schema.new_item("apple", "苹果")

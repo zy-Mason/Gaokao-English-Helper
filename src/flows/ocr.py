@@ -16,6 +16,11 @@ from ..llm.prompts import get_prompt
 
 from .json_retry import ask_json_with_retry
 
+__all__ = [
+    "IMAGE_CONCURRENCY", "MAX_ATTEMPTS", "aijsoner", "dsocr",
+    "process_images", "recognize_dir", "recognize_images", "save_words",
+]
+
 # 同时处理的图片数，避免一次性发出过多请求
 IMAGE_CONCURRENCY = 50
 # 模型返回不合格时同一对话内追问的最大尝试次数（含首次）

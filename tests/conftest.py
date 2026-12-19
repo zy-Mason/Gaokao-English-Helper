@@ -1,6 +1,9 @@
 # Copyright (C) 2026 Mason 朱懿
 """pytest 全局夹具：注入缺失依赖的 stub、一次性导入业务模块，并隔离全局状态。
 
+测试按隔离度分为 tests/unit（单模块、外部依赖隔离）、tests/integration
+（跨模块协作、落盘链路与全仓库契约）与 tests/live（真实 API Key 与在线服务，
+不进默认 testpaths，只能显式运行）；收集时强制校验目录与标记一致。
 业务模块只在这里导入一次：pytest 加载本文件早于收集测试模块，因此
 「导入全部模块后 pdfpecker 未被加载」这类断言的结果是确定的。测试文件
 可以直接静态导入业务模块（拿到的是已缓存的模块对象）。
@@ -117,3 +120,67 @@ def _restore_prompts() -> Iterator[None]:
     from src.llm.prompts import configure_prompts
 
     configure_prompts({})
+
+
+REQUIRED_MARKERS = {"unit", "integration", "live"}
+
+
+def _live_dir() -> Path:
+    return (ROOT / "tests" / "live").resolve()
+
+
+def _live_requested(config: pytest.Config) -> bool:
+    """命令行是否显式指定了 tests/live 下的路径（目录或具体测试文件）。"""
+    live = _live_dir()
+    base = Path(config.invocation_params.dir)
+    for arg in config.args:
+        target = arg.split("::", 1)[0]
+        if not target:
+            continue
+        path = Path(target)
+        if not path.is_absolute():
+            path = base / path
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved == live or live in resolved.parents:
+            return True
+    return False
+
+
+def pytest_ignore_collect(collection_path: Path,
+                          config: pytest.Config) -> bool:
+    """未显式指定 tests/live 时跳过收集在线测试，避免 pytest tests 误触发真实调用。"""
+    live = _live_dir()
+    try:
+        resolved = collection_path.resolve()
+    except OSError:
+        return False
+    if resolved != live and live not in resolved.parents:
+        return False
+    return not _live_requested(config)
+
+
+def pytest_collection_modifyitems(config: pytest.Config,
+                                  items: list[pytest.Item]) -> None:
+    """收集后校验：每个用例必须位于 unit/integration/live 目录，且只带对应分类标记。"""
+    problems: list[str] = []
+    for item in items:
+        try:
+            relative = item.path.relative_to(ROOT / "tests")
+        except ValueError:
+            relative = None
+        first = relative.parts[0] if relative and relative.parts else None
+        location = first if first in REQUIRED_MARKERS else None
+        markers = {marker.name for marker in item.iter_markers()
+                   if marker.name in REQUIRED_MARKERS}
+        if location is None:
+            problems.append(
+                f"{item.nodeid}：不在 tests/unit、tests/integration 或 tests/live 下")
+        elif markers != {location}:
+            found = "、".join(sorted(markers)) or "无"
+            problems.append(f"{item.nodeid}：应标 {location}，实际标记：{found}")
+    if problems:
+        raise pytest.UsageError(
+            "测试目录与 unit/integration/live 标记不一致：\n" + "\n".join(problems))

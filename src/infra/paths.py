@@ -2,6 +2,12 @@
 """工作目录状态与目录布局：整个进程共用一个工作目录，images/data/output 都归到它下面。"""
 import os
 
+__all__ = [
+    "data_dir", "ensure_in_workspace", "images_dir", "is_in_workspace",
+    "json_dir", "output_dir", "prepare_workspace", "set_workspace",
+    "validate_workspace", "words_json_path", "workspace_dir",
+]
+
 # 工作目录：main 启动时交互设置，images/data/output 都归到它下面
 _WORKSPACE = ""
 

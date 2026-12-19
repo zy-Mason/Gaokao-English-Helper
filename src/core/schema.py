@@ -9,6 +9,11 @@
 import json
 from typing import Any, Final, Mapping, TypedDict, cast
 
+__all__ = [
+    "EN_KEY", "ITEMS_KEY", "SCORE_KEY", "ZH_KEY",
+    "WordItem", "has_score", "loads_object", "new_item",
+]
+
 # Final 让 mypy 推断出 Literal 类型，TypedDict 的 .get(KEY) 才合法
 ITEMS_KEY: Final = "items"
 EN_KEY: Final = "en"

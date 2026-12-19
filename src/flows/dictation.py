@@ -13,6 +13,11 @@ from ..llm.prompts import get_prompt
 
 from .json_retry import ask_json_with_retry
 
+__all__ = [
+    "BOLD_PATTERN", "MAX_ATTEMPTS", "MIN_UNDERLINE", "UNDERLINE_RATIO",
+    "add_blanks", "dictation", "dictation_zh",
+]
+
 # 加粗片段（**...**），非贪婪匹配，逐个加横线
 BOLD_PATTERN = re.compile(r"\*\*(.+?)\*\*")
 # 横线长度与加粗部分可见字符数（不计空白）的比例，0.5 时大致是半个词长

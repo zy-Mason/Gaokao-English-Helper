@@ -6,6 +6,8 @@ from typing import Any
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessage
 
+__all__ = ["ask_ai_notool", "configure", "image_to_base64"]
+
 # 与 infra/config.py 的初始值保持一致；入口加载配置后通过 configure 覆盖
 _API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 _BASE_URL = "https://api.deepseek.com/"

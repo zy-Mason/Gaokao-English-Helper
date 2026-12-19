@@ -4,6 +4,8 @@ import random
 
 from .schema import SCORE_KEY, WordItem
 
+__all__ = ["pick_by_score", "select_items"]
+
 
 def pick_by_score(items: list[WordItem], pool_num: int, pick_num: int) -> list[WordItem]:
     """按分数分配概率，从分数最高的 pool_num 个词条中抽取 pick_num 个。

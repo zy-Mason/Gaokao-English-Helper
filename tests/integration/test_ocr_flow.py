@@ -2,9 +2,13 @@
 """OCR 编排与落盘：空目录不发请求；save_words 读-追加-写不覆盖已有词条。"""
 import asyncio
 
+import pytest
+
 from src.core import schema, store
 from src.flows import ocr
 from src.infra import paths
+
+pytestmark = pytest.mark.integration
 
 
 def test_recognize_images_empty_dir_returns_none(workspace):

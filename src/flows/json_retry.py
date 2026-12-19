@@ -9,13 +9,15 @@ from typing import Any, Callable, TypeVar
 from ..core.schema import ITEMS_KEY, loads_object
 from ..llm.client import ask_ai_notool
 
+__all__ = ["ask_json_with_retry"]
+
 # parse 回调的返回类型：打分是 list[int]，翻译是 dict[str, str]
-R = TypeVar("R")
+_R = TypeVar("_R")
 
 
 async def ask_json_with_retry(messages: list[dict[str, Any]], expected: int | None, what: str,
                               fields: str, max_attempts: int,
-                              parse: Callable[[list[dict[str, Any]]], R]) -> R:
+                              parse: Callable[[list[dict[str, Any]]], _R]) -> _R:
     """调用模型取 JSON，结构或条数不符时把回答接回对话要求重发。
 
     用于 flows/rank.py、flows/dictation.py（条数固定）与 flows/ocr.py（条数不定），

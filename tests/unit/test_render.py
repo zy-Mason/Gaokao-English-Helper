@@ -1,6 +1,10 @@
 # Copyright (C) 2026 Mason 朱懿
 """渲染：词条列表拼成写故事用的 user 消息文本。"""
+import pytest
+
 from src.core import render, schema
+
+pytestmark = pytest.mark.unit
 
 
 def test_render_joins_en_zh_score():

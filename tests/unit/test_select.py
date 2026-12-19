@@ -1,6 +1,10 @@
 # Copyright (C) 2026 Mason 朱懿
 """选词：按分数取 Top N 与按分数概率抽样。"""
+import pytest
+
 from src.core import schema, select
+
+pytestmark = pytest.mark.unit
 
 
 def _scored_items():

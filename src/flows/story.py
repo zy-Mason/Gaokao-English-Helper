@@ -15,6 +15,8 @@ from ..llm.prompts import get_prompt
 
 from .rank import rank_words
 
+__all__ = ["STORY_CONCURRENCY", "draft_story", "make_stories", "story_to_pdf"]
+
 # 同时生成的故事数上限，太高容易触发接口限流；篇数超过它时 CLI / Web 入口会要求二次确认
 STORY_CONCURRENCY = 5
 

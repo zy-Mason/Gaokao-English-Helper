@@ -7,6 +7,11 @@
 """
 import importlib
 
+__all__ = [
+    "ENTRY_DEPENDENCIES", "ENTRY_LABELS", "check_dependencies",
+    "run_dependency_check",
+]
+
 # 各入口必需的第三方导入名；nicegui 只有网页入口用，命令行不强制检查
 ENTRY_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "cli": ("openai", "pdfpecker"),

@@ -12,6 +12,11 @@ from ..llm.prompts import get_prompt
 
 from .json_retry import ask_json_with_retry
 
+__all__ = [
+    "BATCH_SIZE", "MAX_ATTEMPTS", "MAX_CONCURRENCY", "ROUNDS",
+    "rank_json", "rank_words", "score_items",
+]
+
 # 每组词条数，一次问太多模型容易迷失
 BATCH_SIZE = 25
 # 重复打分轮数，每轮重新随机分组，最后取各轮平均分
@@ -125,6 +130,3 @@ async def rank_words() -> list[WordItem]:
         return []
     print(f"读取词条库：{jsonpath}")
     return await rank_json(jsonpath)
-
-
-__all__ = ["rank_json", "rank_words", "score_items"]

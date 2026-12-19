@@ -1,6 +1,8 @@
 # Copyright (C) 2026 Mason 朱懿
 """手动调试用的样例文本：一段真实的高考词汇笔记识别结果，word_jsoner 用它验证拆词。"""
 
+__all__ = ["SAMPLE_OCR_TEXT"]
+
 # dsocr 的典型输出，也是 aijsoner 的典型输入
 SAMPLE_OCR_TEXT = '''
 ▶ grassy adj 长满草的

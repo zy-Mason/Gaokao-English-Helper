@@ -6,6 +6,8 @@ from typing import TextIO, cast
 
 from .paths import workspace_dir
 
+__all__ = ["find_images", "find_latest_md", "get_file_object", "unique_path"]
+
 
 def get_file_object(file_path: str,
                     mode: str="a",

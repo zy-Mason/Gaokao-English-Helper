@@ -14,6 +14,15 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+__all__ = [
+    "API_KEY_ENV", "API_KEY_TIMEOUT", "CONFIG_FILENAME", "DEFAULT_BASE_URL",
+    "DEFAULT_MODEL", "PROMPT_KEYS", "TOP_LEVEL_KEYS",
+    "ConfigCheckResult", "ConfigError", "KeyCheckResult", "Settings",
+    "build_template", "check_api_key", "check_workspace_config",
+    "create_template", "discover_config", "guide_text", "load_config",
+    "resolve_settings",
+]
+
 CONFIG_FILENAME = "geh_settings.json"
 API_KEY_ENV = "DEEPSEEK_API_KEY"
 # 与 llm/client.py 的初始值保持一致

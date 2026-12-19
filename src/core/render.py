@@ -4,6 +4,8 @@ from typing import Any
 
 from .schema import EN_KEY, ITEMS_KEY, SCORE_KEY, ZH_KEY
 
+__all__ = ["render"]
+
 
 def render(json: dict[str, Any]) -> str:
     """把词条库对象渲染成“英文 中文 分数”逐行拼接的扁平文本。"""

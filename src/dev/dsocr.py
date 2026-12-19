@@ -6,6 +6,8 @@
 import asyncio
 from pathlib import Path
 
+__all__ = ["IMAGE"]
+
 # 相对导入要求本文件作为 src 包的子模块导入；被当脚本直接跑时 __package__ 为空
 if __package__ in {None, ""}:
     raise SystemExit("请在仓库根目录用模块方式启动：python -m src.dev.dsocr")

@@ -3,7 +3,11 @@
 import ast
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parent.parent / "src"
+import pytest
+
+SRC = Path(__file__).resolve().parents[2] / "src"
+
+pytestmark = pytest.mark.integration
 
 # 分层：数字越小越底层；llm 零内部依赖，与 infra 同属最底层的适配器
 LAYERS = {"infra": 0, "llm": 0, "core": 1, "flows": 2,
@@ -30,11 +34,11 @@ def _resolve_module(current: str, level: int, module: str | None) -> str:
 
 
 def _iter_modules() -> list[tuple[Path, str]]:
-    """遍历 src 下所有业务模块，排除脚本与人工调试目录。"""
+    """遍历 src 下所有业务模块，排除人工调试目录。"""
     found: list[tuple[Path, str]] = []
     for path in sorted(SRC.rglob("*.py")):
         rel = path.relative_to(SRC)
-        if rel.parts[0] in {"scripts", "dev", "__pycache__"}:
+        if rel.parts[0] in {"dev", "__pycache__"}:
             continue
         parts = rel.with_suffix("").parts
         if parts[-1] == "__init__":
