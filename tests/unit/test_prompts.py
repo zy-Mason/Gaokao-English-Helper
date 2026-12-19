@@ -42,3 +42,4 @@ def test_builtin_prompts_keep_layout_and_context_rules():
     assert "换行" in jsoner and "合并" in jsoner
     translator = get_prompt("translator")
     assert "context" in translator and "语境" in translator
+    assert "原样照抄" in translator

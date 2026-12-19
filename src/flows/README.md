@@ -20,7 +20,7 @@
 
 ### `json_retry.py`
 
-- `ask_json_with_retry(messages, expected, what, parse, max_attempts=..., expected_en=...)`：取 JSON → 校验 `items` 是列表、条数等于 `expected`（`expected=None` 时跳过条数校验，供 OCR 用）→ 给了 `expected_en` 时再逐项校验返回的 `en` 与输入一致（拆分、改写、重排即判不合格，比较时忽略首尾空白与大小写）→ 执行 `parse` 回调 → 不合格则把模型回答接回**同一对话**要求重发，最多 `max_attempts` 次；捕获 `ValueError` / `KeyError` / `AttributeError`。
+- `ask_json_with_retry(messages, expected, what, fields, max_attempts, parse, expected_en=None)`：取 JSON → 校验 `items` 是列表、条数等于 `expected`（`expected=None` 时跳过条数校验，供 OCR 用）→ 给了 `expected_en` 时再逐项校验返回的 `en` 与输入一致（拆分、改写、重排即判不合格，比较时忽略首尾空白与大小写）→ 执行 `parse` 回调 → 不合格则把模型回答接回**同一对话**要求重发，最多 `max_attempts` 次；捕获 `ValueError` / `KeyError` / `AttributeError`。
 - 打分、翻译与 OCR 词条整理共用这一套，各自只提供 `parse`。
 - **传输类异常不在这里捕获**，原样上抛给 SDK 已重试后的结果。
 - 它属于编排层的容错策略，因此放在 `flows` 而不是 `llm`——`llm` 不知道“什么算合格的业务 JSON”。
