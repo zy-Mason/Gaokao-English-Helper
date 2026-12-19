@@ -18,11 +18,13 @@ python -m src.dev.ai           # 也要在仓库根目录用 -m 方式跑
 | 脚本 | 用途 | 公开接口 |
 | --- | --- | --- |
 | `ai.py` | 验证模型连通性与 `ask_ai_notool` 的基本调用 | `__all__ = []`（入口是私有 `_main`） |
-| `dsocr.py` | 识别同目录 `test.jpg`，验证 OCR 链路 | `IMAGE` |
+| `dsocr.py` | 识别指定图片（命令行参数或 `DSOCR_IMAGE`），验证 OCR 链路 | `__all__ = []`（入口是私有 `_main`） |
 | `word_jsoner.py` | 用 `samples.SAMPLE_OCR_TEXT` 验证拆词 JSON 输出 | `__all__ = []`（入口是私有 `_main`） |
 | `samples.py` | `word_jsoner` 使用的样例笔记文本 | `SAMPLE_OCR_TEXT` |
 
-`test.jpg` 是 `dsocr.py` 的输入样例图，与脚本同目录。
+`dsocr.py` 的图片来自命令行第一个参数（`python -m src.dev.dsocr src/dev/test.jpg`），
+没有参数时读环境变量 `DSOCR_IMAGE`，两者都没有就提示用法并退出。`test.jpg` 是随仓库保留的样例图，
+与脚本同目录；取图逻辑由 `tests/unit/test_dev_dsocr.py` 覆盖。
 
 ## 约定
 
