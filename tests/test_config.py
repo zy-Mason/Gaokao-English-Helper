@@ -99,3 +99,25 @@ def test_create_template_reports_upper_config(tmp_path):
 def test_check_api_key_local_verdicts():
     assert config.check_api_key(config.DEFAULT_BASE_URL, "").kind == "missing"
     assert config.check_api_key(config.DEFAULT_BASE_URL, "sk-a b").kind == "invalid"
+
+
+def test_check_workspace_config_creates_template_when_no_config(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    result = config.check_workspace_config(str(ws))
+    assert not result.ok
+    assert result.created_template == os.path.join(str(ws), config.CONFIG_FILENAME)
+    assert os.path.isfile(result.created_template)
+
+
+def test_check_workspace_config_keeps_existing_config_untouched(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    cfg = ws / config.CONFIG_FILENAME
+    original = '{"api_key": ""}'
+    cfg.write_text(original, encoding="utf-8")
+    result = config.check_workspace_config(str(ws))
+    assert not result.ok
+    assert result.created_template is None
+    assert result.config_path == str(cfg)
+    assert cfg.read_text(encoding="utf-8") == original

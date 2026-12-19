@@ -180,9 +180,9 @@ python -m src.scripts.smoke              # 等价入口，保留旧命令兼容
 | 文件 | 覆盖内容 |
 | --- | --- |
 | `test_import_chain.py` | 四个业务包下所有模块加 `src.main_cli`、`src.main_web` 两个入口都能导入；导入后没把 `pdfpecker` 拖进来（懒加载未被破坏） |
-| `test_schema.py` / `test_render.py` / `test_dictation_blanks.py` / `test_select.py` / `test_preflight.py` / `test_prompts.py` | 纯函数行为：词条契约、渲染、加横线、选词、依赖预检、提示词按 key 独立覆盖 |
-| `test_paths.py` / `test_io.py` / `test_store.py` / `test_ocr_flow.py` | `unique_path`、工作目录沙箱、`find_latest_md`、`save/load` 往返、`clear_scores`、空图片目录不发请求 |
-| `test_config.py` | 模板字段、未知字段报错、空值合并、向上查找、Key 本地判定（不发起网络请求） |
+| `test_schema.py` / `test_render.py` / `test_dictation_blanks.py` / `test_select.py` / `test_preflight.py` / `test_prompts.py` | 纯函数行为：词条契约、渲染、加横线与默写版落盘、选词、依赖预检、提示词按 key 独立覆盖 |
+| `test_paths.py` / `test_io.py` / `test_store.py` / `test_ocr_flow.py` | `unique_path` 多级冲突、`get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、工作目录沙箱、`prepare_workspace` 自动建 `data/`/`output/`、`find_latest_md` 取最新/是否含默写版/空目录、`save/load` 往返、`clear_scores`、`save_words` 追加写入、空图片目录不发请求 |
+| `test_config.py` | 模板字段、未知字段报错、空值合并、向上查找、Key 本地判定（不发起网络请求）、无配置时自动生成模板与已有配置不被改动 |
 | `test_menu.py` | `main_cli` 菜单三处同步：`MENU` 编号、`CHOICES` 集合、`run_choice` 分支必须一致 |
 | `test_layers.py` | 依赖方向：禁止反向依赖，`flows` 横向依赖必须在 `FLOWS_WHITELIST` 中；违规直接失败（始终严格，`--strict-layers` 仅为兼容旧命令保留） |
 
