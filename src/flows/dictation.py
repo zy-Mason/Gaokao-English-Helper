@@ -11,7 +11,7 @@ from typing import Any
 
 from ..core.schema import EN_KEY, ZH_KEY
 from ..infra.io import get_file_object
-from ..infra.log import task_context
+from ..infra.log import task_context, ui_log
 from ..infra.paths import md_dir
 from ..infra.pdf import md_to_pdf
 from ..llm.prompts import get_prompt
@@ -75,9 +75,8 @@ def dictation(md_path: str) -> str:
     new_mdpath = os.path.join(md_dir(), f"{name}_dictation{ext}")
     with get_file_object(new_mdpath, "w") as datafile:
         datafile.write(add_blanks(text))
-    print(f"默写版 Markdown 已保存：{new_mdpath}")
-    _LOGGER.info("默写版 Markdown 已保存：%s（耗时 %.2f 秒）", new_mdpath,
-                 time.perf_counter() - started)
+    ui_log("默写版 Markdown 已保存：%s（耗时 %.2f 秒）", new_mdpath,
+           time.perf_counter() - started)
     return new_mdpath
 
 
@@ -166,9 +165,8 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
     # 所以按 (英文, 所在段落) 去重，把段落一起交给模型分辨，而不是只按英文去重
     entries = list(dict.fromkeys(occurrences))
 
-    print(f"共 {len(occurrences)} 个加粗片段（去重后 {len(entries)} 个），正在让模型翻译……")
-    _LOGGER.info("开始翻译默写片段：%s 共 %d 个片段（去重后 %d 个）",
-                 md_path, len(occurrences), len(entries))
+    ui_log("共 %d 个加粗片段（去重后 %d 个），正在让模型翻译……",
+           len(occurrences), len(entries))
     with task_context(f"翻译 {len(entries)} 条"):
         mapping = await _translate(entries)
 
@@ -176,14 +174,11 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
     new_mdpath = os.path.join(md_dir(), f"{name}_dictation_zh{ext}")
     with get_file_object(new_mdpath, "w") as datafile:
         datafile.write(_add_zh_blanks(text, mapping))
-    print(f"中文默写版 Markdown 已保存：{new_mdpath}")
-    _LOGGER.info("中文默写版 Markdown 已保存：%s", new_mdpath)
+    ui_log("中文默写版 Markdown 已保存：%s", new_mdpath)
 
     # md_to_pdf 是同步阻塞调用，放进线程避免卡住事件循环
     with task_context("PDF 1/1"):
         pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
-    print(f"中文默写版 PDF 已生成：{pdfpath}")
-    _LOGGER.info("中文默写版 PDF 已生成：%s", pdfpath)
     _LOGGER.info("中文默写版完成：片段 %d 条（去重后 %d 条），耗时 %.2f 秒",
                  len(occurrences), len(entries), time.perf_counter() - started)
     return new_mdpath, pdfpath

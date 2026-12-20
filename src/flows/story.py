@@ -11,7 +11,7 @@ from ..core.render import render
 from ..core.schema import EN_KEY, ITEMS_KEY, WordItem
 from ..core.select import select_items
 from ..infra.io import get_file_object, unique_path
-from ..infra.log import task_context
+from ..infra.log import task_context, ui_log
 from ..infra.paths import md_dir
 from ..infra.pdf import md_to_pdf
 from ..llm.client import ask_ai_notool
@@ -42,16 +42,15 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
         {"role": "system", "content": get_prompt("story_maker")},
         {"role": "user", "content": text},
     ]
-    print("正在让模型写故事……")
+    ui_log("正在让模型写故事……")
     answer = await ask_ai_notool(messages, reasoning_effort="max")
     # 文件名带时间戳和序号；同名时由 unique_path 追加序号，不覆盖旧故事
     mdpath = unique_path(
         os.path.join(md_dir(), f"story_{datetime.now():%Y%m%d_%H%M%S}{tag}.md"))
     with get_file_object(mdpath, "w") as datafile:
         datafile.write(answer.content or "")
-    print(f"Markdown 已保存：{mdpath}")
-    _LOGGER.info("Markdown 已保存：%s（耗时 %.2f 秒）", mdpath,
-                 time.perf_counter() - started)
+    ui_log("Markdown 已保存：%s（耗时 %.2f 秒）", mdpath,
+           time.perf_counter() - started)
     return mdpath
 
 
@@ -67,8 +66,7 @@ async def make_stories(word_num: int, pool_num: int | None = None,
     """
     items = await rank_library()
     if not items:
-        print("词条库里没有可用的词条，请先识别图片再生成故事")
-        _LOGGER.warning("词条库里没有可用的词条，请先识别图片再生成故事")
+        ui_log("词条库里没有可用的词条，请先识别图片再生成故事", level=logging.WARNING)
         return []
     count = max(1, count)
     started = time.perf_counter()
@@ -88,7 +86,8 @@ async def make_stories(word_num: int, pool_num: int | None = None,
             chosen = "、".join(str(item.get(EN_KEY, "")) for item in top_items[:20])
             _LOGGER.debug("选词完成：%d 个（%s%s）", len(top_items), chosen,
                           "…" if len(top_items) > 20 else "")
-            print(f"[{index}/{count}] 共 {len(items)} 个词条，{how}生成故事")
+            ui_log("[%d/%d] 共 %d 个词条，%s生成故事",
+                   index, count, len(items), how)
             async with semaphore:
                 # 多篇时用序号做文件名后缀，避免并发生成写同一个文件
                 tag = "" if count == 1 else f"_{index}"
@@ -100,10 +99,10 @@ async def make_stories(word_num: int, pool_num: int | None = None,
     failed = 0
     for index, result in enumerate(results, 1):
         if isinstance(result, BaseException):
-            print(f"[{index}/{count}] 故事生成失败：{result}")
             failed += 1
             with task_context(f"故事 {index}/{count}"):
-                _LOGGER.error("故事生成失败：%s", result, exc_info=result)
+                ui_log("[%d/%d] 故事生成失败：%s", index, count, result,
+                       level=logging.ERROR, exc_info=result)
         else:
             mdpaths.append(result)
     _LOGGER.info("故事生成完成：成功 %d/%d 篇，失败 %d 篇，耗时 %.2f 秒",
@@ -149,7 +148,5 @@ async def story_to_pdf(word_num: int, pool_num: int | None = None,
             pdfpaths.append(result)
     if first_error is not None:
         raise first_error
-    for pdfpath in pdfpaths:
-        print(f"PDF 已生成：{pdfpath}")
     _LOGGER.info("故事 PDF 转换完成：%d 篇，耗时 %.2f 秒", len(pdfpaths),
                  time.perf_counter() - started)

@@ -1,6 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
 """文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验。"""
-import logging
 import os
 import shutil
 import tempfile
@@ -8,14 +7,13 @@ import time
 from pathlib import Path
 from typing import TextIO, cast
 
+from .log import ui_log
 from .paths import md_dir, workspace_dir
 
 __all__ = [
     "copy_images", "find_images", "find_json_files", "find_latest_md",
     "get_file_object", "unique_path",
 ]
-
-_LOGGER = logging.getLogger(__name__)
 
 
 def get_file_object(file_path: str,
@@ -90,8 +88,8 @@ def copy_images(source_dir: str, dest_dir: str) -> list[str]:
     finally:
         if staging:
             shutil.rmtree(staging, ignore_errors=True)
-    _LOGGER.info("已复制 %d 张图片：%s → %s（耗时 %.2f 秒）", len(sources),
-                 source_dir, dest_abs, time.perf_counter() - started)
+    ui_log("已复制 %d 张图片：%s → %s（耗时 %.2f 秒）", len(sources),
+           source_dir, dest_abs, time.perf_counter() - started)
     return [os.path.join(dest_abs, os.path.basename(source)) for source in sources]
 
 

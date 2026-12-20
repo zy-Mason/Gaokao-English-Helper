@@ -33,7 +33,7 @@
 - `process_images(picpath)` 串成两步，得到 `score=None` 的新词条。
 - 每张图片写一个同名 json（`a.jpg` → `data/json/a.json`），识别完**立即落盘**；中间没有 `await`，单事件循环内不会被其他协程打断（改成多线程写入时必须自己加锁）。
 - 同名 json 已存在时直接跳过，不调模型；同一目录里主名相同、后缀不同的图片（`a.jpg` 与 `a.png`）按路径排序后一个接一个追加 `_2`、`_3`，保证一张图一个文件（私有 `_target_paths`）。
-- `recognize_dir(image_dir, out_dir)` 用信号量控并发、`gather(return_exceptions=True)` 收集结果，失败图片打印后跳过。
+- `recognize_dir(image_dir, out_dir)` 用信号量控并发、`gather(return_exceptions=True)` 收集结果，失败图片记录后跳过。
 - `recognize_images()` 是入口：词条库里仍没有任何词条时返回 `None`，否则返回词条库目录 `data/json`（全部跳过时已有词条可继续打分与写故事）。
 
 ### `rank.py`

@@ -1,15 +1,16 @@
 # Copyright (C) 2026 Mason 朱懿
 """统一日志配置：全局级别、环境变量控制与轮转文件落盘。
 
-业务模块统一用 ``logging.getLogger(__name__)`` 记录日志（logger 名称以 ``src.`` 开头），
-本模块由入口调用 ``configure_logging()`` 挂载控制台处理器，工作目录确定后再调用
+诊断日志统一用 ``logging.getLogger(__name__)`` 记录（logger 名称以 ``src.`` 开头），
+界面文案统一调用 ``ui_log()``（logger 名为 ``src.ui``）。本模块由入口调用
+``configure_logging()`` 挂载控制台处理器，工作目录确定后再调用
 ``attach_file_handler(workspace)`` 挂载文件处理器：
-- 控制台输出到 stderr（默认 WARNING，只在终端提示异常，不重复 CLI 原有的 stdout 界面输出）；
-- 日志写入 ``<workspace>/data/logs/geh.log`` 并按大小轮转；
+- 控制台：界面文案原样写到 stdout，诊断日志（默认 WARNING 及以上）写到 stderr；
+- 文件：日志写入 ``<workspace>/data/logs/geh.log`` 并按大小轮转；
 - 环境变量：
   - ``GEH_LOG_LEVEL``：全局级别（DEBUG/INFO/WARNING/ERROR/CRITICAL/OFF，默认 INFO，
-    兼容旧开关 ``DEBUG=true`` 视为 DEBUG）；
-  - ``DEBUG=true``：旧开关，把控制台默认级别变为 DEBUG；未显式设置 ``GEH_LOG_LEVEL``
+    兼容旧开关 ``DEBUG=true`` 视为 DEBUG），控制诊断日志及文件/网页的诊断输出；
+  - ``DEBUG=true``：旧开关，把诊断控制台默认级别变为 DEBUG；未显式设置 ``GEH_LOG_LEVEL``
     时全局级别也变为 DEBUG。
 """
 import logging
@@ -23,11 +24,13 @@ from contextvars import ContextVar
 from .paths import log_dir
 
 __all__ = [
-    "LOG_LEVEL_ENV", "attach_file_handler", "configure_logging",
-    "detach_file_handler", "make_formatter", "task_context",
+    "LOG_LEVEL_ENV", "UI_LOGGER_NAME", "attach_file_handler", "configure_logging",
+    "detach_file_handler", "make_formatter", "task_context", "ui_log",
 ]
 
 LOG_LEVEL_ENV = "GEH_LOG_LEVEL"
+# 界面文案专用 logger：固定 INFO 级别，不受 GEH_LOG_LEVEL 降噪影响
+UI_LOGGER_NAME = "src.ui"
 
 _FORMAT = "%(asctime)s %(levelname)-7s %(name)s%(task_prefix)s: %(message)s"
 _DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -49,6 +52,9 @@ _TRUTHY = {"1", "true", "yes", "on"}
 
 _TASK_CONTEXT: ContextVar[str] = ContextVar("geh_task_context", default="")
 _LOGGER = logging.getLogger(__name__)
+_UI_LOGGER = logging.getLogger(UI_LOGGER_NAME)
+# 界面文案像 print 一样始终生效：显式设为 INFO，避免继承全局级别后被降噪隐藏
+_UI_LOGGER.setLevel(logging.INFO)
 # 未配置时挂一个 NullHandler，标准库就不会把 WARNING 以上通过 lastResort 直接打给调用方
 logging.getLogger(_BASE_LOGGER).addHandler(logging.NullHandler())
 
@@ -65,7 +71,30 @@ class _TaskContextFilter(logging.Filter):
         return True
 
 
+class _UiFilter(logging.Filter):
+    """只放行界面文案（src.ui），供 stdout 处理器使用。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.name == UI_LOGGER_NAME
+
+
+class _NonUiFilter(logging.Filter):
+    """只放行诊断日志（非 src.ui），供 stderr 处理器使用。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.name != UI_LOGGER_NAME
+
+
+class _MessageFormatter(logging.Formatter):
+    """只输出消息正文：界面文案不带时间/级别前缀，也不附异常堆栈。"""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return record.getMessage()
+
+
 _TASK_FILTER = _TaskContextFilter()
+_UI_FILTER = _UiFilter()
+_NON_UI_FILTER = _NonUiFilter()
 
 
 class _TaskContextFormatter(logging.Formatter):
@@ -81,6 +110,12 @@ class _TaskContextFormatter(logging.Formatter):
 def make_formatter() -> logging.Formatter:
     """返回带时间、级别、logger 名与任务上下文前缀的统一格式化器。"""
     return _TaskContextFormatter(_FORMAT, _DATE_FORMAT)
+
+
+def ui_log(message: str, *args: object, level: int = logging.INFO,
+           exc_info: bool | BaseException = False) -> None:
+    """记录一条界面文案：CLI 原样输出到 stdout，Web 写入运行日志，文件保留完整格式。"""
+    _UI_LOGGER.log(level, message, *args, exc_info=exc_info)
 
 
 @contextmanager
@@ -133,15 +168,26 @@ def configure_logging() -> None:
     debug_compat = _env_flag("DEBUG")
     default_global = logging.DEBUG if debug_compat else logging.INFO
     global_level = _read_level(LOG_LEVEL_ENV, default_global, warnings)
-    # 控制台默认 WARNING，避免与 CLI 原有 print 文案重复刷屏；兼容旧 DEBUG=true 时保持 DEBUG
+    # 诊断控制台默认 WARNING，避免与界面文案重复刷屏；兼容旧 DEBUG=true 时保持 DEBUG
     console_level = logging.DEBUG if debug_compat else logging.WARNING
 
     base.setLevel(global_level)
     base.propagate = False
+    _UI_LOGGER.setLevel(logging.INFO)
 
+    # 界面文案：原样写 stdout（与旧 print 输出一致）
+    ui_console = logging.StreamHandler(sys.stdout)
+    ui_console.setLevel(logging.INFO)
+    ui_console.setFormatter(_MessageFormatter())
+    ui_console.addFilter(_UI_FILTER)
+    setattr(ui_console, "_geh_managed", True)
+    base.addHandler(ui_console)
+
+    # 诊断日志：带时间/级别/任务标识写 stderr
     console = logging.StreamHandler(sys.stderr)
     console.setLevel(console_level)
     console.setFormatter(make_formatter())
+    console.addFilter(_NON_UI_FILTER)
     console.addFilter(_TASK_FILTER)
     setattr(console, "_geh_managed", True)
     base.addHandler(console)

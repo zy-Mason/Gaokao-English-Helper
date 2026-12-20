@@ -55,7 +55,7 @@ def test_ask_workspace_copies_images_when_images_missing(workspace, tmp_path, mo
     assert (source / "unit1.jpg").exists()
 
 
-def test_ask_workspace_reprompts_invalid_source(workspace, tmp_path, monkeypatch, capsys):
+def test_ask_workspace_reprompts_invalid_source(workspace, tmp_path, monkeypatch, caplog):
     root = tmp_path / "ws"
     root.mkdir()
     empty = tmp_path / "empty"
@@ -68,26 +68,26 @@ def test_ask_workspace_reprompts_invalid_source(workspace, tmp_path, monkeypatch
 
     main_cli.ask_workspace()
 
-    out = capsys.readouterr().out
+    out = caplog.text
     assert "目录不存在" in out
     assert "该目录下没有图片" in out
     assert len(prompts) == 4
     assert (Path(paths.images_dir()) / "a.jpg").exists()
 
 
-def test_ask_workspace_reprompts_missing_workspace_dir(workspace, tmp_path, monkeypatch, capsys):
+def test_ask_workspace_reprompts_missing_workspace_dir(workspace, tmp_path, monkeypatch, caplog):
     root = tmp_path / "ws"
     (root / "images").mkdir(parents=True)
     prompts = _feed_inputs(monkeypatch, ["", str(tmp_path / "missing"), str(root)])
 
     assert main_cli.ask_workspace() == os.path.abspath(str(root))
-    out = capsys.readouterr().out
+    out = caplog.text
     assert "工作目录不能为空" in out
     assert "目录不存在" in out
     assert len(prompts) == 3
 
 
-def test_ask_workspace_rejects_images_file_and_reprompts(workspace, tmp_path, monkeypatch, capsys):
+def test_ask_workspace_rejects_images_file_and_reprompts(workspace, tmp_path, monkeypatch, caplog):
     bad = tmp_path / "bad"
     bad.mkdir()
     (bad / "images").write_text("x", encoding="utf-8")
@@ -96,12 +96,12 @@ def test_ask_workspace_rejects_images_file_and_reprompts(workspace, tmp_path, mo
     prompts = _feed_inputs(monkeypatch, [str(bad), str(good)])
 
     assert main_cli.ask_workspace() == os.path.abspath(str(good))
-    out = capsys.readouterr().out
+    out = caplog.text
     assert "images 不是文件夹" in out
     assert len(prompts) == 2
 
 
-def test_ask_workspace_reprompts_source_when_copy_fails(workspace, tmp_path, monkeypatch, capsys):
+def test_ask_workspace_reprompts_source_when_copy_fails(workspace, tmp_path, monkeypatch, caplog):
     root = tmp_path / "ws"
     root.mkdir()
     source = tmp_path / "photos"
@@ -120,7 +120,7 @@ def test_ask_workspace_reprompts_source_when_copy_fails(workspace, tmp_path, mon
     prompts = _feed_inputs(monkeypatch, [str(root), str(source), str(source)])
 
     assert main_cli.ask_workspace() == os.path.abspath(str(root))
-    out = capsys.readouterr().out
+    out = caplog.text
     assert "复制图片失败" in out
     assert len(prompts) == 3
     assert (Path(paths.images_dir()) / "a.jpg").exists()

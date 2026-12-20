@@ -8,6 +8,7 @@ import logging
 from typing import Any, Callable, TypeVar
 
 from ..core.schema import EN_KEY, ITEMS_KEY, loads_object
+from ..infra.log import ui_log
 from ..llm.client import ask_ai_notool
 
 __all__ = ["ask_json_with_retry"]
@@ -75,15 +76,14 @@ async def ask_json_with_retry(messages: list[dict[str, Any]], expected: int | No
             return result
         except (ValueError, KeyError, AttributeError) as exc:
             reason = str(exc)
-            _LOGGER.warning("%s返回不合格（第 %d/%d 次）：%s", what, attempt,
-                            max_attempts, reason)
             if content:
                 _LOGGER.debug("%s不合格回答摘要（第 %d 次）：%s", what, attempt,
                               content[:200].replace("\n", " "))
         if attempt >= max_attempts:
             _LOGGER.error("%s共尝试 %d 次仍不合格：%s", what, attempt, reason)
             raise ValueError(f"{what}共尝试 {attempt} 次仍不合格：{reason}")
-        print(f"  {what}返回不合格（{reason}），接上对话重发第 {attempt + 1}/{max_attempts} 次")
+        ui_log("  %s返回不合格（%s），接上对话重发第 %d/%d 次",
+               what, reason, attempt + 1, max_attempts, level=logging.WARNING)
         if content:
             messages.append({"role": "assistant", "content": content})
         if expected is None:

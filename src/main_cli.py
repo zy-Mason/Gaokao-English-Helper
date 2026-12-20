@@ -31,10 +31,10 @@ from .infra.cli import ask_positive_int, ask_story_count, ask_word_num, normaliz
 from .infra.config import (ConfigError, Settings, check_workspace_config,
                            create_template, guide_text)
 from .infra.io import copy_images, find_images, find_latest_md
-from .infra.log import attach_file_handler, configure_logging, task_context
-from .infra.paths import (ensure_in_workspace, images_dir, json_dir, md_dir,
-                          output_dir, pdf_dir, prepare_workspace,
-                          validate_workspace, workspace_dir)
+from .infra.log import attach_file_handler, configure_logging, task_context, ui_log
+from .infra.paths import (ensure_in_workspace, json_dir, md_dir, output_dir,
+                          pdf_dir, prepare_workspace, validate_workspace,
+                          workspace_dir)
 from .infra.pdf import md_dir_to_pdf, md_to_pdf
 from .llm.client import configure as configure_client
 from .llm.prompts import configure_prompts
@@ -82,14 +82,13 @@ def ask_md_path() -> str | None:
         try:
             return ensure_in_workspace(path, "md 路径")
         except ValueError as exc:
-            _LOGGER.warning("md 路径无效：%s", exc)
-            print(exc)
+            ui_log("%s", exc, level=logging.WARNING)
             return None
     if not default:
-        _LOGGER.warning("%s 下没有可用的 md，请先生成故事", workspace_dir())
-        print(f"{workspace_dir()} 下没有可用的 md，请先生成故事")
+        ui_log("%s 下没有可用的 md，请先生成故事", workspace_dir(),
+               level=logging.WARNING)
         return None
-    print(f"使用默认 md：{default}")
+    ui_log("使用默认 md：%s", default)
     return default
 
 
@@ -116,15 +115,14 @@ def create_config_template() -> None:
     try:
         template_path, upper = create_template(workspace_dir())
     except ConfigError as exc:
-        _LOGGER.warning("生成配置文件模板失败：%s", exc)
-        print(exc)
+        ui_log("%s", exc, level=logging.WARNING)
         return
-    print(f"配置文件模板已生成：{template_path}")
-    print("模板已填入 base_url 与 model；api_key 与各提示词为空字符串。")
+    ui_log("配置文件模板已生成：%s", template_path)
+    ui_log("模板已填入 base_url 与 model；api_key 与各提示词为空字符串。")
     if upper:
-        print(f"提示：上层已存在配置文件 {upper}；扫描从工作目录开始命中即停，"
-              f"之后优先生效的是新建模板：{template_path}")
-    print("修改配置文件后重启程序生效。")
+        ui_log("提示：上层已存在配置文件 %s；扫描从工作目录开始命中即停，"
+               "之后优先生效的是新建模板：%s", upper, template_path)
+    ui_log("修改配置文件后重启程序生效。")
 
 
 async def run_choice(choice: str) -> None:
@@ -153,23 +151,20 @@ async def run_choice(choice: str) -> None:
             new_mdpath = dictation(mdpath)
             # md_to_pdf 是同步阻塞调用，放进线程避免卡住事件循环
             with task_context("PDF 1/1"):
-                pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
-            print(f"PDF 已生成：{pdfpath}")
+                await asyncio.to_thread(md_to_pdf, new_mdpath)
     elif choice == "10":
         mdpath = ask_md_path()
         if mdpath:
-            # 翻译和转 PDF 都在 dictation_zh 里完成，成功后会打印两个路径
+            # 翻译和转 PDF 都在 dictation_zh 里完成，过程中会记录保存路径
             await dictation_zh(mdpath)
     elif choice == "11":
         # 批量转换是同步阻塞调用，放进线程避免卡住事件循环
         with task_context("批量转 PDF"):
             converted, skipped = await asyncio.to_thread(md_dir_to_pdf)
-        for pdfpath in converted:
-            print(f"PDF 已生成：{pdfpath}")
         for pdfpath in skipped:
-            print(f"PDF 已存在，跳过：{pdfpath}")
+            ui_log("PDF 已存在，跳过：%s", pdfpath)
         if not converted and not skipped:
-            print(f"{md_dir()} 下没有 md 文件")
+            ui_log("%s 下没有 md 文件", md_dir())
     elif choice == "12":
         create_config_template()
 
@@ -190,16 +185,13 @@ def _ask_image_source() -> str:
             "工作目录下没有 images 文件夹，请输入图片来源目录（其中的图片会复制进 images）："
         ).strip().strip('"')
         if not source:
-            _LOGGER.debug("图片来源目录输入为空，等待重新输入")
-            print("图片来源目录不能为空，请重新输入")
+            ui_log("图片来源目录不能为空，请重新输入")
             continue
         if not os.path.isdir(source):
-            _LOGGER.warning("图片来源目录不存在：%s", source)
-            print(f"目录不存在：{source}")
+            ui_log("目录不存在：%s", source, level=logging.WARNING)
             continue
         if not find_images(source):
-            _LOGGER.warning("图片来源目录下没有图片：%s", source)
-            print(f"该目录下没有图片：{source}")
+            ui_log("该目录下没有图片：%s", source, level=logging.WARNING)
             continue
         return os.path.abspath(source)
 
@@ -215,40 +207,33 @@ def ask_workspace() -> str:
         # 去掉首尾空白，兼容从资源管理器复制的带引号路径
         path = input("请输入工作目录：").strip().strip('"')
         if not path:
-            _LOGGER.debug("工作目录输入为空，等待重新输入")
-            print("工作目录不能为空，请重新输入")
+            ui_log("工作目录不能为空，请重新输入")
             continue
         try:
             root = validate_workspace(path)
         except NotADirectoryError as exc:
-            _LOGGER.warning("工作目录无效：%s", exc)
-            print(exc)
+            ui_log("%s", exc, level=logging.WARNING)
             continue
         source = ""
-        copied: list[str] = []
         if not os.path.isdir(os.path.join(root, "images")):
             while True:
                 source = _ask_image_source()
                 try:
                     # 先复制到 root/images，成功后再 prepare_workspace 切换全局工作目录
-                    copied = copy_images(source, os.path.join(root, "images"))
+                    copy_images(source, os.path.join(root, "images"))
                 except OSError as exc:
-                    _LOGGER.warning("复制图片失败：%s → %s：%s", source,
-                                    os.path.join(root, "images"), exc)
-                    print(f"复制图片失败：{exc}，请重新选择图片来源目录")
+                    ui_log("复制图片失败：%s，请重新选择图片来源目录", exc,
+                           level=logging.WARNING)
                     continue
                 break
         try:
             workspace = prepare_workspace(root)
         except OSError as exc:
-            _LOGGER.error("无法准备工作目录：%s：%s", root, exc, exc_info=True)
-            print(f"无法准备工作目录：{exc}")
+            ui_log("无法准备工作目录：%s", exc, level=logging.ERROR, exc_info=True)
             continue
-        if source:
-            print(f"已从 {source} 复制 {len(copied)} 张图片到：{images_dir()}")
-        print(f"工作目录：{workspace}")
-        print(f"词条库目录：{json_dir()}")
-        print(f"输出目录：{output_dir()}（md：{md_dir()}，pdf：{pdf_dir()}）")
+        ui_log("工作目录：%s", workspace)
+        ui_log("词条库目录：%s", json_dir())
+        ui_log("输出目录：%s（md：%s，pdf：%s）", output_dir(), md_dir(), pdf_dir())
         return workspace
 
 
@@ -263,24 +248,24 @@ async def interact() -> None:
     attach_file_handler(workspace)
     result = check_workspace_config(workspace)
     if not result.ok:
-        print(f"配置校验未通过：{result.error}")
-        print(guide_text(result))
+        ui_log("配置校验未通过：%s", result.error, level=logging.ERROR)
+        ui_log("%s", guide_text(result))
         raise SystemExit(1)
     if result.settings is None:
-        print("配置校验未通过：没有得到生效配置")
+        ui_log("配置校验未通过：没有得到生效配置", level=logging.ERROR)
         raise SystemExit(1)
     _apply_settings(result.settings)
     config_desc = result.settings.path or "未找到 geh_settings.json，使用内置配置与环境变量"
-    print(f"当前配置：{config_desc}")
+    ui_log("当前配置：%s", config_desc)
     _LOGGER.info("命令行入口就绪：工作目录=%s 配置=%s", workspace, config_desc)
     while True:
-        print(MENU)
+        ui_log("%s", MENU)
         choice = read_choice()
         if choice == "0":
-            print("已退出")
+            ui_log("已退出")
             return
         if choice not in CHOICES:
-            print("无效的选项，请重新输入")
+            ui_log("无效的选项，请重新输入")
             continue
         title = _menu_title(choice)
         started = time.perf_counter()
@@ -289,9 +274,7 @@ async def interact() -> None:
             try:
                 await run_choice(choice)
             except Exception as exc:  # 单个流程失败不退出，回到菜单重新选择
-                print(f"执行出错：{exc}")
-                _LOGGER.exception("菜单选项 %s（%s）执行失败，耗时 %.2f 秒",
-                                  choice, title, time.perf_counter() - started)
+                ui_log("执行出错：%s", exc, level=logging.ERROR, exc_info=True)
             else:
                 _LOGGER.info("菜单选项 %s（%s）执行完成，耗时 %.2f 秒",
                              choice, title, time.perf_counter() - started)

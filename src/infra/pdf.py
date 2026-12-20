@@ -5,6 +5,7 @@ import logging
 import os
 import time
 
+from .log import ui_log
 from .paths import ensure_in_workspace, md_dir, pdf_dir
 
 __all__ = ["WRITING_STYLE_SHEET", "md_dir_to_pdf", "md_to_pdf"]
@@ -91,8 +92,8 @@ def md_to_pdf(md_path: str, extra_style_sheet: str = "") -> str:
     except Exception:
         _LOGGER.error("PDF 转换失败：%s → %s", md_path, pdf_path, exc_info=True)
         raise
-    _LOGGER.info("PDF 已生成：%s（耗时 %.2f 秒）", pdf_path,
-                 time.perf_counter() - started)
+    ui_log("PDF 已生成：%s（耗时 %.2f 秒）", pdf_path,
+           time.perf_counter() - started)
     return pdf_path
 
 

@@ -14,7 +14,7 @@ from ..core.schema import (EN_KEY, TAG_KEY, ZH_KEY, WordItem, has_tag,
                            normalize_tag)
 from ..core.store import flatten_library, load_library, save_items
 from ..infra.io import get_file_object, unique_path
-from ..infra.log import task_context
+from ..infra.log import task_context, ui_log
 from ..infra.paths import json_dir, md_dir
 from ..infra.pdf import WRITING_STYLE_SHEET, md_to_pdf
 from ..llm.prompts import get_prompt
@@ -109,8 +109,7 @@ async def tag_library() -> list[WordItem]:
     directory = json_dir()
     groups = load_library(directory)
     if not groups:
-        print(f"{directory} 下没有词条文件，请先识别图片")
-        _LOGGER.warning("%s 下没有词条文件，请先识别图片", directory)
+        ui_log("%s 下没有词条文件，请先识别图片", directory, level=logging.WARNING)
         return []
     total_items = sum(len(items) for _, items in groups)
     plans: list[tuple[int, list[int], list[WordItem]]] = []
@@ -119,22 +118,18 @@ async def tag_library() -> list[WordItem]:
         if indices:
             plans.append((file_index, indices, [items[i] for i in indices]))
     if not plans:
-        print("所有词条都已打标签，无需重复请求模型")
-        _LOGGER.info("所有词条都已打标签，无需重复请求模型")
+        ui_log("所有词条都已打标签，无需重复请求模型")
         return flatten_library(groups)
     pending_total = sum(len(pending) for _, _, pending in plans)
-    print(f"待打标签词条 {pending_total} 个（来自 {len(plans)} 个文件），"
-          f"{total_items - pending_total} 个已有标签跳过")
-    _LOGGER.info("待打标签词条 %d 个（来自 %d 个文件），%d 个已有标签跳过",
-                 pending_total, len(plans), total_items - pending_total)
+    ui_log("待打标签词条 %d 个（来自 %d 个文件），%d 个已有标签跳过",
+           pending_total, len(plans), total_items - pending_total)
     semaphore = asyncio.Semaphore(PICK_CONCURRENCY)
 
     async def run(file_index: int, pending: list[WordItem]) -> list[str]:
         page = os.path.basename(groups[file_index][0])
         with task_context(f"标签 {page}"):
             async with semaphore:
-                print(f"正在为 {page} 的 {len(pending)} 个词条打标签……")
-                _LOGGER.debug("开始请求标签：%s（%d 个词条）", page, len(pending))
+                ui_log("正在为 %s 的 %d 个词条打标签……", page, len(pending))
                 return await tag_page(pending)
 
     results = await asyncio.gather(
@@ -145,26 +140,23 @@ async def tag_library() -> list[WordItem]:
     for (file_index, indices, pending), result in zip(plans, results):
         path, items = groups[file_index]
         if isinstance(result, BaseException):
-            print(f"标签请求失败，跳过：{path}：{result}")
-            failed_pages += 1
             with task_context(f"标签 {os.path.basename(path)}"):
-                _LOGGER.error("标签请求失败，跳过（%d 个词条）：%s",
-                              len(pending), result, exc_info=result)
+                ui_log("标签请求失败，跳过：%s：%s", path, result,
+                       level=logging.ERROR, exc_info=result)
+            failed_pages += 1
             continue
         if len(result) != len(indices):
             reason = f"返回 {len(result)} 个标签，与待打标签的 {len(indices)} 个词条不一致"
-            print(f"标签请求失败，跳过：{path}：{reason}")
-            failed_pages += 1
             with task_context(f"标签 {os.path.basename(path)}"):
-                _LOGGER.error("标签请求失败，跳过（%d 个词条）：%s",
-                              len(pending), reason)
+                ui_log("标签请求失败，跳过：%s：%s", path, reason,
+                       level=logging.ERROR)
+            failed_pages += 1
             continue
         for item_index, tag in zip(indices, result):
             items[item_index][TAG_KEY] = tag
         save_items(items, path)
         tagged += len(result)
-        print(f"标签已写回：{path}")
-        _LOGGER.info("标签已写回：%s（%d 条）", path, len(result))
+        ui_log("标签已写回：%s（%d 条）", path, len(result))
     _LOGGER.info("标签流程完成：成功 %d/%d 页，写回 %d 条，失败 %d 页，耗时 %.2f 秒",
                  len(plans) - failed_pages, len(plans), tagged, failed_pages,
                  time.perf_counter() - started)
@@ -233,18 +225,16 @@ async def writing_to_pdf() -> tuple[str, str] | None:
         return None
     text = build_markdown(items)
     if not text:
-        print("没有可整理的写作表达（practical / continuation / both 均为空），未生成 md")
-        _LOGGER.warning("没有可整理的写作表达：%s", json_dir())
+        ui_log("没有可整理的写作表达（practical / continuation / both 均为空），未生成 md",
+               level=logging.WARNING)
         return None
     mdpath = unique_path(
         os.path.join(md_dir(), f"writing_{datetime.now():%Y%m%d_%H%M%S}.md"))
     with get_file_object(mdpath, "w") as datafile:
         datafile.write(text)
-    print(f"写作表达整理 Markdown 已保存：{mdpath}")
-    _LOGGER.info("写作表达整理 Markdown 已保存：%s", mdpath)
+    ui_log("写作表达整理 Markdown 已保存：%s", mdpath)
     # md_to_pdf 是同步阻塞调用，放进线程避免卡住事件循环
     pdfpath = await asyncio.to_thread(md_to_pdf, mdpath, WRITING_STYLE_SHEET)
-    print(f"PDF 已生成：{pdfpath}")
     _LOGGER.info("写作表达整理完成：%s → %s（耗时 %.2f 秒）",
                  mdpath, pdfpath, time.perf_counter() - started)
     return mdpath, pdfpath

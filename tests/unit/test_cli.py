@@ -25,11 +25,11 @@ def test_normalize_digits_converts_fullwidth_and_superscript():
     assert cli.normalize_digits("²") == "2"
 
 
-def test_ask_positive_int_reprompts_until_positive_integer(monkeypatch, capsys):
+def test_ask_positive_int_reprompts_until_positive_integer(monkeypatch, caplog):
     prompts = _feed_inputs(monkeypatch, ["abc", "0", "３"])
     assert cli.ask_positive_int("数量：") == 3
     assert len(prompts) == 3
-    assert capsys.readouterr().out.count("请输入一个正整数") == 2
+    assert caplog.text.count("请输入一个正整数") == 2
 
 
 def test_ask_word_num_reads_positive_integer(monkeypatch):
@@ -51,20 +51,19 @@ def test_ask_yes_no_only_accepts_yes_forms(monkeypatch, answer, expected):
     assert cli.ask_yes_no("继续吗？") is expected
 
 
-def test_ask_story_count_under_limit_skips_confirmation(monkeypatch, capsys):
+def test_ask_story_count_under_limit_skips_confirmation(monkeypatch, caplog):
     prompts = _feed_inputs(monkeypatch, ["2"])
     assert cli.ask_story_count(2) == 2
     assert prompts == ["请输入要并发生成的故事数量 n："]
-    assert "并发上限" not in capsys.readouterr().out
+    assert "并发上限" not in caplog.text
 
 
-def test_ask_story_count_over_limit_accepts_confirmation(monkeypatch, capsys):
+def test_ask_story_count_over_limit_accepts_confirmation(monkeypatch, caplog):
     prompts = _feed_inputs(monkeypatch, ["6", "y"])
     assert cli.ask_story_count(5) == 6
     assert len(prompts) == 2
     assert "确定继续吗？" in prompts[1]
-    out = capsys.readouterr().out
-    assert "并发上限 5 篇，6 篇会排队分批生成，并产生相应费用" in out
+    assert "并发上限 5 篇，6 篇会排队分批生成，并产生相应费用" in caplog.text
 
 
 def test_ask_story_count_over_limit_rejected_reprompts(monkeypatch):

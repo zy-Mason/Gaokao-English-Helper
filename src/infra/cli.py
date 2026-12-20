@@ -2,6 +2,8 @@
 """命令行输入的小工具：统一输入归一化和正整数校验，供菜单和完整流程共用。"""
 import unicodedata
 
+from .log import ui_log
+
 __all__ = [
     "ask_positive_int", "ask_story_count", "ask_word_num", "ask_yes_no",
     "normalize_digits",
@@ -19,7 +21,7 @@ def ask_positive_int(prompt: str) -> int:
         text = normalize_digits(input(prompt))
         if text.isdigit() and int(text) > 0:
             return int(text)
-        print("请输入一个正整数")
+        ui_log("请输入一个正整数")
 
 
 def ask_word_num() -> int:
@@ -44,6 +46,6 @@ def ask_story_count(limit: int) -> int:
         count = ask_positive_int("请输入要并发生成的故事数量 n：")
         if count <= limit:
             return count
-        print(f"并发上限 {limit} 篇，{count} 篇会排队分批生成，并产生相应费用")
+        ui_log("并发上限 %d 篇，%d 篇会排队分批生成，并产生相应费用", limit, count)
         if ask_yes_no("确定继续吗？"):
             return count

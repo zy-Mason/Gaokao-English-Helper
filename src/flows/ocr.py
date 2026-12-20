@@ -13,7 +13,7 @@ from typing import Any
 from ..core.schema import EN_KEY, ZH_KEY, WordItem, new_item
 from ..core.store import load_library, save_items
 from ..infra.io import find_images
-from ..infra.log import task_context
+from ..infra.log import task_context, ui_log
 from ..infra.paths import images_dir, item_json_path, json_dir
 from ..llm.client import ask_ai_notool, image_to_base64
 from ..llm.prompts import get_prompt
@@ -76,16 +76,15 @@ async def aijsoner(text: str) -> list[WordItem]:
 async def process_images(picpath: str) -> list[WordItem]:
     """识别一张图片并返回新词条（WordItem 列表，见 core/schema.py）"""
     started = time.perf_counter()
-    _LOGGER.debug("开始识别图片：%s", picpath)
-    print(f"开始识别图片：{picpath}")
+    ui_log("开始识别图片：%s", picpath)
     raw_word: str = await dsocr(picpath)
     _LOGGER.debug("图片 OCR 完成：%s（%d 字）", picpath, len(raw_word))
-    print(f"开始转为json：{picpath}")
+    ui_log("开始转为json：%s", picpath)
     # 新词条先标记为未打分（score 为 None），交给 flows.rank 统一打分，保持词条结构一致
     json_words: list[WordItem] = await aijsoner(raw_word)
     _LOGGER.debug("图片词条整理完成：%s（%d 条，耗时 %.2f 秒）", picpath,
                   len(json_words), time.perf_counter() - started)
-    print(f"{picpath} 识别出 {len(json_words)} 条词条")
+    ui_log("%s 识别出 %d 条词条", picpath, len(json_words))
     return json_words
 
 
@@ -128,19 +127,18 @@ async def recognize_dir(image_dir: str, out_dir: str) -> int:
         with task_context(f"识别 {index}/{total}"):
             # 一张图一个 json：已经识别过就直接跳过，既不覆盖也不重复付费
             if os.path.isfile(jsonpath):
-                print(f"[{index}/{total}] 已存在词条文件，跳过：{picpath} → {jsonpath}")
-                _LOGGER.debug("已存在词条文件，跳过：%s → %s", picpath, jsonpath)
+                ui_log("[%d/%d] 已存在词条文件，跳过：%s → %s",
+                       index, total, picpath, jsonpath)
                 return 0
             async with semaphore:
-                print(f"[{index}/{total}] 正在识别图片：{picpath}")
-                _LOGGER.debug("开始识别图片：%s", picpath)
+                ui_log("[%d/%d] 正在识别图片：%s", index, total, picpath)
                 json_words = await process_images(picpath)
             if not json_words:
                 return 0
             # 识别完一张立即落盘到自己的 json；同步阻塞写入不会被其它协程打断，无需加锁
             save_items(json_words, jsonpath)
-            print(f"[{index}/{total}] 已写入 {len(json_words)} 条词条：{jsonpath}")
-            _LOGGER.debug("已写入 %d 条词条：%s", len(json_words), jsonpath)
+            ui_log("[%d/%d] 已写入 %d 条词条：%s",
+                   index, total, len(json_words), jsonpath)
             return len(json_words)
 
     # 多张图片并发识别，识别完一张立即落盘；失败的图片跳过，不拖累其它图片
@@ -151,11 +149,11 @@ async def recognize_dir(image_dir: str, out_dir: str) -> int:
     failed = 0
     for (index, picpath), result in zip(enumerate(piclist, 1), results):
         if isinstance(result, BaseException):
-            print(f"[{index}/{total}] 图片识别失败，跳过：{picpath}：{result}")
-            failed += 1
             with task_context(f"识别 {index}/{total}"):
-                _LOGGER.error("图片识别失败，跳过：%s：%s", picpath, result,
-                              exc_info=result)
+                ui_log("[%d/%d] 图片识别失败，跳过：%s：%s",
+                       index, total, picpath, result,
+                       level=logging.ERROR, exc_info=result)
+            failed += 1
         else:
             saved += result
     _LOGGER.info("图片识别完成：目录=%s 共 %d 张，写入 %d 条词条，失败 %d 张，耗时 %.2f 秒",
@@ -172,24 +170,20 @@ async def recognize_images() -> str | None:
     """
     image_dir = images_dir()
     out_dir = json_dir()
-    print(f"识别图片目录：{image_dir} → {out_dir}（每张图片一个同名 json）")
-    _LOGGER.info("识别图片目录：%s → %s", image_dir, out_dir)
+    ui_log("识别图片目录：%s → %s（每张图片一个同名 json）", image_dir, out_dir)
     try:
         saved = await recognize_dir(image_dir, out_dir)
     except NotADirectoryError:
-        print(f"images 目录不存在：{image_dir}")
-        _LOGGER.warning("images 目录不存在：%s", image_dir)
+        ui_log("images 目录不存在：%s", image_dir, level=logging.WARNING)
         return None
     total_items = sum(len(items) for _, items in load_library(out_dir))
     if not total_items:
-        print("没有识别出任何词条（images 为空或识别失败），未写入 json")
-        _LOGGER.warning("没有识别出任何词条（images 为空或识别失败）：%s", out_dir)
+        ui_log("没有识别出任何词条（images 为空或识别失败），未写入 json",
+               level=logging.WARNING)
         return None
     if saved:
-        print(f"本次共 {saved} 条词条已写入：{out_dir}")
-        _LOGGER.info("本次共 %d 条词条已写入：%s", saved, out_dir)
+        ui_log("本次共 %d 条词条已写入：%s", saved, out_dir)
     else:
-        print(f"没有新增词条（图片都已识别过），词条库仍有 {total_items} 条：{out_dir}")
-        _LOGGER.info("没有新增词条（图片都已识别过），词条库仍有 %d 条：%s",
-                     total_items, out_dir)
+        ui_log("没有新增词条（图片都已识别过），词条库仍有 %d 条：%s",
+               total_items, out_dir)
     return out_dir

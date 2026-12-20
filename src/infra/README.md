@@ -15,7 +15,7 @@
 | 模块 | 职责（与模块 docstring 同源） | 公开接口 |
 | --- | --- | --- |
 | `paths.py` | 工作目录状态与目录布局：整个进程共用一个工作目录，`images`/`data`/`output` 都归到它下面，md 与 pdf 分置 `output` 子目录 | `workspace_dir`、`images_dir`、`data_dir`、`json_dir`、`log_dir`、`item_json_path`、`output_dir`、`md_dir`、`pdf_dir`、`validate_workspace`、`set_workspace`、`prepare_workspace`、`is_in_workspace`、`ensure_in_workspace` |
-| `log.py` | 统一日志配置：全局级别、环境变量控制与轮转文件落盘 | `LOG_LEVEL_ENV`、`configure_logging`、`attach_file_handler`、`detach_file_handler`、`make_formatter`、`task_context` |
+| `log.py` | 统一日志配置：全局级别、环境变量控制与轮转文件落盘；界面文案统一由 `ui_log` 输出，CLI 原样写 stdout、诊断日志写 stderr | `LOG_LEVEL_ENV`、`UI_LOGGER_NAME`、`configure_logging`、`attach_file_handler`、`detach_file_handler`、`make_formatter`、`task_context`、`ui_log` |
 | `io.py` | 文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验 | `get_file_object`、`find_images`、`copy_images`、`find_json_files`、`find_latest_md`、`unique_path` |
 | `pdf.py` | md → pdf 转换：md 统一来自 `output/md`、pdf 统一写到 `output/pdf`；`pdfpecker` 在函数内导入，不做 PDF 的流程不必拖入这个重量级依赖 | `WRITING_STYLE_SHEET`、`md_dir_to_pdf`、`md_to_pdf` |
 | `cli.py` | 命令行输入的小工具：统一输入归一化和正整数校验，供菜单和完整流程共用 | `normalize_digits`、`ask_positive_int`、`ask_yes_no`、`ask_word_num`、`ask_story_count` |
@@ -51,11 +51,13 @@
 
 ### `log.py`
 
-- 业务模块统一用 `logging.getLogger(__name__)` 记录日志（logger 名称形如 `src.infra.paths`、`src.flows.ocr`、`src.llm.client`），本模块只负责统一配置，不包装各模块的 logger。
-- 入口在 `__main__` 中调用 `configure_logging()`：按 `GEH_LOG_LEVEL` 设置全局级别，把控制台处理器挂到 stderr（默认 WARNING，不改变也不重复 CLI 原有 stdout 界面输出）；`DEBUG=true` 时控制台默认级别为 DEBUG、未显式设置 `GEH_LOG_LEVEL` 时全局级别为 DEBUG。
+- 业务模块统一用 `logging.getLogger(__name__)` 记录诊断日志（logger 名称形如 `src.infra.paths`、`src.flows.ocr`、`src.llm.client`），本模块只负责统一配置，不包装各模块的 logger。
+- 界面文案统一调用 `ui_log(message, *args, level=logging.INFO, exc_info=False)`，记录到固定的 `UI_LOGGER_NAME`（`src.ui`）logger，其级别固定为 `INFO`、不受 `GEH_LOG_LEVEL` 降噪影响；错误分支可传 `level=logging.ERROR` 与 `exc_info=True`。
+- 入口在 `__main__` 中调用 `configure_logging()`：按 `GEH_LOG_LEVEL` 设置全局级别，并挂两个控制台处理器——stdout 处理器只放行 `src.ui` 记录、固定 `INFO`、只输出正文（`%(message)s`），让 CLI 界面文案保持原样；stderr 处理器放行其余诊断日志、默认 `WARNING`、输出完整格式。`DEBUG=true` 时 stderr 控制台默认级别为 DEBUG、未显式设置 `GEH_LOG_LEVEL` 时全局级别为 DEBUG。
 - 工作目录确定后调用 `attach_file_handler(workspace)`，把日志写到 `<workspace>/data/logs/geh.log` 并按 1MB × 3 份轮转；切换工作目录时会关闭旧文件并改写到新目录；新日志文件创建失败时关闭并移除旧文件 handler，降级为仅控制台输出并记 WARNING。`detach_file_handler()` 供测试或关闭文件日志使用。
 - 环境变量：`GEH_LOG_LEVEL`（全局级别，默认 INFO；未显式设置时兼容 `DEBUG=true` 视为 DEBUG）；取值支持 DEBUG/INFO/WARNING/ERROR/CRITICAL/OFF 或数字；非法值忽略并记 WARNING。`DEBUG=true`（真值 `1/true/yes/on`）仅改变默认级别，不覆盖显式级别；`llm/client.py` 仅在 `DEBUG` 精确为 `true` 时额外记录推理内容摘要（截断 4000 字符），且该记录需 LLM 日志达到 DEBUG 才会输出。
 - `task_context(name)` 在协程/线程上下文里绑定任务标识（如 `识别 1/3`、`打分 第1轮 1/2组`、`故事 1/2`），日志行显示为 `logger [任务名]: 消息`，并发任务互不串号。`make_formatter()` 返回带时间、级别、logger 名与任务前缀的统一格式化器，Web 端自定义 handler 复用它。
+- Web 端只消费日志：`main_web.py` 的 `_WebLogHandler` 固定 DEBUG 级别，`src.ui` 记录只显示正文（带异常时附堆栈），其余诊断日志用 `make_formatter()` 的完整格式，写入页面「运行日志」；不再接管 `sys.stdout`，也不再做界面文案与日志的去重。
 
 ### `cli.py`
 
@@ -94,5 +96,5 @@
 | `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf`、附加样式表追加、`writing_` 前缀自动套用写作样式、`md_dir_to_pdf` 批量转换与跳过已存在 PDF |
 | `tests/unit/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段报错、空值合并、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
 | `tests/unit/test_cli.py` | 输入归一化与篇数二次确认 |
-| `tests/unit/test_log.py` | 全局级别与环境变量、轮转备份、切换工作目录、挂盘失败降级、任务上下文与 PDF 上下文、Web 日志过滤/去重与模型客户端日志 |
+| `tests/unit/test_log.py` | 全局级别与环境变量、轮转备份、切换工作目录、挂盘失败降级、任务上下文与 PDF 上下文、界面文案走 stdout / 诊断日志走 stderr 分流、Web 日志格式与模型客户端日志 |
 | `tests/unit/test_preflight.py` | 依赖预检与失败退出 |

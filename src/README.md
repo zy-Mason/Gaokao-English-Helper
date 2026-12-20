@@ -36,11 +36,11 @@ python -m src.dev.ai        # 手动调试脚本
 | `MENU` / `CHOICES` | 菜单文案与合法编号（按词条库 / 写故事 / 默写与 PDF / 配置分区；含选项 4 整理写作表达、选项 5 清除标签、选项 12 生成配置模板），**两处必须同步**；新增选项两处都要改 |
 | `read_choice` | NFKC 归一化输入（全角 `９` → `9`） |
 | `ask_md_path` | 询问 md 路径，回车则用 `find_latest_md()` 的默认值，并做工作目录沙箱校验 |
-| `create_config_template` | 选项 12：调用 `infra.config.create_template(workspace_dir())`，报告模板路径；上层已有配置时打印“新模板优先生效”提示；已存在时打印拒绝原因 |
+| `create_config_template` | 选项 12：调用 `infra.config.create_template(workspace_dir())`，提示模板路径；上层已有配置时提示“新模板优先生效”；已存在时提示拒绝原因 |
 | `run_full_pipeline` | 完整流程：识别无产出则提前结束 → 打分 → 询问取词数与故事数 → 生成并转 PDF |
 | `run_choice` | 单个选项的分发；每个分支只做“取输入 + 调用一个 flow 入口” |
 | `ask_workspace` | 校验并设置工作目录，创建 `images/`、`data/`、`output/md/`、`output/pdf/`；工作目录没有 `images/` 时由私有 `_ask_image_source` 询问图片来源目录，先把图片复制进 `images`、成功后再切换工作目录；复制失败提示并重问来源目录，不会留下半截图片或空的 `images/` |
-| `interact` | 先确认工作目录 → `check_workspace_config` 校验配置与 Key → 失败打印原因与 `guide_text` 并 `SystemExit(1)`；通过后由私有 `_apply_settings` 应用到 llm 客户端与提示词，之后每个流程执行完都回到菜单，单流程异常只打印并继续 |
+| `interact` | 先确认工作目录 → `check_workspace_config` 校验配置与 Key → 失败提示原因与 `guide_text` 并 `SystemExit(1)`；通过后由私有 `_apply_settings` 应用到 llm 客户端与提示词，之后每个流程执行完都回到菜单，单流程异常只提示并继续 |
 | `_apply_settings`（私有） | 把 `Settings` 拆给 `llm.client.configure` 与 `llm.prompts.configure_prompts`；私有名称，别的外部模块不得导入 |
 
 `__main__` 中只有一个 `asyncio.run(interact())`：整个进程共用一个事件循环，`AsyncOpenAI` 客户端的连接池才能跨流程复用。
@@ -51,13 +51,12 @@ python -m src.dev.ai        # 手动调试脚本
 
 | 位置 | 职责 |
 | --- | --- |
-| `_Tee`（私有） | 接管 `sys.stdout`，把 flows 里的 `print` 同时写进网页日志和后台输出；`__getattr__` 透传 `isatty` 等属性，uvicorn 配置日志时会用到 |
-| `_WebLogHandler`（私有） | 挂到项目根 logger 的 logging handler：固定 DEBUG 级别，把带时间、级别、logger 名与任务标识的日志写入网页环形缓冲；与 print 文案做消费制去重（支持仅追加耗时候缀，并在日志先到时反向抑制 print），跳过带 `geh_skip_web` 的记录 |
+| `_WebLogHandler`（私有） | 挂到项目根 logger 的 logging handler：固定 DEBUG 级别，把 `src.ui` 的界面文案只显示正文（带异常时附堆栈），其余诊断日志用统一格式（时间、级别、logger 名与任务标识），写入网页环形缓冲；界面文案与诊断日志都只有日志一个来源，不再从 `stdout` 截流或做去重 |
 | `_attach_web_log_handler`（私有） | 把 `_WebLogHandler` 挂到 `src` logger，重复调用不叠加；入口启动时调用 |
 | `WebUI._build` | 页面骨架：工作目录 → 词条库（含整理写作表达） → 写故事 → 默写版与 PDF → 运行日志 |
 | `WebUI.start_flow` / `_execute` | `asyncio.create_task` 跑流程：点击立即返回、页面不卡；进程内 `_RUNNING` 保证同时只跑一个流程，异常只记日志不中断服务 |
 | `WebUI._notify` | 包一层 `ui.notify`，页面已关闭（无 slot 上下文）时抛的 `RuntimeError` 直接吞掉，避免未捕获异常刷服务端日志 |
-| `WebUI.refresh_status` | 刷新工作目录、词条统计与最新故事；它跑在页面构建路径上，所以读词条库时只用 `load_library`（单个畸形文件已降级成打印并跳过），不抛异常（否则整页 500 打不开） |
+| `WebUI.refresh_status` | 刷新工作目录、词条统计与最新故事；它跑在页面构建路径上，所以读词条库时只用 `load_library`（单个畸形文件已降级为记录警告并跳过），不抛异常（否则整页 500 打不开） |
 | `WebUI._flush_log` | `ui.timer(0.5)` 按序号把新日志推给页面，多个标签页各自维护进度；同时把进程级 `_RUNNING` 同步到本页状态，别的标签页发起流程时本页也能看到“正在运行” |
 | `WebUI.on_set_workspace` / `_validate_candidate` | 校验异步执行（`asyncio.to_thread`）：先 `validate_workspace` 校验目录（已有 `images` 必须是文件夹），目录没有 `images/` 时校验「图片来源目录」输入（必须存在且含图片），再 `check_workspace_config` 查找配置并联网校验 Key；全部通过且 `_RUNNING` 为空时，先在后台线程把来源图片复制进候选目录的 `images`（复制失败只提示，不切换工作目录、不留下半截目录），再 `prepare_workspace` 设置全局工作目录并应用配置。`_validating` 与设置/模板按钮的禁用状态保持到复制结束；等待网络与复制后各检查一次 `_RUNNING`，防止期间有流程启动 |
 | `WebUI._show_config_error` | 校验失败弹出 `ui.dialog`：显示错误原因与 `guide_text`，按钮为“取消”和异步“重新校验”；重新校验使用同一候选目录重新读取磁盘配置并联网校验，失败则刷新弹窗内容，通过后按成功分支应用工作目录 |

@@ -225,7 +225,7 @@ def test_tag_library_only_requests_untagged_items_in_page(workspace, monkeypatch
         " Practical ", "continuation"]
 
 
-def test_tag_library_skips_failed_page_and_keeps_other(workspace, monkeypatch, capsys):
+def test_tag_library_skips_failed_page_and_keeps_other(workspace, monkeypatch, caplog):
     bad = _write("a.jpg", [_item("apple", "苹果")])
     good = _write("b.jpg", [_item("banana", "香蕉")])
 
@@ -240,10 +240,10 @@ def test_tag_library_skips_failed_page_and_keeps_other(workspace, monkeypatch, c
     assert [item.get(schema.TAG_KEY) for item in items] == [None, "continuation"]
     assert store.load_items(bad)[0].get(schema.TAG_KEY) is None
     assert store.load_items(good)[0][schema.TAG_KEY] == "continuation"
-    assert "标签请求失败，跳过" in capsys.readouterr().out
+    assert "标签请求失败，跳过" in caplog.text
 
 
-def test_tag_library_skips_result_with_wrong_length(workspace, monkeypatch, capsys):
+def test_tag_library_skips_result_with_wrong_length(workspace, monkeypatch, caplog):
     first = _write("a.jpg", [_item("apple", "苹果"), _item("banana", "香蕉")])
     second = _write("b.jpg", [_item("cat", "猫")])
 
@@ -258,12 +258,12 @@ def test_tag_library_skips_result_with_wrong_length(workspace, monkeypatch, caps
     assert [item.get(schema.TAG_KEY) for item in items] == [None, None, "continuation"]
     assert [item.get(schema.TAG_KEY) for item in store.load_items(first)] == [None, None]
     assert store.load_items(second)[0][schema.TAG_KEY] == "continuation"
-    assert "不一致" in capsys.readouterr().out
+    assert "不一致" in caplog.text
 
 
-def test_tag_library_returns_empty_without_item_files(workspace, capsys):
+def test_tag_library_returns_empty_without_item_files(workspace, caplog):
     assert asyncio.run(writing_picker.tag_library()) == []
-    assert "没有词条文件" in capsys.readouterr().out
+    assert "没有词条文件" in caplog.text
 
 
 def test_build_markdown_groups_both_into_both_sections_and_drops_unimportant():
@@ -390,11 +390,11 @@ def test_writing_to_pdf_skips_empty_library(monkeypatch, workspace):
     assert list(Path(paths.md_dir()).iterdir()) == []
 
 
-def test_writing_to_pdf_skips_when_all_unimportant(monkeypatch, workspace, capsys):
+def test_writing_to_pdf_skips_when_all_unimportant(monkeypatch, workspace, caplog):
     async def fake_library() -> list[schema.WordItem]:
         return [_item("big", "大", tag="unimportant")]
 
     monkeypatch.setattr(writing_picker, "tag_library", fake_library)
     assert asyncio.run(writing_picker.writing_to_pdf()) is None
-    assert "没有可整理的写作表达" in capsys.readouterr().out
+    assert "没有可整理的写作表达" in caplog.text
     assert list(Path(paths.md_dir()).iterdir()) == []

@@ -1,7 +1,6 @@
 # Copyright (C) 2026 Mason 朱懿
 """统一日志：全局级别与环境变量、轮转落盘、任务上下文、Web 日志与模型客户端日志。"""
 import asyncio
-import io
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,8 +32,6 @@ def _clean_logging():
     main_web._WEB_LOG_HANDLER = None
     with main_web._LOG_LOCK:
         main_web._LOG_LINES.clear()
-        main_web._RECENT_PRINT_LINES.clear()
-        main_web._RECENT_LOG_MESSAGES.clear()
     base.addHandler(logging.NullHandler())
 
 
@@ -42,33 +39,45 @@ def _read_log(workspace: str) -> str:
     return Path(workspace, "data", "logs", "geh.log").read_text(encoding="utf-8")
 
 
-def test_configure_applies_env_level_and_fixed_console_level(monkeypatch):
+def _stream_handlers() -> list[logging.StreamHandler]:
+    return [handler for handler in logging.getLogger("src").handlers
+            if isinstance(handler, logging.StreamHandler)]
+
+
+def test_configure_routes_ui_to_stdout_and_diagnostics_to_stderr(capsys, monkeypatch):
     monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "WARNING")
     log_mod.configure_logging()
 
     base = logging.getLogger("src")
     assert base.level == logging.WARNING
     assert base.propagate is False
-    console = [h for h in base.handlers if isinstance(h, logging.StreamHandler)]
-    assert len(console) == 1
-    assert console[0].level == logging.WARNING
+    handlers = _stream_handlers()
+    assert len(handlers) == 2
+    assert sorted(handler.level for handler in handlers) == [
+        logging.INFO, logging.WARNING]
+
+    logging.getLogger("src.flows.demo").info("diag-info-hidden")
+    logging.getLogger("src.flows.demo").warning("diag-warning-shown")
+    log_mod.ui_log("ui-message-shown")
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == ["ui-message-shown"]
+    assert "diag-warning-shown" in captured.err
+    assert "diag-info-hidden" not in captured.err
 
 
 def test_configure_debug_compat_numeric_and_invalid_level_warn(capsys, monkeypatch):
     monkeypatch.setenv("DEBUG", "true")
     log_mod.configure_logging()
     assert logging.getLogger("src").level == logging.DEBUG
-    console = [h for h in logging.getLogger("src").handlers
-               if isinstance(h, logging.StreamHandler)]
-    assert len(console) == 1 and console[0].level == logging.DEBUG
+    assert sorted(handler.level for handler in _stream_handlers()) == [
+        logging.DEBUG, logging.INFO]
 
-    # 显式 GEH_LOG_LEVEL 覆盖全局级别，但 DEBUG=true 仍让控制台保持 DEBUG
+    # 显式 GEH_LOG_LEVEL 覆盖全局级别，但 DEBUG=true 仍让诊断控制台保持 DEBUG
     monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "INFO")
     log_mod.configure_logging()
     assert logging.getLogger("src").level == logging.INFO
-    console = [h for h in logging.getLogger("src").handlers
-               if isinstance(h, logging.StreamHandler)]
-    assert len(console) == 1 and console[0].level == logging.DEBUG
+    assert sorted(handler.level for handler in _stream_handlers()) == [
+        logging.DEBUG, logging.INFO]
     monkeypatch.delenv(log_mod.LOG_LEVEL_ENV)
 
     monkeypatch.delenv("DEBUG")
@@ -157,8 +166,7 @@ def test_attach_auto_configures_and_configure_rebuilds_handlers(tmp_path, monkey
     assert log_mod.attach_file_handler(str(tmp_path)) is not None
     log_mod.configure_logging()
     assert log_mod._file_handler is None
-    base = logging.getLogger("src")
-    assert sum(isinstance(h, logging.StreamHandler) for h in base.handlers) == 1
+    assert len(_stream_handlers()) == 2
 
 
 def test_attach_file_handler_switches_workspace(tmp_path, monkeypatch):
@@ -207,91 +215,68 @@ def test_task_context_prefixes_and_isolates_async_tasks(tmp_path, monkeypatch):
                for line in content.splitlines())
 
 
-def test_web_log_handler_formats_context_and_dedups_print(capsys):
+def test_web_log_handler_formats_ui_and_diagnostic_records():
     with main_web._LOG_LOCK:
         main_web._LOG_LINES.clear()
-        main_web._RECENT_PRINT_LINES.clear()
-        main_web._RECENT_LOG_MESSAGES.clear()
     log_mod.configure_logging()
     main_web._attach_web_log_handler()
     main_web._attach_web_log_handler()  # 重复调用不叠加
     base = logging.getLogger("src")
     assert sum(isinstance(handler, main_web._WebLogHandler)
                for handler in base.handlers) == 1
-    try:
-        main_web._append_log("重复消息", from_stdout=True)
-        with log_mod.task_context("Web任务"):
-            logging.getLogger("src.flows.demo").info("重复消息")
-            logging.getLogger("src.flows.demo").info("页面日志消息")
-        skipped = logging.LogRecord(
-            "src.main_web", logging.INFO, __file__, 1, "跳过页面", (), None)
-        setattr(skipped, "geh_skip_web", True)
-        main_web._WEB_LOG_HANDLER.handle(skipped)
-        with main_web._LOG_LOCK:
-            lines = [line for _, line in main_web._LOG_LINES]
-        assert lines.count("重复消息") == 1
-        assert any("[Web任务]" in line and "页面日志消息" in line
-                   and "INFO" in line and "src.flows.demo" in line
-                   for line in lines)
-        assert not any("跳过页面" in line for line in lines)
-    finally:
-        if main_web._WEB_LOG_HANDLER is not None:
-            base.removeHandler(main_web._WEB_LOG_HANDLER)
-            main_web._WEB_LOG_HANDLER = None
-        with main_web._LOG_LOCK:
-            main_web._LOG_LINES.clear()
-            main_web._RECENT_PRINT_LINES.clear()
-            main_web._RECENT_LOG_MESSAGES.clear()
-
-
-def test_web_log_handler_dedups_prefix_and_print(capsys):
-    with main_web._LOG_LOCK:
-        main_web._LOG_LINES.clear()
-        main_web._RECENT_PRINT_LINES.clear()
-        main_web._RECENT_LOG_MESSAGES.clear()
-    log_mod.configure_logging()
-    main_web._attach_web_log_handler()
-    base = logging.getLogger("src")
     handler = main_web._WEB_LOG_HANDLER
     assert handler is not None and handler.level == logging.DEBUG
     try:
-        logger = logging.getLogger("src.flows.demo")
-        # print 先到、日志仅追加耗时候缀：保留 print 行，跳过日志行
-        main_web._append_log("Markdown 已保存：a.md", from_stdout=True)
-        logger.info("Markdown 已保存：a.md（耗时 0.10 秒）")
-        # 一次 print 只抑制一条重复日志，后续重复日志仍应显示带级别的时间行
-        main_web._append_log("重复消息", from_stdout=True)
-        logger.info("重复消息")
-        logger.info("重复消息")
-        # 日志先到、随后 print 同一内容：保留带耗时的日志行，抑制重复 print
-        logger.info("PDF 已生成：b.pdf（耗时 0.20 秒）")
-        main_web._Tee(io.StringIO()).write("PDF 已生成：b.pdf\n")
+        main_web._append_log("===== 页面分隔 =====")
+        with log_mod.task_context("Web任务"):
+            logging.getLogger("src.flows.demo").info("诊断日志消息")
+        log_mod.ui_log("界面文案 %d", 1)
+        log_mod.ui_log("重复文案")
+        log_mod.ui_log("重复文案")
         # 畸形记录不能从 handler 逃逸出异常
         malformed = logging.LogRecord(
             "src.demo", logging.INFO, __file__, 1, "%s %s", ("only",), None)
         handler.handle(malformed)
-        capsys.readouterr()
-
         with main_web._LOG_LOCK:
             lines = [line for _, line in main_web._LOG_LINES]
-        assert [line for line in lines if "Markdown 已保存" in line] == [
-            "Markdown 已保存：a.md"]
-        repeat_lines = [line for line in lines if "重复消息" in line]
-        assert len(repeat_lines) == 2
-        assert any(line == "重复消息" for line in repeat_lines)
-        assert any("INFO" in line and "src.flows.demo" in line
-                   for line in repeat_lines)
-        pdf_lines = [line for line in lines if "PDF 已生成：b.pdf" in line]
-        assert len(pdf_lines) == 1
-        assert "INFO" in pdf_lines[0] and "耗时 0.20 秒" in pdf_lines[0]
+        assert lines[0] == "===== 页面分隔 ====="
+        assert any("[Web任务]" in line and "诊断日志消息" in line
+                   and "INFO" in line and "src.flows.demo" in line
+                   for line in lines)
+        assert "界面文案 1" in lines
+        assert lines.count("重复文案") == 2
     finally:
         if main_web._WEB_LOG_HANDLER is not None:
             base.removeHandler(main_web._WEB_LOG_HANDLER)
             main_web._WEB_LOG_HANDLER = None
         with main_web._LOG_LOCK:
             main_web._LOG_LINES.clear()
-            main_web._RECENT_PRINT_LINES.clear()
-            main_web._RECENT_LOG_MESSAGES.clear()
+
+
+def test_ui_error_shows_message_on_console_and_traceback_on_web(capsys):
+    with main_web._LOG_LOCK:
+        main_web._LOG_LINES.clear()
+    log_mod.configure_logging()
+    main_web._attach_web_log_handler()
+    base = logging.getLogger("src")
+    try:
+        try:
+            raise RuntimeError("boom")
+        except RuntimeError as exc:
+            log_mod.ui_log("执行出错：%s", exc, level=logging.ERROR, exc_info=True)
+        captured = capsys.readouterr()
+        assert captured.out.splitlines() == ["执行出错：boom"]
+        assert "Traceback" not in captured.out
+        with main_web._LOG_LOCK:
+            lines = [line for _, line in main_web._LOG_LINES]
+        assert lines[0] == "执行出错：boom"
+        assert any("RuntimeError: boom" in line for line in lines)
+    finally:
+        if main_web._WEB_LOG_HANDLER is not None:
+            base.removeHandler(main_web._WEB_LOG_HANDLER)
+            main_web._WEB_LOG_HANDLER = None
+        with main_web._LOG_LOCK:
+            main_web._LOG_LINES.clear()
 
 
 def test_story_to_pdf_logs_pdf_task_context_and_failure(workspace, monkeypatch):

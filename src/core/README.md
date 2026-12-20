@@ -32,7 +32,7 @@
 
 - `load_items(path)`：空文件视为 `[]`；缺 `items`、`items` 不是对象列表、JSON 语法错统一抛 `ValueError`，保证调用方拿到的一定是 `list[dict]`。
 - `save_items(items, path)`：`indent=4`、`ensure_ascii=False`，返回写出的路径。
-- `load_library(directory)`：读取目录下全部词条文件，按文件名排序返回 `[(文件路径, 词条列表), ...]`；单个畸形文件打印原因后跳过，不拖累其它图片的词条；目录不存在返回 `[]`。
+- `load_library(directory)`：读取目录下全部词条文件，按文件名排序返回 `[(文件路径, 词条列表), ...]`；单个畸形文件记录警告后跳过，不拖累其它图片的词条；目录不存在返回 `[]`。
 - `flatten_library(groups)`：把按文件分组的词条汇总成一份列表，供打分与写故事在全局范围选词。
 - `clear_scores(directory)`：把目录下全部词条文件的分数置 `None` 并返回清除个数。
 - `clear_tags(directory)`：把目录下全部词条文件的标签置 `None` 并返回清除个数（仅统计合法标签，供重新打标签）。

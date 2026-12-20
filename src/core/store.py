@@ -8,6 +8,7 @@ import logging
 from typing import cast
 
 from ..infra.io import find_json_files, get_file_object
+from ..infra.log import ui_log
 
 from .schema import (ITEMS_KEY, SCORE_KEY, TAG_KEY, WordItem, has_score,
                      has_tag)
@@ -16,8 +17,6 @@ __all__ = [
     "clear_scores", "clear_tags", "flatten_library", "load_items", "load_library",
     "save_items",
 ]
-
-_LOGGER = logging.getLogger(__name__)
 
 
 def load_items(path: str) -> list[WordItem]:
@@ -49,7 +48,7 @@ def save_items(items: list[WordItem], path: str) -> str:
 def load_library(directory: str) -> list[tuple[str, list[WordItem]]]:
     """读取目录下全部词条文件，按文件名排序返回 [(文件路径, 词条列表), ...]。
 
-    目录不存在时返回空列表（首次识别前还没有词条文件）。单个文件畸形时打印
+    目录不存在时返回空列表（首次识别前还没有词条文件）。单个文件畸形时记录
     原因并跳过，不让一张图片的坏文件挡住其它图片的词条。
     """
     groups: list[tuple[str, list[WordItem]]] = []
@@ -57,8 +56,7 @@ def load_library(directory: str) -> list[tuple[str, list[WordItem]]]:
         try:
             groups.append((path, load_items(path)))
         except (ValueError, OSError) as exc:
-            print(f"跳过无法读取的词条文件：{path}：{exc}")
-            _LOGGER.warning("跳过无法读取的词条文件：%s：%s", path, exc)
+            ui_log("跳过无法读取的词条文件：%s：%s", path, exc, level=logging.WARNING)
     return groups
 
 
@@ -71,8 +69,7 @@ def clear_scores(directory: str) -> int:
     """把目录下全部词条文件的分数置为 None，供重新打分；返回被清除的分数个数。"""
     groups = load_library(directory)
     if not groups:
-        print(f"{directory} 下没有词条文件，没有需要清除的分数")
-        _LOGGER.info("%s 下没有词条文件，没有需要清除的分数", directory)
+        ui_log("%s 下没有词条文件，没有需要清除的分数", directory)
         return 0
     cleared = 0
     for path, items in groups:
@@ -83,9 +80,8 @@ def clear_scores(directory: str) -> int:
                 cleared += 1
             item[SCORE_KEY] = None
         save_items(items, path)
-    print(f"已清除 {cleared} 个词条的分数，写回 {len(groups)} 个词条文件：{directory}")
-    _LOGGER.info("已清除 %d 个词条的分数，写回 %d 个词条文件：%s",
-                 cleared, len(groups), directory)
+    ui_log("已清除 %d 个词条的分数，写回 %d 个词条文件：%s",
+           cleared, len(groups), directory)
     return cleared
 
 
@@ -93,8 +89,7 @@ def clear_tags(directory: str) -> int:
     """把目录下全部词条文件的标签置为 None，供重新打标签；返回被清除的标签个数。"""
     groups = load_library(directory)
     if not groups:
-        print(f"{directory} 下没有词条文件，没有需要清除的标签")
-        _LOGGER.info("%s 下没有词条文件，没有需要清除的标签", directory)
+        ui_log("%s 下没有词条文件，没有需要清除的标签", directory)
         return 0
     cleared = 0
     for path, items in groups:
@@ -105,7 +100,6 @@ def clear_tags(directory: str) -> int:
                 cleared += 1
             item[TAG_KEY] = None
         save_items(items, path)
-    print(f"已清除 {cleared} 个词条的标签，写回 {len(groups)} 个词条文件：{directory}")
-    _LOGGER.info("已清除 %d 个词条的标签，写回 %d 个词条文件：%s",
-                 cleared, len(groups), directory)
+    ui_log("已清除 %d 个词条的标签，写回 %d 个词条文件：%s",
+           cleared, len(groups), directory)
     return cleared

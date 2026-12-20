@@ -27,14 +27,14 @@ def test_load_library_groups_by_file_and_flattens(workspace):
         "apple", "banana", "cat"]
 
 
-def test_load_library_skips_broken_file_and_keeps_others(workspace, capsys):
+def test_load_library_skips_broken_file_and_keeps_others(workspace, caplog):
     good = paths.item_json_path("images/a.jpg")
     store.save_items([schema.new_item("apple", "苹果")], good)
     broken = paths.item_json_path("images/broken.jpg")
     Path(broken).write_text("{not json", encoding="utf-8")
     groups = store.load_library(paths.json_dir())
     assert [path for path, _ in groups] == [good]
-    assert "跳过无法读取的词条文件" in capsys.readouterr().out
+    assert "跳过无法读取的词条文件" in caplog.text
 
 
 def test_load_library_missing_dir_returns_empty(tmp_path):
@@ -74,11 +74,11 @@ def test_load_items_rejects_non_object_item_list(tmp_path, payload):
         store.load_items(str(path))
 
 
-def test_clear_scores_empty_library_returns_zero(tmp_path, capsys):
+def test_clear_scores_empty_library_returns_zero(tmp_path, caplog):
     directory = tmp_path / "json"
     directory.mkdir()
     assert store.clear_scores(str(directory)) == 0
-    assert "没有需要清除的分数" in capsys.readouterr().out
+    assert "没有需要清除的分数" in caplog.text
 
 
 def test_clear_tags_counts_tagged_and_resets_all(workspace):
@@ -92,8 +92,8 @@ def test_clear_tags_counts_tagged_and_resets_all(workspace):
     assert [item[schema.TAG_KEY] for item in store.load_items(second)] == [None]
 
 
-def test_clear_tags_empty_library_returns_zero(tmp_path, capsys):
+def test_clear_tags_empty_library_returns_zero(tmp_path, caplog):
     directory = tmp_path / "json"
     directory.mkdir()
     assert store.clear_tags(str(directory)) == 0
-    assert "没有需要清除的标签" in capsys.readouterr().out
+    assert "没有需要清除的标签" in caplog.text
