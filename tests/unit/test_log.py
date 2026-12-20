@@ -1,9 +1,8 @@
 # Copyright (C) 2026 Mason 朱懿
-"""统一日志：分层级别、环境变量、缓冲落盘、轮转、调用追踪与模型客户端日志。"""
+"""统一日志：全局级别与环境变量、轮转落盘、任务上下文、Web 日志与模型客户端日志。"""
 import asyncio
 import io
 import logging
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,32 +11,25 @@ import pytest
 from src import main_web
 from src.core.schema import new_item
 from src.flows import dictation, ocr, rank, story
-from src.infra import config
 from src.infra import log as log_mod
 from src.infra import paths
 from src.llm import client
 
 pytestmark = pytest.mark.unit
 
-_LAYER_LOGGERS = ("src.infra", "src.core", "src.flows", "src.llm",
-                  "src.main_cli", "src.main_web")
-
 
 @pytest.fixture(autouse=True)
 def _clean_logging():
     """每个用例结束后还原全局 logging 状态，避免处理器与级别串到其他用例。"""
     yield
-    log_mod.disable_call_trace()
     log_mod.detach_file_handler()
+    log_mod._configured = False
     base = logging.getLogger("src")
     for handler in list(base.handlers):
         base.removeHandler(handler)
         handler.close()
     base.setLevel(logging.NOTSET)
     base.propagate = True
-    for name in _LAYER_LOGGERS:
-        logging.getLogger(name).setLevel(logging.NOTSET)
-    logging.getLogger("src.call_trace").setLevel(logging.NOTSET)
     main_web._WEB_LOG_HANDLER = None
     with main_web._LOG_LOCK:
         main_web._LOG_LINES.clear()
@@ -50,27 +42,34 @@ def _read_log(workspace: str) -> str:
     return Path(workspace, "data", "logs", "geh.log").read_text(encoding="utf-8")
 
 
-def test_configure_applies_env_levels_and_layer_override(monkeypatch):
+def test_configure_applies_env_level_and_fixed_console_level(monkeypatch):
     monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "WARNING")
-    monkeypatch.setenv(log_mod.LAYER_LEVEL_ENV_PREFIX + "FLOWS", "DEBUG")
-    monkeypatch.setenv(log_mod.CONSOLE_LEVEL_ENV, "INFO")
-    monkeypatch.setenv(log_mod.FILE_LEVEL_ENV, "DEBUG")
     log_mod.configure_logging()
 
     base = logging.getLogger("src")
     assert base.level == logging.WARNING
     assert base.propagate is False
-    assert logging.getLogger("src.flows").level == logging.DEBUG
-    assert logging.getLogger("src.core").level == logging.NOTSET
-    assert log_mod._console_handler is not None
-    assert log_mod._console_handler.level == logging.INFO
-    assert log_mod._file_level == logging.DEBUG
+    console = [h for h in base.handlers if isinstance(h, logging.StreamHandler)]
+    assert len(console) == 1
+    assert console[0].level == logging.WARNING
 
 
-def test_configure_debug_compat_numeric_and_invalid_level_warn(tmp_path, monkeypatch):
+def test_configure_debug_compat_numeric_and_invalid_level_warn(capsys, monkeypatch):
     monkeypatch.setenv("DEBUG", "true")
     log_mod.configure_logging()
     assert logging.getLogger("src").level == logging.DEBUG
+    console = [h for h in logging.getLogger("src").handlers
+               if isinstance(h, logging.StreamHandler)]
+    assert len(console) == 1 and console[0].level == logging.DEBUG
+
+    # 显式 GEH_LOG_LEVEL 覆盖全局级别，但 DEBUG=true 仍让控制台保持 DEBUG
+    monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "INFO")
+    log_mod.configure_logging()
+    assert logging.getLogger("src").level == logging.INFO
+    console = [h for h in logging.getLogger("src").handlers
+               if isinstance(h, logging.StreamHandler)]
+    assert len(console) == 1 and console[0].level == logging.DEBUG
+    monkeypatch.delenv(log_mod.LOG_LEVEL_ENV)
 
     monkeypatch.delenv("DEBUG")
     monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "10")
@@ -80,34 +79,29 @@ def test_configure_debug_compat_numeric_and_invalid_level_warn(tmp_path, monkeyp
     monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "verbose")
     log_mod.configure_logging()
     assert logging.getLogger("src").level == logging.INFO
-    assert log_mod.attach_file_handler(str(tmp_path)) is not None
-    log_mod.detach_file_handler()
-    content = _read_log(str(tmp_path))
-    assert log_mod.LOG_LEVEL_ENV in content
-    assert "无效" in content
+    captured = capsys.readouterr()
+    assert log_mod.LOG_LEVEL_ENV in captured.err
+    assert "无效" in captured.err
 
 
-def test_file_log_buffers_early_records_and_filters_layers(tmp_path, monkeypatch):
-    monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "INFO")
-    monkeypatch.setenv(log_mod.LAYER_LEVEL_ENV_PREFIX + "FLOWS", "DEBUG")
-    monkeypatch.setenv(log_mod.FILE_LEVEL_ENV, "DEBUG")
+def test_file_level_follows_global_and_skips_pre_attach_records(tmp_path, monkeypatch):
+    monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "WARNING")
     log_mod.configure_logging()
-    logging.getLogger("src.flows.demo").info("early-record")
-    logging.getLogger("src.flows.demo").debug("flows-visible")
-    logging.getLogger("src.core.demo").debug("core-hidden")
-    assert not (tmp_path / "data" / "logs" / "geh.log").exists()
+    logger = logging.getLogger("src.flows.demo")
+    logger.warning("pre-attach-warning")
 
     log_path = log_mod.attach_file_handler(str(tmp_path))
     assert log_path == str(tmp_path / "data" / "logs" / "geh.log")
-    logging.getLogger("src.flows.demo").info("after-attach")
+    assert log_mod._file_handler is not None
+    assert log_mod._file_handler.level == logging.WARNING
+    logger.info("info-filtered")
+    logger.warning("after-attach-warning")
     log_mod.detach_file_handler()
 
-    content = Path(log_path).read_text(encoding="utf-8")
-    assert "early-record" in content
-    assert "flows-visible" in content
-    assert "after-attach" in content
-    assert "core-hidden" not in content
-    assert "日志文件已启用" in content
+    content = _read_log(str(tmp_path))
+    assert "pre-attach-warning" not in content
+    assert "info-filtered" not in content
+    assert "after-attach-warning" in content
 
 
 def test_file_rotates_and_keeps_bounded_backups(tmp_path, monkeypatch):
@@ -167,14 +161,6 @@ def test_attach_auto_configures_and_configure_rebuilds_handlers(tmp_path, monkey
     assert sum(isinstance(h, logging.StreamHandler) for h in base.handlers) == 1
 
 
-def test_pending_buffer_drops_oldest_when_full():
-    handler = log_mod._PendingBufferHandler(capacity=2)
-    for index in range(3):
-        handler.emit(logging.LogRecord(
-            "src.demo", logging.INFO, __file__, 1, str(index), (), None))
-    assert [record.getMessage() for record in handler.drain()] == ["1", "2"]
-
-
 def test_attach_file_handler_switches_workspace(tmp_path, monkeypatch):
     monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "INFO")
     log_mod.configure_logging()
@@ -190,69 +176,14 @@ def test_attach_file_handler_switches_workspace(tmp_path, monkeypatch):
     assert "second-ws" not in Path(first).read_text(encoding="utf-8")
 
 
-def test_call_trace_logs_project_functions_to_file(tmp_path, monkeypatch):
-    monkeypatch.setenv(log_mod.TRACE_ENV, "1")
-    monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "INFO")
-    previous = sys.getprofile()
-    log_mod.configure_logging()
-    log_mod.attach_file_handler(str(tmp_path))
-
-    assert logging.getLogger("src").level == logging.INFO
-    assert logging.getLogger("src.call_trace").level == log_mod.TRACE_LEVEL
-    assert sys.getprofile() is not None
-    paths.validate_workspace(str(tmp_path))
-    log_mod.disable_call_trace()
-    assert sys.getprofile() == previous
-    log_mod.detach_file_handler()
-
-    content = _read_log(str(tmp_path))
-    assert "调用" in content
-    assert "validate_workspace" in content
-    assert "paths.py" in content
-    assert not log_mod._is_traceable(log_mod.__file__)
-    assert log_mod._is_traceable(paths.__file__)
-
-
-def test_trace_redacts_sensitive_arguments(tmp_path, monkeypatch):
-    monkeypatch.setenv(log_mod.TRACE_ENV, "1")
-    monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "INFO")
-    log_mod.configure_logging()
-    log_mod.attach_file_handler(str(tmp_path))
-    old = (client._API_KEY, client._BASE_URL, client._MODEL, client._client)
-    try:
-        client.configure("sk-SUPERSECRET-123456", "https://example.com/", "test-model")
-        config.resolve_settings(None, {"api_key": "sk-ANOTHER-SECRET-7890"})
-    finally:
-        client._API_KEY, client._BASE_URL, client._MODEL, client._client = old
-        log_mod.disable_call_trace()
-        log_mod.detach_file_handler()
-
-    content = _read_log(str(tmp_path))
-    assert "sk-SUPERSECRET-123456" not in content
-    assert "sk-ANOTHER-SECRET-7890" not in content
-    assert "configure" in content
-    assert "已脱敏" in content or "***" in content
-
-
-def test_enable_call_trace_is_idempotent_and_disable_is_safe():
-    previous = sys.getprofile()
-    log_mod.configure_logging()
-    log_mod.enable_call_trace()
-    log_mod.enable_call_trace()
-    assert sys.getprofile() is not None
-    log_mod.disable_call_trace()
-    log_mod.disable_call_trace()
-    assert sys.getprofile() == previous
-
-
 def test_task_context_prefixes_and_isolates_async_tasks(tmp_path, monkeypatch):
     monkeypatch.setenv(log_mod.LOG_LEVEL_ENV, "INFO")
     log_mod.configure_logging()
     logger = logging.getLogger("src.flows.demo")
+    log_mod.attach_file_handler(str(tmp_path))
 
     with log_mod.task_context("早期"):
-        logger.info("缓冲内任务消息")
-    log_mod.attach_file_handler(str(tmp_path))
+        logger.info("早期任务消息")
 
     async def worker(label: str) -> None:
         with log_mod.task_context(label):
@@ -267,7 +198,7 @@ def test_task_context_prefixes_and_isolates_async_tasks(tmp_path, monkeypatch):
     log_mod.detach_file_handler()
 
     content = _read_log(str(tmp_path))
-    assert "[早期]: 缓冲内任务消息" in content
+    assert "[早期]: 早期任务消息" in content
     assert any("[任务A]" in line and "任务消息 任务A" in line
                and "[任务B]" not in line for line in content.splitlines())
     assert any("[任务B]" in line and "任务消息 任务B" in line
@@ -313,7 +244,7 @@ def test_web_log_handler_formats_context_and_dedups_print(capsys):
             main_web._RECENT_LOG_MESSAGES.clear()
 
 
-def test_web_log_handler_filters_trace_and_dedups_prefix_and_print(capsys):
+def test_web_log_handler_dedups_prefix_and_print(capsys):
     with main_web._LOG_LOCK:
         main_web._LOG_LINES.clear()
         main_web._RECENT_PRINT_LINES.clear()
@@ -324,11 +255,6 @@ def test_web_log_handler_filters_trace_and_dedups_prefix_and_print(capsys):
     handler = main_web._WEB_LOG_HANDLER
     assert handler is not None and handler.level == logging.DEBUG
     try:
-        # TRACE 调用日志不进网页
-        trace_logger = logging.getLogger("src.call_trace")
-        trace_logger.setLevel(log_mod.TRACE_LEVEL)
-        trace_logger.log(log_mod.TRACE_LEVEL, "trace-不应进网页")
-
         logger = logging.getLogger("src.flows.demo")
         # print 先到、日志仅追加耗时候缀：保留 print 行，跳过日志行
         main_web._append_log("Markdown 已保存：a.md", from_stdout=True)
@@ -348,7 +274,6 @@ def test_web_log_handler_filters_trace_and_dedups_prefix_and_print(capsys):
 
         with main_web._LOG_LOCK:
             lines = [line for _, line in main_web._LOG_LINES]
-        assert not any("trace-不应进网页" in line for line in lines)
         assert [line for line in lines if "Markdown 已保存" in line] == [
             "Markdown 已保存：a.md"]
         repeat_lines = [line for line in lines if "重复消息" in line]
@@ -456,17 +381,6 @@ def test_dictation_zh_pdf_logs_pdf_task_context(workspace, monkeypatch):
 
     content = _read_log(workspace)
     assert "[PDF 1/1]: 默写测试 PDF：story_dictation_zh.md" in content
-
-
-def test_short_repr_truncates_and_handles_broken_repr():
-    class _Broken:
-        def __repr__(self) -> str:
-            raise RuntimeError("no repr")
-
-    assert log_mod._short_repr(_Broken()) == "<repr 失败>"
-    text = log_mod._short_repr("a" * 200 + "\n")
-    assert len(text) <= 100
-    assert text.endswith("...")
 
 
 class _FakeClient:

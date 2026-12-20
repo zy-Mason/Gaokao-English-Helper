@@ -140,7 +140,7 @@ class _WebLogHandler(logging.Handler):
     """把 DEBUG 及以上标准日志（带时间/级别/logger 名/任务标识）写入网页环形缓冲。"""
 
     def __init__(self) -> None:
-        # TRACE 调用追踪只落文件/控制台，不灌进网页（否则每个函数调用都会刷屏）
+        # 固定 DEBUG 级别：只接收 DEBUG 及以上日志，更低的记录不写入网页
         super().__init__(level=logging.DEBUG)
 
     def emit(self, record: logging.LogRecord) -> None:
