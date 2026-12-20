@@ -16,8 +16,8 @@
 | --- | --- | --- |
 | `paths.py` | 工作目录状态与目录布局：整个进程共用一个工作目录，`images`/`data`/`output` 都归到它下面，md 与 pdf 分置 `output` 子目录 | `workspace_dir`、`images_dir`、`data_dir`、`json_dir`、`log_dir`、`item_json_path`、`output_dir`、`md_dir`、`pdf_dir`、`validate_workspace`、`set_workspace`、`prepare_workspace`、`is_in_workspace`、`ensure_in_workspace` |
 | `log.py` | 统一日志配置：全局级别、环境变量控制与轮转文件落盘；界面文案统一由 `ui_log` 输出，CLI 原样写 stdout、诊断日志写 stderr | `LOG_LEVEL_ENV`、`UI_LOGGER_NAME`、`configure_logging`、`attach_file_handler`、`detach_file_handler`、`make_formatter`、`task_context`、`ui_log` |
-| `io.py` | 文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验 | `get_file_object`、`find_images`、`copy_images`、`find_json_files`、`find_latest_md`、`unique_path` |
-| `pdf.py` | md → pdf 转换：md 统一来自 `output/md`、pdf 统一写到 `output/pdf`；`pdfpecker` 在函数内导入，不做 PDF 的流程不必拖入这个重量级依赖 | `WRITING_STYLE_SHEET`、`md_dir_to_pdf`、`md_to_pdf` |
+| `io.py` | 文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验 | `MERGED_MD_PREFIX`、`get_file_object`、`find_images`、`copy_images`、`find_json_files`、`find_latest_md`、`unique_path` |
+| `pdf.py` | md → pdf 转换：md 统一来自 `output/md`、pdf 统一写到 `output/pdf`；`pdfpecker` 在函数内导入，不做 PDF 的流程不必拖入这个重量级依赖 | `WRITING_STYLE_SHEET`、`md_dir_to_pdf`、`md_dir_to_single_pdf`、`md_to_pdf` |
 | `cli.py` | 命令行输入的小工具：统一输入归一化和正整数校验，供菜单和完整流程共用 | `normalize_digits`、`ask_positive_int`、`ask_yes_no`、`ask_word_num`、`ask_story_count` |
 | `preflight.py` | 启动前依赖预检：检查当前入口所需的第三方依赖是否已安装且可导入 | `ENTRY_DEPENDENCIES`、`ENTRY_LABELS`、`check_dependencies`、`run_dependency_check` |
 | `config.py` | 配置文件（`geh_settings.json`）的查找、校验、模板生成与 API Key 有效性检查 | `CONFIG_FILENAME`、`API_KEY_ENV`、`DEFAULT_BASE_URL`、`DEFAULT_MODEL`、`API_KEY_TIMEOUT`、`PROMPT_KEYS`、`TOP_LEVEL_KEYS`、`ConfigError`、`Settings`、`KeyCheckResult`、`ConfigCheckResult`、`discover_config`、`load_config`、`resolve_settings`、`build_template`、`create_template`、`check_api_key`、`check_workspace_config`、`guide_text` |
@@ -39,7 +39,8 @@
 - `find_images(path)` 只看一层，按后缀白名单过滤。
 - `copy_images(source_dir, dest_dir)` 把来源目录下一层的图片复制进目标目录（不递归、保留文件名与修改时间、目标目录自动创建、同名覆盖），返回目标路径列表。先复制到同级临时目录，全部成功后才整体移入目标目录（目标不存在时一次改名，已存在时逐文件覆盖）：中途失败不会留下半截图片或空的 `images/`，临时目录也会清理。来源目录不是目录时抛 `NotADirectoryError`，复制失败抛 `OSError`。
 - `find_json_files(path)` 列出目录下一层全部 `.json` 并按文件名排序；目录不存在时返回空列表（首次识别前 `data/json` 还没建）。
-- `find_latest_md(exclude_dictation=True)` 只扫描 `output/md`，默认排除文件名含 `_dictation` 与 `writing_` 前缀的产物，按 `(mtime, path)` 取最大，保证结果稳定；工作目录未设置或目录不存在时返回 `None`。
+- `find_latest_md(exclude_dictation=True)` 只扫描 `output/md`，默认排除文件名含 `_dictation`、`writing_` 前缀与 `MERGED_MD_PREFIX`（`merged_` 前缀，合并产物）的产物，按 `(mtime, path)` 取最大，保证结果稳定；工作目录未设置或目录不存在时返回 `None`。
+- `MERGED_MD_PREFIX = "merged_"` 是合并全部 md 的产物前缀，合并时用它跳过历史合并文件，避免重复嵌套。
 - `unique_path(path)` 冲突时追加 `_2`、`_3`。
 
 ### `pdf.py`
@@ -48,6 +49,7 @@
 - 用字体栈 `cjk_style_sheet` 让正文与 code/pre 都能命中中文字体；`extra_style_sheet` 非空时追加在中文样式之后；未显式传样式且文件名以 `writing_` 开头时自动套用 `WRITING_STYLE_SHEET`（写作表达整理两列版式），批量转 PDF 与 Web 转 PDF 也能保住版式。
 - 输出固定写到 `output/pdf` 下与源文件同名的 PDF，目录不存在时自动创建。
 - `md_dir_to_pdf()` 扫描 `output/md` 下所有 md 逐个转换，目标 PDF 已存在的跳过；返回 `(新生成的 pdf 路径列表, 跳过的 pdf 路径列表)`，md 目录不存在时返回两个空列表；开始时记 INFO，跳过的文件记 DEBUG，结束时记新生成/跳过数量与耗时。
+- `md_dir_to_single_pdf()` 把 `output/md` 下所有 md 按文件名排序合并成一份新 md（`merged_时间戳.md`，`unique_path` 防覆盖，历史 `merged_` 产物不参与），文件之间用 `---` 分隔，随后调用 `md_to_pdf` 转成同名 PDF；返回 `(合并后的 md 路径, pdf 路径)`，md 目录不存在、没有 md 或内容全为空时返回 `None`。
 
 ### `log.py`
 
@@ -92,8 +94,8 @@
 | 测试文件 | 覆盖内容 |
 | --- | --- |
 | `tests/unit/test_paths.py` | 工作目录沙箱、`validate_workspace`（含 `images` 被文件占位报错）/ `prepare_workspace`、`md_dir` / `pdf_dir` 布局、越界报错、`unique_path` |
-| `tests/unit/test_io.py` | `get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`copy_images` 只复制图片并自动建目标目录、复制中途失败不留半截目录、目标已存在时合并覆盖、`find_json_files`、`find_latest_md` 边界（只扫 `output/md`） |
-| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf`、附加样式表追加、`writing_` 前缀自动套用写作样式、`md_dir_to_pdf` 批量转换与跳过已存在 PDF |
+| `tests/unit/test_io.py` | `get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`copy_images` 只复制图片并自动建目标目录、复制中途失败不留半截目录、目标已存在时合并覆盖、`find_json_files`、`find_latest_md` 边界（只扫 `output/md`、跳过写作整理与合并产物） |
+| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf`、附加样式表追加、`writing_` 前缀自动套用写作样式、`md_dir_to_pdf` 批量转换与跳过已存在 PDF、`md_dir_to_single_pdf` 合并排序/跳过历史合并产物/不覆盖旧合并文件/空目录边界 |
 | `tests/unit/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段报错、空值合并、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
 | `tests/unit/test_cli.py` | 输入归一化与篇数二次确认 |
 | `tests/unit/test_log.py` | 全局级别与环境变量、轮转备份、切换工作目录、挂盘失败降级、任务上下文与 PDF 上下文、界面文案走 stdout / 诊断日志走 stderr 分流、Web 日志格式与模型客户端日志 |

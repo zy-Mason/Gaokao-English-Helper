@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from src.infra import paths, pdf
+from src.infra import io, paths, pdf
 
 pytestmark = pytest.mark.unit
 
@@ -129,3 +129,52 @@ def test_md_dir_to_pdf_keeps_writing_style_for_writing_sheet(monkeypatch, worksp
 def test_md_dir_to_pdf_returns_empty_when_md_dir_missing(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "_WORKSPACE", str(tmp_path / "gone"))
     assert pdf.md_dir_to_pdf() == ([], [])
+
+
+def test_md_dir_to_single_pdf_merges_sorted_and_converts(monkeypatch, workspace):
+    calls = _fake_pdfpecker(monkeypatch)
+    md_root = Path(paths.md_dir())
+    (md_root / "b.md").write_text("# B\n\nbbb", encoding="utf-8")
+    (md_root / "a.md").write_text("# A\n\naaa", encoding="utf-8")
+    (md_root / "merged_20260101_000000.md").write_text("# old merge", encoding="utf-8")
+    (md_root / "notes.txt").write_text("x", encoding="utf-8")
+
+    result = pdf.md_dir_to_single_pdf()
+
+    assert result is not None
+    merged_md, merged_pdf = result
+    assert Path(merged_md).parent == md_root
+    assert Path(merged_md).name.startswith(io.MERGED_MD_PREFIX)
+    assert Path(merged_md).read_text(encoding="utf-8") == (
+        "# A\n\naaa\n\n---\n\n# B\n\nbbb\n")
+    assert "old merge" not in Path(merged_md).read_text(encoding="utf-8")
+    assert Path(merged_pdf) == Path(paths.pdf_dir()) / (
+        Path(merged_md).stem + ".pdf")
+    assert Path(merged_pdf).read_bytes() == b"%PDF"
+    assert calls == [(merged_md, merged_pdf)]
+
+
+def test_md_dir_to_single_pdf_does_not_overwrite_previous_merge(monkeypatch, workspace):
+    _fake_pdfpecker(monkeypatch)
+    md_root = Path(paths.md_dir())
+    (md_root / "a.md").write_text("# A", encoding="utf-8")
+
+    first = pdf.md_dir_to_single_pdf()
+    second = pdf.md_dir_to_single_pdf()
+
+    assert first is not None and second is not None
+    assert first[0] != second[0]
+    assert Path(first[0]).is_file() and Path(second[0]).is_file()
+    # 第二次合并跳过第一次的 merged_ 产物，不会把旧合并结果再拼进去
+    assert Path(second[0]).read_text(encoding="utf-8") == "# A\n"
+
+
+def test_md_dir_to_single_pdf_returns_none_without_md(monkeypatch, workspace):
+    assert pdf.md_dir_to_single_pdf() is None
+    (Path(paths.md_dir()) / "empty.md").write_text("  \n", encoding="utf-8")
+    assert pdf.md_dir_to_single_pdf() is None
+
+
+def test_md_dir_to_single_pdf_returns_none_when_md_dir_missing(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, "_WORKSPACE", str(tmp_path / "gone"))
+    assert pdf.md_dir_to_single_pdf() is None

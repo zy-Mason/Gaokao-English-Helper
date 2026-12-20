@@ -46,6 +46,9 @@ e.g. "provided he pays for his own meals" can be changed to "provided she is qua
 4.Do not explain vocabulary meanings. Do not write vocabulary usage note.
 5.Minor grammatical changes in tense and singular/plural forms are permitted when necessary, but the core expression must remain unchanged.
 
+##Character Names
+All person names in the story must be chosen from this list: Lucy, Helen, Ray, Mason, Triston, Clerence, Tina, Sugar, Jennifer, Landonge. Do not use any other person names.
+
 ##Output format
 Center the title.Use <h1 align="center">TITLE</h1>.
 Every selected vocabulary item must be wrapped in Markdown bold using **...**

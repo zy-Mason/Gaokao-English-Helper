@@ -31,6 +31,16 @@ def test_find_latest_md_skips_writing_sheet(workspace):
     assert os.path.basename(io.find_latest_md()) == "story_1.md"
 
 
+def test_find_latest_md_skips_merged_sheet(workspace):
+    md_root = Path(paths.md_dir())
+    story = md_root / "story_1.md"
+    merged = md_root / "merged_20261219_120000.md"
+    for path, mtime in ((story, 1), (merged, 2)):
+        path.write_text("", encoding="utf-8")
+        os.utime(path, (mtime, mtime))
+    assert os.path.basename(io.find_latest_md()) == "story_1.md"
+
+
 def test_find_latest_md_returns_none_when_no_md(workspace):
     assert io.find_latest_md() is None
 

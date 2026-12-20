@@ -11,9 +11,12 @@ from .log import ui_log
 from .paths import md_dir, workspace_dir
 
 __all__ = [
-    "copy_images", "find_images", "find_json_files", "find_latest_md",
-    "get_file_object", "unique_path",
+    "MERGED_MD_PREFIX", "copy_images", "find_images", "find_json_files",
+    "find_latest_md", "get_file_object", "unique_path",
 ]
+
+# 合并全部 md 的产物文件名前缀：再次合并时跳过它，避免把历史合并结果重复拼进去
+MERGED_MD_PREFIX = "merged_"
 
 
 def get_file_object(file_path: str,
@@ -114,8 +117,9 @@ def find_latest_md(exclude_dictation: bool = True) -> str | None:
     """返回 output/md 下最近修改的 md 路径；工作目录未设置或没有时返回 None。
 
     所有生成的 md 都落在 output/md，这里只扫这一个目录；默认跳过默写版
-    （文件名含 _dictation）与写作表达整理（writing_ 前缀），避免把生成结果
-    当成故事原文。修改时间相同时按路径排序，保证每次选到的是同一个文件。
+    （文件名含 _dictation）、写作表达整理（writing_ 前缀）与合并产物
+    （merged_ 前缀），避免把生成结果当成故事原文。修改时间相同时按路径排序，
+    保证每次选到的是同一个文件。
     """
     if not workspace_dir():
         return None
@@ -126,7 +130,8 @@ def find_latest_md(exclude_dictation: bool = True) -> str | None:
     for name in os.listdir(root):
         if not name.lower().endswith(".md"):
             continue
-        if exclude_dictation and ("_dictation" in name or name.startswith("writing_")):
+        if exclude_dictation and ("_dictation" in name or name.startswith("writing_")
+                                  or name.startswith(MERGED_MD_PREFIX)):
             continue
         path = os.path.join(root, name)
         if os.path.isfile(path):

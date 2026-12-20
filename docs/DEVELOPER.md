@@ -70,7 +70,7 @@ class WordItem(TypedDict):
 3. **识别落盘不加锁**：每张图片写入自己的同名 json，`save_items` 是同步阻塞写、中间没有 `await`，在单个事件循环内不会被其他协程打断；若将来改成多线程或多进程写入，必须自行加锁串行化。
 4. **同步阻塞调用进线程**：`md_to_pdf`、`image_to_base64` 都通过 `asyncio.to_thread` 执行，避免卡住事件循环。
 5. **路径沙箱**：所有手输路径都经 `ensure_in_workspace`，越界抛 `ValueError` 由上层提示；派生路径一律从 `infra.paths` 取，不在业务层拼字符串。
-6. **幂等优先**：识别跳过已存在的同名图片 json、打分跳过已有分数、写作表达整理跳过已有合法 `tag` 的词条（每页未打标签词条一组只请求一次并写回 json）、故事名冲突自动追加序号、选项 11 批量转 PDF 跳过已存在的同名 PDF，重复执行不覆盖也不重复付费。
+6. **幂等优先**：识别跳过已存在的同名图片 json、打分跳过已有分数、写作表达整理跳过已有合法 `tag` 的词条（每页未打标签词条一组只请求一次并写回 json）、故事名冲突自动追加序号、选项 11 批量转 PDF 跳过已存在的同名 PDF、选项 12 合并全部 md 跳过历史 `merged_` 产物并给新文件追加序号，重复执行不覆盖也不重复付费。
 7. **两层容错、职责正交**：传输类故障交给 `AsyncOpenAI(max_retries=2)` 由 SDK 退避重试（不改对话、不重试 4xx）；模型已答但内容不合格（结构不对、条数不符、`en` 与输入顺序/原文对不上，或写作打标签时 `en` 不在输入范围、同 `en` 标签冲突、非空输入返回空 `items`、标签非法）由 `flows/json_retry.py` 的 `ask_json_with_retry` 在同一对话里追问（最多 3 次）。两者不叠加；内容 3 次仍不合格即放弃该组，相关词条保持未打分或未打标签，下次自动补打。
 8. **单流程失败不退出**：`interact` 捕获异常提示后回到菜单，交互不中断。
 9. **统一日志不破坏界面输出**：界面文案统一走 `infra.log.ui_log()`，CLI 控制台由 stdout 处理器原样输出正文（观感与原先 `print` 一致）；诊断日志走 `logging`，控制台写 stderr、文件写工作目录 `data/logs/geh.log`（1MB × 3 份轮转）；Web 端只消费日志，不再有 `print` 与日志双轨及去重逻辑。`llm` 只用标准库 `logging`，不 import `infra.log`，保持零内部依赖。
@@ -135,7 +135,7 @@ python -m mypy                            # 类型检查，配置在 mypy.ini，
 | --- | --- |
 | `tests/unit/test_schema.py` / `test_render.py` / `test_select.py` / `test_rank.py` / `test_dictation_blanks.py` / `test_dictation_zh.py` / `test_writing_picker.py` | 纯函数与隔离后的流程：词条契约（含 tag）、渲染、选词、分数归一化到 1–10、跨文件汇总打分与写回、全局 shuffle 分组、默写横线长度与序号、中文翻译按 (英文, 段落) 映射与逐处替换、写作标签解析与落盘跳过/空返回追问/写回长度校验、两列 md 生成与转义/去重/both 双章节边界 |
 | `tests/unit/test_paths.py` / `test_io.py` / `test_store.py` | `unique_path` 多级冲突、`get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`find_json_files` 排序与缺失目录、`find_latest_md` 边界、工作目录沙箱与校验报错、`validate_workspace` 不要求 images 且拒绝被文件占位的 images、`prepare_workspace`（创建 `images`、`data`、`output/md`、`output/pdf`）、`item_json_path` 图片同名映射、`copy_images` 只复制图片并自动建目标目录、复制失败不留半截目录、目标已存在时合并覆盖、`save/load` 往返与畸形词条库、`load_library` 分组与坏文件跳过、`flatten_library` 汇总、目录级 `clear_scores` / `clear_tags` |
-| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf` 同名文件、附加样式表与 `writing_` 前缀自动套用写作样式；`md_dir_to_pdf` 批量转换、跳过已存在 PDF、缺少 md 目录返回空列表 |
+| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf` 同名文件、附加样式表与 `writing_` 前缀自动套用写作样式；`md_dir_to_pdf` 批量转换、跳过已存在 PDF、缺少 md 目录返回空列表；`md_dir_to_single_pdf` 合并全部 md、跳过历史合并产物、不覆盖旧合并文件、空目录边界 |
 | `tests/unit/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段/类型报错、`base_url`/`model` 规范化、空值合并、向上查找、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
 | `tests/unit/test_cli.py` / `test_preflight.py` / `test_prompts.py` / `test_json_retry.py` | 输入归一化与篇数二次确认、依赖预检与失败退出、提示词按 key 覆盖与未知键、`ask_json_with_retry` 的追问重试/条数校验/en 对应校验/耗尽（mock 模型） |
 | `tests/integration/test_import_chain.py` | 四个业务包下所有模块加 `src.main_cli`、`src.main_web` 两个入口都能导入；导入后没把 `pdfpecker` 拖进来（懒加载未被破坏） |
@@ -179,6 +179,10 @@ python -m mypy                            # 类型检查，配置在 mypy.ini，
 **调整故事篇幅**
 
 改 `story_maker`（注意：`_story_maker_source` 是历史保留版本，改了不生效）。
+
+**调整故事人名名单**
+
+改 `story_maker` 的 `##Character Names` 一节即可。
 
 **新增工作目录子目录**
 

@@ -44,7 +44,7 @@ from .infra.log import (UI_LOGGER_NAME, attach_file_handler, configure_logging,
 from .infra.paths import (ensure_in_workspace, json_dir, md_dir,
                           output_dir, pdf_dir, prepare_workspace,
                           validate_workspace, workspace_dir)
-from .infra.pdf import md_to_pdf
+from .infra.pdf import md_dir_to_single_pdf, md_to_pdf
 from .llm.client import configure as configure_client
 from .llm.prompts import configure_prompts
 
@@ -227,6 +227,11 @@ class WebUI:
                 ui.button("英文默写版", on_click=self.on_dictation)
                 ui.button("中文默写版", on_click=self.on_dictation_zh)
                 ui.button("仅转 PDF", on_click=self.on_to_pdf).props("outline")
+                ui.button("合并全部 md 并转 PDF", on_click=self.on_merge_pdf).props(
+                    "outline")
+            ui.label("合并全部 md 会把 output/md 下所有 md 按文件名顺序拼成一份新的 "
+                     "merged_ 文件并转成 PDF（历史合并产物不重复参与）。").classes(
+                "text-xs text-gray-500")
 
     def _build_log(self) -> None:
         with ui.card().classes("w-full"):
@@ -651,6 +656,18 @@ class WebUI:
                 await asyncio.to_thread(md_to_pdf, mdpath)
 
         self.start_flow("转 PDF", job)
+
+    def on_merge_pdf(self) -> None:
+        if not self._require_workspace():
+            return
+
+        async def job() -> None:
+            with task_context("合并转 PDF"):
+                result = await asyncio.to_thread(md_dir_to_single_pdf)
+            if result is None:
+                ui_log("%s 下没有可合并的 md 文件", md_dir(), level=logging.WARNING)
+
+        self.start_flow("合并 md 转 PDF", job)
 
 
 @ui.page("/")

@@ -35,7 +35,7 @@ from .infra.log import attach_file_handler, configure_logging, task_context, ui_
 from .infra.paths import (ensure_in_workspace, json_dir, md_dir, output_dir,
                           pdf_dir, prepare_workspace, validate_workspace,
                           workspace_dir)
-from .infra.pdf import md_dir_to_pdf, md_to_pdf
+from .infra.pdf import md_dir_to_pdf, md_dir_to_single_pdf, md_to_pdf
 from .llm.client import configure as configure_client
 from .llm.prompts import configure_prompts
 
@@ -54,13 +54,14 @@ MENU: str = """请选择要执行的流程：
   9. 生成默写版 md（加横线）并转 PDF
   10. 生成中文默写版（译文+横线）并转 PDF
   11. 把 output/md 下所有 md 转成 PDF（已有 PDF 的跳过）
+  12. 合并 output/md 下所有 md 为一个文件并转 PDF
 【配置】
-  12. 生成配置文件模板（工作目录下 geh_settings.json）
+  13. 生成配置文件模板（工作目录下 geh_settings.json）
 
   0. 退出"""
 
 # 菜单可选编号，必须与 MENU 保持一致；输入会先归一化，全角的 ９ 也算 9
-CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}
+CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"}
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -111,7 +112,7 @@ def _apply_settings(settings: Settings) -> None:
 
 
 def create_config_template() -> None:
-    """在工作目录根生成 geh_settings.json 模板；已存在时拒绝覆盖并打印原因。"""
+    """选项 13：在工作目录根生成 geh_settings.json 模板；已存在时拒绝覆盖并打印原因。"""
     try:
         template_path, upper = create_template(workspace_dir())
     except ConfigError as exc:
@@ -166,6 +167,12 @@ async def run_choice(choice: str) -> None:
         if not converted and not skipped:
             ui_log("%s 下没有 md 文件", md_dir())
     elif choice == "12":
+        # 合并与转换都是同步阻塞调用，放进线程避免卡住事件循环
+        with task_context("合并转 PDF"):
+            result = await asyncio.to_thread(md_dir_to_single_pdf)
+        if result is None:
+            ui_log("%s 下没有可合并的 md 文件", md_dir())
+    elif choice == "13":
         create_config_template()
 
 

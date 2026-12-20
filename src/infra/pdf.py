@@ -4,11 +4,16 @@ pdfpecker 在函数内导入，不做 PDF 的流程不必拖入这个重量级�
 import logging
 import os
 import time
+from datetime import datetime
 
+from .io import MERGED_MD_PREFIX, get_file_object, unique_path
 from .log import ui_log
 from .paths import ensure_in_workspace, md_dir, pdf_dir
 
-__all__ = ["WRITING_STYLE_SHEET", "md_dir_to_pdf", "md_to_pdf"]
+__all__ = [
+    "WRITING_STYLE_SHEET", "md_dir_to_pdf", "md_dir_to_single_pdf",
+    "md_to_pdf",
+]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,3 +131,40 @@ def md_dir_to_pdf() -> tuple[list[str], list[str]]:
     _LOGGER.info("批量转换 PDF 完成：新生成 %d 篇，跳过 %d 篇，耗时 %.2f 秒",
                  len(converted), len(skipped), time.perf_counter() - started)
     return converted, skipped
+
+
+def md_dir_to_single_pdf() -> tuple[str, str] | None:
+    """把 output/md 下所有 md 按文件名顺序合并成一个新 md 并转 PDF。
+
+    返回 (合并后的 md 路径, 对应的 pdf 路径)；md 目录不存在、没有 md 或内容全为空时
+    返回 None。历史合并产物（merged_ 前缀）不参与合并，避免重复嵌套；合并后的 md
+    也落在 output/md，文件名带时间戳，重名由 unique_path 追加序号，不覆盖旧文件。
+    """
+    started = time.perf_counter()
+    md_root = md_dir()
+    if not os.path.isdir(md_root):
+        _LOGGER.debug("md 目录不存在，跳过合并转 PDF：%s", md_root)
+        return None
+    parts: list[str] = []
+    for name in sorted(os.listdir(md_root)):
+        if not name.lower().endswith(".md") or name.startswith(MERGED_MD_PREFIX):
+            continue
+        md_path = os.path.join(md_root, name)
+        if not os.path.isfile(md_path):
+            continue
+        with get_file_object(md_path, "r") as datafile:
+            text = datafile.read().strip()
+        if text:
+            parts.append(text)
+    if not parts:
+        return None
+    merged_path = unique_path(
+        os.path.join(md_root, f"{MERGED_MD_PREFIX}{datetime.now():%Y%m%d_%H%M%S}.md"))
+    with get_file_object(merged_path, "w") as datafile:
+        datafile.write("\n\n---\n\n".join(parts) + "\n")
+    ui_log("已合并 %d 篇 md：%s", len(parts), merged_path)
+    _LOGGER.info("开始合并 md 转 PDF：%d 篇 → %s", len(parts), merged_path)
+    pdf_path = md_to_pdf(merged_path)
+    _LOGGER.info("合并 md 转 PDF 完成：%s → %s（耗时 %.2f 秒）",
+                 merged_path, pdf_path, time.perf_counter() - started)
+    return merged_path, pdf_path

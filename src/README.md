@@ -33,10 +33,10 @@ python -m src.dev.ai        # 手动调试脚本
 
 | 名称 | 职责 |
 | --- | --- |
-| `MENU` / `CHOICES` | 菜单文案与合法编号（按词条库 / 写故事 / 默写与 PDF / 配置分区；含选项 4 整理写作表达、选项 5 清除标签、选项 12 生成配置模板），**两处必须同步**；新增选项两处都要改 |
+| `MENU` / `CHOICES` | 菜单文案与合法编号（按词条库 / 写故事 / 默写与 PDF / 配置分区；含选项 4 整理写作表达、选项 5 清除标签、选项 12 合并全部 md 并转 PDF、选项 13 生成配置模板），**两处必须同步**；新增选项两处都要改 |
 | `read_choice` | NFKC 归一化输入（全角 `９` → `9`） |
 | `ask_md_path` | 询问 md 路径，回车则用 `find_latest_md()` 的默认值，并做工作目录沙箱校验 |
-| `create_config_template` | 选项 12：调用 `infra.config.create_template(workspace_dir())`，提示模板路径；上层已有配置时提示“新模板优先生效”；已存在时提示拒绝原因 |
+| `create_config_template` | 选项 13：调用 `infra.config.create_template(workspace_dir())`，提示模板路径；上层已有配置时提示“新模板优先生效”；已存在时提示拒绝原因 |
 | `run_full_pipeline` | 完整流程：识别无产出则提前结束 → 打分 → 询问取词数与故事数 → 生成并转 PDF |
 | `run_choice` | 单个选项的分发；每个分支只做“取输入 + 调用一个 flow 入口” |
 | `ask_workspace` | 校验并设置工作目录，创建 `images/`、`data/`、`output/md/`、`output/pdf/`；工作目录没有 `images/` 时由私有 `_ask_image_source` 询问图片来源目录，先把图片复制进 `images`、成功后再切换工作目录；复制失败提示并重问来源目录，不会留下半截图片或空的 `images/` |
@@ -62,6 +62,7 @@ python -m src.dev.ai        # 手动调试脚本
 | `WebUI._show_config_error` | 校验失败弹出 `ui.dialog`：显示错误原因与 `guide_text`，按钮为“取消”和异步“重新校验”；重新校验使用同一候选目录重新读取磁盘配置并联网校验，失败则刷新弹窗内容，通过后按成功分支应用工作目录 |
 | `WebUI.on_create_template` | 当前工作目录按钮：写入 `geh_settings.json` 模板；已存在时通知拒绝原因；上层已有配置时仍生成并提示新模板优先生效 |
 | `WebUI._confirm_story_count` | 篇数不超过 `STORY_CONCURRENCY` 直接执行；超过时弹 `ui.dialog` 确认，点“确定”才真正 `start_flow` |
+| `WebUI.on_merge_pdf` | 「合并全部 md 并转 PDF」按钮：在线程里调用 `infra.pdf.md_dir_to_single_pdf`，把 `output/md` 下全部 md 合并成一份新 md 并转 PDF，没有可合并文件时提示 |
 | 按钮回调 | 只做“读输入 + `_positive_int` / `_resolve_md` 校验 + 调用 flow 入口”，与 `run_choice` 的分工一致；`_resolve_md` 依次校验沙箱、`.md` 扩展名与文件存在 |
 
 `ui.run` 固定 `reload=False`：入口里持有全局日志、工作目录与 `AsyncOpenAI` 单例，热重载会把它们放进子进程而失效。工作目录仍是进程级状态，Web 服务同时只服务一个工作目录。
