@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import random
 import time
 from datetime import datetime
 from typing import Any
@@ -15,7 +16,7 @@ from ..infra.log import task_context, ui_log
 from ..infra.paths import md_dir
 from ..infra.pdf import md_to_pdf
 from ..llm.client import ask_ai_notool
-from ..llm.prompts import get_prompt
+from ..llm.prompts import STORY_NAME_SAMPLE, STORY_NAMES, build_story_prompt
 
 from .rank import rank_library
 
@@ -38,8 +39,11 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
     _LOGGER.debug("开始写故事：词条 %d 个，tag=%s", len(top_items), tag or "-")
     # 渲染成扁平文本，交给模型写故事
     text = render({ITEMS_KEY: top_items})
+    # 每次只随机抽 STORY_NAME_SAMPLE 个人名喂给模型，不把整份名单塞进去
+    names = random.sample(STORY_NAMES, STORY_NAME_SAMPLE)
+    _LOGGER.debug("本次故事随机人名：%s", "、".join(names))
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": get_prompt("story_maker")},
+        {"role": "system", "content": build_story_prompt(names)},
         {"role": "user", "content": text},
     ]
     ui_log("正在让模型写故事……")

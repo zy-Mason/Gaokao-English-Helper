@@ -8,6 +8,7 @@ import pytest
 from src.core import schema, store
 from src.flows import story
 from src.infra import paths
+from src.llm.prompts import STORY_NAME_SAMPLE, STORY_NAMES
 
 pytestmark = pytest.mark.integration
 
@@ -50,3 +51,28 @@ def test_make_stories_picks_by_score_across_files(workspace, monkeypatch):
     asyncio.run(story.make_stories(2, pool_num=2))
 
     assert captured == [["high", "mid"]]
+
+
+def test_draft_story_picks_six_names_from_pool(workspace, monkeypatch):
+    """每篇故事只把随机抽到的 6 个人名喂给模型，完整名单不进入提示词。"""
+    captured: list[dict[str, str]] = []
+
+    class _Answer:
+        content = "# story"
+
+    async def fake_ask(messages, reasoning_effort="high"):
+        captured.extend(messages)
+        return _Answer()
+
+    monkeypatch.setattr(story, "ask_ai_notool", fake_ask)
+
+    asyncio.run(story.draft_story([schema.new_item("high", "高")]))
+
+    system = captured[0]["content"]
+    head = "must be chosen from this list: "
+    names = system.split(head, 1)[1].split(".", 1)[0].split(", ")
+    assert len(names) == STORY_NAME_SAMPLE == 6
+    assert len(set(names)) == len(names)
+    assert set(names) < set(STORY_NAMES)
+    assert "Do not use any other person names" in system
+    assert "do not need to use every name" in system

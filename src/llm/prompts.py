@@ -3,10 +3,24 @@
 # 提示词文本中的 JSON 格式契约（items/en/zh/score/tag）以 core/schema.py 为唯一定义点，
 # 修改数据结构时请人工同步这里的提示词说明。
 
+from collections.abc import Sequence
+
 __all__ = [
-    "PROMPT_DEFAULTS", "configure_prompts", "get_prompt",
-    "jsoner", "ocrer", "ranker", "story_maker", "translator","writing_picker"
+    "PROMPT_DEFAULTS", "STORY_NAMES", "STORY_NAME_SAMPLE", "STORY_NAMES_PLACEHOLDER",
+    "build_story_prompt", "configure_prompts", "get_prompt",
+    "jsoner", "ocrer", "ranker", "story_maker", "translator", "writing_picker"
 ]
+
+# 故事人名候选池：每次写故事只随机抽 STORY_NAME_SAMPLE 个写进提示词，不把整份名单塞给模型
+STORY_NAMES: tuple[str, ...] = (
+    "Lucy", "Helen", "Ray", "Mason", "Triston", "Clerence", "Tina", "Sugar",
+    "Jennifer", "Landonge", "Mark", "Steven", "Sunny", "Juli", "Bryce",
+    "Jenny", "Nick",
+)
+# 单篇故事喂给模型的人名个数
+STORY_NAME_SAMPLE = 6
+# story_maker 提示词里的人名占位符，由 build_story_prompt 替换为随机抽到的人名
+STORY_NAMES_PLACEHOLDER = "{names}"
 
 # region 提示词主体
 _story_maker_source ='''
@@ -47,7 +61,7 @@ e.g. "provided he pays for his own meals" can be changed to "provided she is qua
 5.Minor grammatical changes in tense and singular/plural forms are permitted when necessary, but the core expression must remain unchanged.
 
 ##Character Names
-All person names in the story must be chosen from this list: Lucy, Helen, Ray, Mason, Triston, Clerence, Tina, Sugar, Jennifer, Landonge. Do not use any other person names.
+All person names in the story must be chosen from this list: {names}. Do not use any other person names. You do not need to use every name in the list; use only the ones your story needs.
 
 ##Output format
 Center the title.Use <h1 align="center">TITLE</h1>.
@@ -244,3 +258,11 @@ def get_prompt(name: str) -> str:
     """返回当前生效的提示词文本；未知名称抛 KeyError。"""
     return _ACTIVE_PROMPTS[name]
 
+
+def build_story_prompt(names: Sequence[str]) -> str:
+    """把本次抽到的人名填进 story_maker 提示词的占位符。
+
+    自定义覆盖的提示词里若没有占位符，则原样返回，不改动用户文本。
+    """
+    return get_prompt("story_maker").replace(
+        STORY_NAMES_PLACEHOLDER, ", ".join(names))

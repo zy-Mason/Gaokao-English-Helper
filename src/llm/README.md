@@ -23,7 +23,7 @@
 
 ### `prompts.py`
 
-- 六个内置提示词 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 与注册表 `PROMPT_DEFAULTS`；`jsoner` 明确把词典版面换行当折行、被断开的意群要合并，`translator` 的输入每项带 `context` 段落并据此区分同一英文的不同含义，`story_maker` 要求故事里所有人物姓名只能从固定名单（Lucy、Helen、Ray、Mason、Triston、Clerence、Tina、Sugar、Jennifer、Landonge）中选取，`writing_picker` 要求模型只输出有用词条的 `en/tag`（不输出 `zh`）、允许丢弃词条，且 `tag` 只能是 `practical`、`continuation`、`both` 之一。
+- 六个内置提示词 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 与注册表 `PROMPT_DEFAULTS`；`jsoner` 明确把词典版面换行当折行、被断开的意群要合并，`translator` 的输入每项带 `context` 段落并据此区分同一英文的不同含义，`story_maker` 要求故事里所有人物姓名只能从给定名单中选取、且不必把名单里的人名全部用上；该名单在提示词里写作占位符 `{names}`，由 `build_story_prompt` 每次从 `STORY_NAMES` 候选池（共 17 个：Lucy、Helen、Ray、Mason、Triston、Clerence、Tina、Sugar、Jennifer、Landonge、Mark、Steven、Sunny、Juli、Bryce、Jenny、Nick）随机抽 `STORY_NAME_SAMPLE`（6）个填入，不把整份名单塞给模型；`writing_picker` 要求模型只输出有用词条的 `en/tag`（不输出 `zh`）、允许丢弃词条，且 `tag` 只能是 `practical`、`continuation`、`both` 之一。
 - `_story_maker_source` 是保留的旧版文本，不对外使用，改了不影响生成结果。
 - `configure_prompts(overrides)` 每次先回内置文本，再按 key 独立应用非空覆盖（空白串或缺键不覆盖），未知键抛 `ValueError`。
 - `get_prompt(name)` 返回当前生效文本；`flows` 在每次调用时读取，所以配置可以随时切换。

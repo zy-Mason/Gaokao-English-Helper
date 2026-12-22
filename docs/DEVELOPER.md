@@ -182,7 +182,7 @@ python -m mypy                            # 类型检查，配置在 mypy.ini，
 
 **调整故事人名名单**
 
-改 `story_maker` 的 `##Character Names` 一节即可。
+改 `src/llm/prompts.py` 里的 `STORY_NAMES` 候选池即可，不用动提示词正文；每次写故事由 `draft_story` 随机抽 `STORY_NAME_SAMPLE`（默认 6）个填进 `story_maker` 的 `{names}` 占位符，整份名单不会进提示词。自定义 `story_maker` 提示词时保留 `{names}` 占位符才会填人名，没有占位符则原样使用你的文本。
 
 **新增工作目录子目录**
 
