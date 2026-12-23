@@ -67,6 +67,7 @@ def test_story_prompt_holds_placeholder_instead_of_full_roster():
     for name in STORY_NAMES:
         assert name not in line
     assert "do not need to use every name" in line
+    assert "may add a name of your own only when the story really needs it" in line
 
 
 def test_build_story_prompt_fills_names_into_placeholder():

@@ -61,7 +61,7 @@ e.g. "provided he pays for his own meals" can be changed to "provided she is qua
 5.Minor grammatical changes in tense and singular/plural forms are permitted when necessary, but the core expression must remain unchanged.
 
 ##Character Names
-All person names in the story must be chosen from this list: {names}. Do not use any other person names. You do not need to use every name in the list; use only the ones your story needs.
+All person names in the story should be chosen from this list: {names}. You may add a name of your own only when the story really needs it; otherwise do not use names outside the list. You do not need to use every name in the list; use only the ones your story needs.
 
 ##Output format
 Center the title.Use <h1 align="center">TITLE</h1>.

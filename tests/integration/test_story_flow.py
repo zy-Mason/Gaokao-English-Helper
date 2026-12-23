@@ -69,10 +69,10 @@ def test_draft_story_picks_six_names_from_pool(workspace, monkeypatch):
     asyncio.run(story.draft_story([schema.new_item("high", "高")]))
 
     system = captured[0]["content"]
-    head = "must be chosen from this list: "
+    head = "should be chosen from this list: "
     names = system.split(head, 1)[1].split(".", 1)[0].split(", ")
     assert len(names) == STORY_NAME_SAMPLE == 6
     assert len(set(names)) == len(names)
     assert set(names) < set(STORY_NAMES)
-    assert "Do not use any other person names" in system
+    assert "may add a name of your own only when the story really needs it" in system
     assert "do not need to use every name" in system
