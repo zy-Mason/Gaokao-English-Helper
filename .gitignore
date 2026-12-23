@@ -9,3 +9,15 @@ geh_settings.json
 .coverage
 .coverage.*
 htmlcov/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+*.pyc
+*.pyo
+.env
+.DS_Store
+Thumbs.db
+/images/
+/.copy_images_*/
