@@ -24,11 +24,11 @@ python -m src.dev.ai           # 也要在仓库根目录用 -m 方式跑
 
 `dsocr.py` 的图片来自命令行第一个参数（`python -m src.dev.dsocr src/dev/test.jpg`），
 没有参数时读环境变量 `DSOCR_IMAGE`，两者都没有就提示用法并退出。`test.jpg` 是随仓库保留的样例图，
-与脚本同目录；取图逻辑由 `tests/unit/test_dev_dsocr.py` 覆盖。
+与脚本同目录；取图逻辑由 `tests/unit/dev/test_dev_dsocr_private.py` 覆盖。
 
 ## 约定
 
-- 本包**不参与分层检查**（`tests/integration/test_layers.py` 跳过 `dev/`），脚本可以按需 import 任意内部模块；但也正因如此，别把业务逻辑写在这里，验证完的逻辑要落到 `flows/` / `infra/`。
-- 其余规范一个都不少：文件首行版权声明、模块 docstring、`__all__` 齐全且只列真实存在的名称（`tests/integration/test_public_api.py` 会扫 `dev/`）。
+- 本包**不参与分层检查**（`tests/integration/contracts/test_layers.py` 跳过 `dev/`），脚本可以按需 import 任意内部模块；但也正因如此，别把业务逻辑写在这里，验证完的逻辑要落到 `flows/` / `infra/`。
+- 其余规范一个都不少：文件首行版权声明、模块 docstring、`__all__` 齐全且只列真实存在的名称（`tests/integration/contracts/test_public_api.py` 会扫 `dev/`）。
 - 脚本入口统一写成私有 `async def _main()` + `if __name__ == "__main__": asyncio.run(_main())`，所以 `__all__` 里没有公开函数。
 - 默认 `pytest` 不收集本目录（它不在 `pytest.ini` 的 `testpaths` 里），也不强制有测试。

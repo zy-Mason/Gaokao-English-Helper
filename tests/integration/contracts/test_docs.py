@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 SRC = ROOT / "src"
 DOCS = ROOT / "docs"
 
@@ -40,9 +40,9 @@ def _readme_files() -> list[Path]:
 
 def _markdown_files() -> list[Path]:
     found = list(DOCS.glob("*.md")) + _readme_files()
-    root_readme = ROOT / "README.md"
-    if root_readme.is_file():
-        found.append(root_readme)
+    for path in (ROOT / "README.md", ROOT / "tests" / "README.md"):
+        if path.is_file():
+            found.append(path)
     return found
 
 

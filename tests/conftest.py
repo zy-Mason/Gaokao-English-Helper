@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 import sys
 import types
 from collections.abc import Iterator
@@ -121,6 +122,31 @@ def _restore_prompts() -> Iterator[None]:
     from src.llm.prompts import configure_prompts
 
     configure_prompts({})
+
+
+@pytest.fixture(autouse=True)
+def _reset_logging() -> Iterator[None]:
+    """每个用例结束后还原全局 logging 状态，避免处理器、级别与 Web 日志串到其他用例。
+
+    这里必须直接复位模块内部的全局开关（_configured / _WEB_LOG_HANDLER 等），
+    属于测试基础设施对私有状态的约定例外，见 tests/README.md。
+    """
+    yield
+    from src import main_web
+    from src.infra import log as log_mod
+
+    log_mod.detach_file_handler()
+    log_mod._configured = False
+    base = logging.getLogger("src")
+    for handler in list(base.handlers):
+        base.removeHandler(handler)
+        handler.close()
+    base.setLevel(logging.NOTSET)
+    base.propagate = True
+    main_web._WEB_LOG_HANDLER = None
+    with main_web._LOG_LOCK:
+        main_web._LOG_LINES.clear()
+    base.addHandler(logging.NullHandler())
 
 
 REQUIRED_MARKERS = {"unit", "integration", "live"}

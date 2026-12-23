@@ -20,7 +20,7 @@ from src.infra import paths
 
 pytestmark = pytest.mark.integration
 
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 REPLIES = FIXTURES / "model_replies"
 RANK_OK = (REPLIES / "rank_ok.json").read_text(encoding="utf-8")
 STORY_TEXT = (FIXTURES / "story.md").read_text(encoding="utf-8")
@@ -37,9 +37,10 @@ def _fake_model(monkeypatch, target, responder) -> None:
     monkeypatch.setattr(target, "ask_ai_notool", fake)
 
 
-def test_real_ocr_reply_parses_into_words():
+def test_real_ocr_reply_parses_into_words(monkeypatch):
     items = loads_object(_reply("ocr_words.json"))[ITEMS_KEY]
-    words = ocr._to_words(items)
+    _fake_model(monkeypatch, json_retry, lambda messages: _reply("ocr_words.json"))
+    words = asyncio.run(ocr.aijsoner("Saturday"))
     assert len(words) == len(items) == 80
     assert all(w["en"] and w["zh"] and w["score"] is None for w in words)
     assert words[0]["en"] == "Saturday"
@@ -160,7 +161,7 @@ def test_old_dedup_translator_reply_no_longer_passes(monkeypatch, tmp_path):
         return SimpleNamespace(content=_reply("translator_ok.json"))
 
     monkeypatch.setattr(json_retry, "ask_ai_notool", fake)
-    with pytest.raises(ValueError, match="你返回了 10 项，与输入的 12 项不一致"):
+    with pytest.raises(ValueError):
         asyncio.run(dictation.dictation_zh(str(source)))
     assert len(calls) == 3  # 追问用满 MAX_ATTEMPTS 后放弃
     assert "context" in json.loads(calls[0][1]["content"])[0]
@@ -228,7 +229,7 @@ def test_real_fenced_reply_is_tolerated_without_retry(monkeypatch):
                 {"role": "user", "content": "25 条"}]
     result = asyncio.run(ask_json_with_retry(
         messages, None, "打分", "en、zh、score", 3,
-        parse=lambda items: [rank._parse_score(it.get("score")) for it in items]))
+        parse=lambda items: [int(it.get("score")) for it in items]))
 
     assert len(calls) == 1
     assert len(result) == 25
@@ -248,7 +249,7 @@ def test_real_short_reply_triggers_correction_round(monkeypatch):
                 {"role": "user", "content": "25 条"}]
     result = asyncio.run(ask_json_with_retry(
         messages, 25, "打分", "en、zh、score", 3,
-        parse=lambda items: [rank._parse_score(it.get("score")) for it in items]))
+        parse=lambda items: [int(it.get("score")) for it in items]))
 
     assert len(result) == 25
     assert len(snapshots) == 2

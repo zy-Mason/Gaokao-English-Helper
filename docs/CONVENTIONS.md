@@ -8,9 +8,9 @@
 
 | 编号 | 规范 | 违反时的表现 | 守护 |
 | --- | --- | --- | --- |
-| [C1](#c1-单向依赖不得反向) | 依赖单向，不得反向 | 低层 import 高层、`flows` 私自横向依赖 | `tests/integration/test_layers.py` |
-| [C2](#c2-公开接口与下划线私有) | 下划线不对外暴露，`__all__` 齐全 | 模块缺 `__all__`、跨模块导入私有名、星号导入 | `tests/integration/test_public_api.py` |
-| [C3](#c3-文档与代码对齐) | 文档与代码对齐，每包一份 README | 文档引用不存在的路径/名称、模块没有归属说明、旧文档与新代码打架 | `tests/integration/test_docs.py` |
+| [C1](#c1-单向依赖不得反向) | 依赖单向，不得反向 | 低层 import 高层、`flows` 私自横向依赖 | `tests/integration/contracts/test_layers.py` |
+| [C2](#c2-公开接口与下划线私有) | 下划线不对外暴露，`__all__` 齐全 | 模块缺 `__all__`、跨模块导入私有名、星号导入 | `tests/integration/contracts/test_public_api.py` |
+| [C3](#c3-文档与代码对齐) | 文档与代码对齐，每包一份 README | 文档引用不存在的路径/名称、模块没有归属说明、旧文档与新代码打架 | `tests/integration/contracts/test_docs.py` |
 | [C4](#c4-测试覆盖率与类型检查) | 测试分层，覆盖率与类型守住基线 | 用例漏标 marker、默认测试联网、覆盖率跌破底线、类型注解对不上 mypy | `pytest.ini` + `tests/conftest.py` + `.coveragerc` + `mypy.ini` |
 | [C5](#c5-提交前自检) | 改动一次到位 | 改完接口忘了改文档/`__all__` | 人工评审（见检查清单） |
 
@@ -31,7 +31,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 
 - **C1.1** 只能依赖同层或更低层；高层被低层 import 即违规。
 - **C1.2** `llm` 与 `infra` 互不依赖：`llm` 不发业务 JSON、`infra` 不调模型。两者的默认配置值是**两份人工同步的常量**（`llm/client.py` 与 `infra/config.py`），改一处必须改另一处。
-- **C1.3** `flows` 同层横向依赖必须登记在 `tests/integration/test_layers.py` 的 `FLOWS_WHITELIST`，并在注释里写明理由。现有五条：`flows.story → flows.rank`、`flows.rank` / `flows.ocr` / `flows.dictation` / `flows.writing_picker` → `flows.json_retry`。**没登记就是违规**，不要靠“就这一次”绕过去。
+- **C1.3** `flows` 同层横向依赖必须登记在 `tests/integration/contracts/test_layers.py` 的 `FLOWS_WHITELIST`，并在注释里写明理由。现有五条：`flows.story → flows.rank`、`flows.rank` / `flows.ocr` / `flows.dictation` / `flows.writing_picker` → `flows.json_retry`。**没登记就是违规**，不要靠“就这一次”绕过去。
 - **C1.4** 包内导入一律相对导入（同层 `.schema`、跨包 `..core.schema`）；不写 `sys.path` 补丁，不写 `core.*` 这种顶层名字。
 - **C1.5** `src/dev/` 不参与分层检查（脚本性质），但也别把业务逻辑写进去——验证完的逻辑要落到 `flows/` 或 `infra/`。
 - **C1.6** “顺手 import 一下”不是理由：确需越层，先改分层设计（调层号或加白名单）并写清理由，再改代码。
@@ -48,7 +48,7 @@ from ..flows.rank import score_items        # 第 1 层反向依赖第 2 层
 **怎么判、怎么改**
 
 ```powershell
-pytest tests/integration/test_layers.py     # 报错会直接列出 `模块 → 目标（反向：第 X 层依赖第 Y 层）`
+pytest tests/integration/contracts/test_layers.py     # 报错会直接列出 `模块 → 目标（反向：第 X 层依赖第 Y 层）`
 ```
 
 要么把依赖删掉（把参数从调用方传进来，像 `infra.cli.ask_story_count(limit)` 那样），要么把公共部分下沉到更低层，要么在 `FLOWS_WHITELIST` 登记并说明理由。
@@ -67,7 +67,7 @@ pytest tests/integration/test_layers.py     # 报错会直接列出 `模块 → 
 **怎么判、怎么改**
 
 ```powershell
-pytest tests/integration/test_public_api.py   # 报错会列出模块名与具体违规名称
+pytest tests/integration/contracts/test_public_api.py   # 报错会列出模块名与具体违规名称
 ```
 
 新增一个公开函数后忘了写 `__all__`：
@@ -101,7 +101,7 @@ src/core/select.py：公开定义未列入 __all__：select_items
 **怎么判**
 
 ```powershell
-pytest tests/integration/test_docs.py
+pytest tests/integration/contracts/test_docs.py
 ```
 
 报错会指出哪个文件、哪一行、哪个引用不存在（或者是哪个模块没被 README 提到）。
@@ -116,6 +116,13 @@ pytest tests/integration/test_docs.py
 | `tests/integration/` | `integration` | 跨模块链路与仓库级契约：真实落盘、导入链、分层、`__all__`、文档对齐、菜单同步 | `pytest -m integration` |
 | `tests/live/` | `live` | 在线测试，读真实配置访问模型，可能消耗额度 | 只能显式 `pytest tests/live` |
 
+分层目录内部再按被测对象划子目录，与 `src` 结构对齐：
+
+| 目录 | 子目录 | 放什么 |
+| --- | --- | --- |
+| `tests/unit/` | `core/`、`flows/`、`infra/`、`llm/`、`dev/` | 与 `src` 的五个包一一对应 |
+| `tests/integration/` | `contracts/`（全仓契约）、`flows/`（业务链路）、`app/`（入口与配置装配）、`llm/`（模型客户端白盒） | 按被测对象归组 |
+
 - **C4.1** 用例必须放在对应目录、只带对应 marker；漏标或放错目录在收集阶段就报错（`--strict-markers` + `conftest.py` 校验）。`tests/live` 不进 `testpaths`，默认 `pytest` 不会收集。
 - **C4.2** 离线测试**不联网、不需要 API Key**：模型调用用 stub/mock，`openai` 与 `nicegui` 缺失时由 `tests/conftest.py` 注入 stub。任何让默认 `pytest` 需要真 Key 或联网的改动都不合规范。
 - **C4.3** 新增功能必须有测试；修 bug 先补一条能复现的失败用例；纯函数放 `unit`，跨模块链路/契约放 `integration`。真实调模型的回归放 `tests/live` 或 `src/dev/`，不进默认测试。
@@ -127,6 +134,9 @@ pytest tests/integration/test_docs.py
   - `# type: ignore[...]` 只允许用在确实要与第三方 SDK 联合类型拉开距离的地方，必须带错误码（如 `[call-overload]`、`[arg-type]`）并写清原因；能用具体类型解决的不许用 ignore 糊。
   - `openai` / `nicegui` / `pdfpecker` 不随测试依赖安装，`mypy.ini` 对这三个模块设了 `ignore_missing_imports`；因此**装与不装运行时依赖两种环境都要零报错**（已实测四种组合：openai 装／不装 × nicegui、pdfpecker 装／不装）。不要为了过检查去改依赖清单。
   - 现状：29 个源文件 0 报错，没有 `disallow_untyped_defs` 这类更严的开关；想加更严的检查请先在 C6 里提规则，再改配置。
+- **C4.8** 公开测试与私有测试分开：`test_*.py` 只通过 `__all__` 公开名称断言行为，不得导入、访问或打桩 `src` 的下划线成员；需要白盒验证私有函数/状态的用例放同名 `*_private.py`。由 `tests/integration/contracts/test_test_hygiene.py` 扫描 AST 判定，`tests/conftest.py` 的全局状态复原夹具是唯一例外。
+- **C4.9** 测试文件清单以 [tests/README.md](../tests/README.md) 为权威：每个 `tests/unit`、`tests/integration` 下的 `test_*.py` 都必须登记，新增/改名/删除同步更新；由 `test_test_hygiene.py` 与 `test_docs.py` 判定。
+- **C4.10** 测试目录固定：`tests/unit/` 下子目录必须与 `src` 五个包一一对应、`tests/integration/` 下子目录固定为 `contracts/`、`flows/`、`app/`、`llm/`；测试文件不得直接放在 `tests/unit/`、`tests/integration/` 根下。由 `tests/integration/contracts/test_test_hygiene.py` 判定，新增/改名子目录前先改本规范与契约测试。
 
 **当前基线**
 
@@ -143,11 +153,11 @@ pytest tests/integration/test_docs.py
 | 豁免对象 | 理由 |
 | --- | --- |
 | `src/dev/*` | 手动调试脚本，本身就要真 Key 跑，输出靠人看 |
-| `src/main_cli.py` | 交互式菜单循环，输入靠 `input()` 拼装，行为由 `tests/integration/test_menu.py` 守同步 |
+| `src/main_cli.py` | 交互式菜单循环，输入靠 `input()` 拼装，行为由 `tests/integration/contracts/test_menu.py` 守同步 |
 | `src/main_web.py` | NiceGUI 事件回调与页面构建，脱离浏览器无法驱动 |
 | `src/infra/pdf.py` | 依赖 `pdfpecker`，且按设计在函数内懒加载，离线环境不保证安装 |
 
-真实模型样本用例（`tests/integration/test_model_chain.py` + `tests/fixtures/`，样本说明见 `tests/fixtures/README.md`）已把 `flows` 推到 89%；下一步补 `ocr.py` 的图片识别与失败分支（82%）与 `llm/client.py` 的请求构造断言（29%）；**不要**为了提高数字去写只走一遍赋值语句的空壳用例。
+真实模型样本用例（`tests/integration/flows/test_model_chain.py` + `tests/fixtures/`，样本说明见 `tests/fixtures/README.md`）已把 `flows` 推到 89%；下一步补 `ocr.py` 的图片识别与失败分支（82%）与 `llm/client.py` 的请求构造断言（29%）；**不要**为了提高数字去写只走一遍赋值语句的空壳用例。
 
 ```powershell
 pytest --cov                        # 离线测试 + 覆盖率，跌破 fail_under 直接失败
@@ -165,7 +175,7 @@ python -m mypy                     # 类型检查，输出 Success 才算过
 4. 新增/改名的公开名称已进 `__all__`，私有名称以下划线开头。
 5. 没引入反向依赖；若动了 `flows` 横向依赖，已登记 `FLOWS_WHITELIST` 并写理由。
 6. 改到的模块：docstring 一句话职责仍然准确；所属包 README 的模块表与要点已同步；`docs/DEVELOPER.md` 若涉及架构/契约/参数已同步。
-7. 新增文档已登记进 `docs/README.md` 导航表，`pytest tests/integration/test_docs.py` 通过。
+7. 新增文档已登记进 `docs/README.md` 导航表；新增/改名/删除测试文件已同步 `tests/README.md` 清单；`pytest tests/integration/contracts/test_docs.py` 与 `test_test_hygiene.py` 通过。
 8. 提示词或数据字段有变动时，`core/schema.py`、`llm/prompts.py`、用户手册三处一致。
 9. 文件首行是 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文，注释讲“为什么”不复述代码。
 
@@ -174,4 +184,4 @@ python -m mypy                     # 类型检查，输出 Success 才算过
 - 新增规则必须同时回答三件事：**违反时长什么样、怎么判定（测试或人工评审）、违反了怎么改**。答不上就别加。
 - 规则编号（C1–C6）不复用、不跳号重排；删规则就留空号并在提交信息里说明。
 - 规范与代码冲突时，二者必须在一个提交里对齐：要么改代码，要么先改规范并写明理由，不允许文档写一套、代码跑一套。
-- 本规范由 `tests/integration/test_docs.py` 守住“文档与代码不自相矛盾”的部分；分层、接口、测试分层的判定在各自的契约测试里。
+- 本规范由 `tests/integration/contracts/test_docs.py` 守住“文档与代码不自相矛盾”的部分；分层、接口、测试分层的判定在各自的契约测试里。

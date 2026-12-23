@@ -23,10 +23,10 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 
 - `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
 - `flows` 之间的横向依赖必须显式列入白名单：`flows.story → flows.rank`（写故事前自动补打分），以及 `rank` / `ocr` / `dictation` / `writing_picker` → `flows.json_retry`（共用 JSON 容错）。
-- 该规则由 `tests/integration/test_layers.py` 用 AST 扫描全部 import 检查，违规直接判定失败。
+- 该规则由 `tests/integration/contracts/test_layers.py` 用 AST 扫描全部 import 检查，违规直接判定失败。
 - `core` 不碰文件系统，`select` / `render` / `schema` 是纯逻辑；所有路径都由调用方传入或从 `infra.paths` 取。
 - **导入一律用相对导入**：`src` 是唯一的包根（`src/__init__.py`），同层用 `.schema`、跨包用 `..core.schema`（入口在包根，用 `.core.store`）；不写 `sys.path` 补丁，也不用 `core.*` 这类顶层绝对名，避免依赖启动目录或与第三方包重名。
-- **公开接口用 `__all__` 声明**：每个模块（含入口与 `dev` 脚本）都必须定义 `__all__`，列全自身公开的函数、类与常量；以下划线开头的名称只在文件内部使用，其他模块不得导入，跨模块 import 只能使用目标 `__all__` 里的公开名称。该规则由 `tests/integration/test_public_api.py` 用 AST 校验。
+- **公开接口用 `__all__` 声明**：每个模块（含入口与 `dev` 脚本）都必须定义 `__all__`，列全自身公开的函数、类与常量；以下划线开头的名称只在文件内部使用，其他模块不得导入，跨模块 import 只能使用目标 `__all__` 里的公开名称。该规则由 `tests/integration/contracts/test_public_api.py` 用 AST 校验。
 - **入口两段式检查**：`main_cli.py` / `main_web.py` 只在作为 `__main__` 运行时、且在任何会导入第三方依赖的业务 import 之前调用 `infra.preflight.run_dependency_check("cli" | "web")`，只检查第三方依赖（依赖缺失时也能给出可读提示）；被测试导入时不触发。Key 与配置依赖工作目录，在选定工作目录后由 `infra.config.check_workspace_config` 完成，通过后入口调用 `llm.client.configure` 与 `llm.prompts.configure_prompts` 应用生效配置。
 - **统一日志**：业务模块用 `logging.getLogger(__name__)` 记录诊断日志（logger 名以 `src.` 开头），界面文案统一调用 `infra.log.ui_log()`（记录到固定的 `UI_LOGGER_NAME` logger，级别固定 `INFO`）；入口在 `__main__` 调用 `infra.log.configure_logging()` 统一配置控制台与全局级别：stdout 只放行界面文案并原样输出正文，stderr 输出其余诊断日志（默认 WARNING），选定工作目录后调用 `infra.log.attach_file_handler` 把日志轮转写入工作目录的 `data/logs/geh.log`。并发任务用 `infra.log.task_context` 绑定 `[识别 1/3]`、`[打分 第1轮 1/2组]`、`[故事 1/2]`、`[PDF 1/2]` 等上下文标识，每个流程节点记录参数、数量、结果与耗时；Web 端只消费日志，由 `_WebLogHandler` 把界面文案（只显示正文）与带时间/级别/任务标识的诊断日志写入页面运行日志，不再接管 `sys.stdout` 或做文案去重。日志级别按 `GEH_LOG_LEVEL`（全局，兼容 `DEBUG=true`）控制（详见 [infra/README.md](../src/infra/README.md)）。
 
@@ -43,7 +43,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 | `src/flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版 → 写作表达整理的编排与 JSON 容错 | [src/flows/README.md](../src/flows/README.md) |
 | `src/dev/` | 手动调试脚本，真实调用模型，不进离线测试 | [src/dev/README.md](../src/dev/README.md) |
 
-每个模块的职责一句话写在模块 docstring 里，包 README 的“模块一览”与它同源。这是[项目规范 C3](CONVENTIONS.md#c3-文档与代码对齐)的强制要求：`tests/integration/test_docs.py` 会校验“每个包有 README”“每个模块都被所属 README 提到”“文档引用的名称真实存在”。
+每个模块的职责一句话写在模块 docstring 里，包 README 的“模块一览”与它同源。这是[项目规范 C3](CONVENTIONS.md#c3-文档与代码对齐)的强制要求：`tests/integration/contracts/test_docs.py` 会校验“每个包有 README”“每个模块都被所属 README 提到”“文档引用的名称真实存在”。
 
 ## 3. 数据契约
 
@@ -57,7 +57,7 @@ class WordItem(TypedDict):
 
 每张图片对应一个词条文件，固定为 `{"items": [WordItem, ...]}`：`images/<名>.<后缀>` 对应 `data/json/<名>.json`（同一目录里主名相同、后缀不同时按路径排序依次加 `_2`、`_3`），对应关系只由文件名决定，文件里不写来源字段。`data/json` 下全部 `*.json` 合起来就是词条库：打分与写故事时由 `core.store.load_library` 在运行时汇总成一份全局列表，磁盘上不再有汇总文件，分数、标签写回各自所属的图片文件。旧版的 `data/json/words.json` 不迁移、不删除，若存在就作为其中一个普通词条文件继续参与汇总。
 
-修改字段时必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 里各提示词的 JSON 结构说明 → `tests/unit/test_schema.py` 等纯函数断言。
+修改字段时必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 里各提示词的 JSON 结构说明 → `tests/unit/core/test_schema.py` 等纯函数断言。
 
 ### 3.1 配置文件契约
 
@@ -65,7 +65,7 @@ class WordItem(TypedDict):
 
 ## 4. 关键设计决策
 
-1. **pdfpecker 懒加载**：业务模块导入时不加载，只有入口启动预检校验依赖或真正转 PDF 时才导入；`tests/integration/test_import_chain.py` 专门断言导入全部模块后 `"pdfpecker" not in sys.modules`，防止有人把 import 挪回顶层。
+1. **pdfpecker 懒加载**：业务模块导入时不加载，只有入口启动预检校验依赖或真正转 PDF 时才导入；`tests/integration/contracts/test_import_chain.py` 专门断言导入全部模块后 `"pdfpecker" not in sys.modules`，防止有人把 import 挪回顶层。
 2. **单事件循环 + 客户端单例**：避免 `AsyncOpenAI` 连接池被反复重建，所有 `asyncio.run` 只在 `__main__` 出现一次。
 3. **识别落盘不加锁**：每张图片写入自己的同名 json，`save_items` 是同步阻塞写、中间没有 `await`，在单个事件循环内不会被其他协程打断；若将来改成多线程或多进程写入，必须自行加锁串行化。
 4. **同步阻塞调用进线程**：`md_to_pdf`、`image_to_base64` 都通过 `asyncio.to_thread` 执行，避免卡住事件循环。
@@ -113,44 +113,19 @@ macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `
 
 ### 6.2 自动化测试（默认不需要 API Key）
 
+测试分层、公开/私有测试约定、夹具与逐文件覆盖清单见 [测试指南](../tests/README.md)。
+
 ```powershell
-pytest                                   # 默认只跑离线测试（单元 + 集成，推荐）
-pytest -m unit                           # 只跑单元测试（等价 pytest tests/unit）
-pytest -m integration                    # 只跑集成测试（等价 pytest tests/integration）
-pytest tests/unit/test_config.py         # 单文件、单用例可单独运行
+pytest                                   # 默认离线测试（单元 + 集成）
+pytest -m unit                           # 只跑单元测试
+pytest -m integration                    # 只跑集成测试
+pytest tests/unit/infra/test_config.py   # 单文件、单用例可单独运行
 pytest tests/live                        # 在线测试（需真实 API Key，人工按需运行）
-pytest --cov                             # 离线测试 + 覆盖率，跌破 .coveragerc 的 fail_under 会失败（口径见项目规范 C4）
-python -m mypy                            # 类型检查，配置在 mypy.ini，必须 0 报错（口径见项目规范 C4.7）
+pytest --cov                             # 离线测试 + 覆盖率，跌破 fail_under 失败
+python -m mypy                           # 类型检查，必须 0 报错
 ```
 
-测试按**依赖隔离度与用例间是否相互影响/依赖执行顺序**拆成 `tests/unit`、`tests/integration` 与 `tests/live` 三个目录。前两者不联网、不需要 Key；`tests/live` 会读取真实配置、访问模型服务（可能消耗额度），不写入 `pytest.ini` 的默认 `testpaths`，收集阶段也会在未显式指定时跳过，因此默认 `pytest`、`pytest tests` 都不会收集，必须显式指定 `pytest tests/live`（或该目录下的测试文件）才会执行。`tests/conftest.py` 注入 `openai` / `nicegui` 的 stub 并隔离全局状态（工作目录、提示词覆盖、环境变量），未装依赖也能跑离线测试；`pytest.ini` 注册 `unit` / `integration` / `live` 标记并开启 `--strict-markers`，收集时还会强制校验目录与标记一致（`live` 用例只能放 `tests/live` 且只标 `live`），新增用例漏标或放错目录直接报错。
-
-| 分类 | 判定与运行方式 |
-| --- | --- |
-| `tests/unit/`（`@pytest.mark.unit`） | 只验证单个模块行为；模型、HTTP、`input` 等外部依赖全部用 monkeypatch/stub/mock 隔离，数据用 `tmp_path` 或夹具自建；用例互不影响、与执行顺序无关，可任意单独运行 |
-| `tests/integration/`（`@pytest.mark.integration`） | 验证跨模块协作链路与进程/仓库级契约：真实落盘、全模块导入与 `sys.modules` 状态、工作目录配置校验建模板、全仓库分层与菜单同步、公开接口与文档对齐、基于真实模型样本的解析/打分/写故事/默写回归；建议按整套运行 |
-| `tests/live/`（`@pytest.mark.live`） | 在线测试，人工运行：不隔离外部调用，读取真实配置（仓库根或上级的 `geh_settings.json`，或环境变量 `DEEPSEEK_API_KEY`）访问模型服务，可能消耗额度；依赖已安装正式依赖，不接入默认离线测试与 CI。当前含 1 条 Key 校验冒烟（只查 `/models`，不消耗 token） |
-
-| 文件 | 覆盖内容 |
-| --- | --- |
-| `tests/unit/test_schema.py` / `test_render.py` / `test_select.py` / `test_rank.py` / `test_dictation_blanks.py` / `test_dictation_zh.py` / `test_writing_picker.py` | 纯函数与隔离后的流程：词条契约（含 tag）、渲染、选词、分数归一化到 1–10、跨文件汇总打分与写回、全局 shuffle 分组、默写横线长度与序号、中文翻译按 (英文, 段落) 映射与逐处替换、写作标签解析与落盘跳过/空返回追问/写回长度校验、两列 md 生成与转义/去重/both 双章节边界 |
-| `tests/unit/test_paths.py` / `test_io.py` / `test_store.py` | `unique_path` 多级冲突、`get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`find_json_files` 排序与缺失目录、`find_latest_md` 边界、工作目录沙箱与校验报错、`validate_workspace` 不要求 images 且拒绝被文件占位的 images、`prepare_workspace`（创建 `images`、`data`、`output/md`、`output/pdf`）、`item_json_path` 图片同名映射、`copy_images` 只复制图片并自动建目标目录、复制失败不留半截目录、目标已存在时合并覆盖、`save/load` 往返与畸形词条库、`load_library` 分组与坏文件跳过、`flatten_library` 汇总、目录级 `clear_scores` / `clear_tags` |
-| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf` 同名文件、附加样式表与 `writing_` 前缀自动套用写作样式；`md_dir_to_pdf` 批量转换、跳过已存在 PDF、缺少 md 目录返回空列表；`md_dir_to_single_pdf` 合并全部 md、跳过历史合并产物、不覆盖旧合并文件、空目录边界 |
-| `tests/unit/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段/类型报错、`base_url`/`model` 规范化、空值合并、向上查找、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
-| `tests/unit/test_cli.py` / `test_preflight.py` / `test_prompts.py` / `test_json_retry.py` | 输入归一化与篇数二次确认、依赖预检与失败退出、提示词按 key 覆盖与未知键、`ask_json_with_retry` 的追问重试/条数校验/en 对应校验/耗尽（mock 模型） |
-| `tests/integration/test_import_chain.py` | 四个业务包下所有模块加 `src.main_cli`、`src.main_web` 两个入口都能导入；导入后没把 `pdfpecker` 拖进来（懒加载未被破坏） |
-| `tests/integration/test_ocr_flow.py` / `test_dictation_flows.py` | 每张图片写同名 json、同名跳过不调模型、同名不同后缀加序号、单张失败不拖累其它、空图片目录不发请求；默写版与中文默写版落盘及 PDF 调用 |
-| `tests/integration/test_story_flow.py` | 写故事时汇总全部图片词条文件，高分取词与按分数概率抽词都跨文件 |
-| `tests/integration/test_writing_picker_flow.py` | 写作表达整理：按页一次请求且只发 en/zh、模型只回 en/tag 且可乱序/丢弃词条（丢弃记为 unimportant）、标签写回 json、both 双章节/unimportant 丢弃、重跑不重复请求模型并生成一份两列 md/PDF |
-| `tests/integration/test_model_chain.py`（样本在 `tests/fixtures/`，说明见 `tests/fixtures/README.md`） | 真实模型返回（OCR 拆词、打分、旧版去重翻译、故事、两类坏回复）驱动解析与重发追问、3 轮打分与整组失败保留原分、写故事与单篇失败兜底、默写与中文默写（12 处加粗按段落语境逐处翻译）；只替换 `ask_ai_notool`，其余走生产代码 |
-| `tests/integration/test_workspace_config.py` | 工作目录配置校验链路：无配置按失败类型决定是否自动生成模板、已有配置不被改动、模板写入失败提示 |
-| `tests/integration/test_workspace_setup.py` | 工作目录设置：已有 images 不再询问；没有 images 时询问来源目录并复制图片（保留原照片）；来源目录不存在或没有图片时重输；工作目录不存在时重输；images 被同名文件占位时提示重输；复制失败时 CLI 重问来源目录且不切换工作目录，Web 保持 busy 到复制结束、复制失败不改工作目录、成功才切换并应用配置 |
-| `tests/integration/test_menu.py` / `test_layers.py` | `main_cli` 菜单三处同步；依赖方向禁止反向依赖、`flows` 横向依赖必须在 `FLOWS_WHITELIST` 中（`--strict-layers` 仅为兼容旧命令保留） |
-| `tests/integration/test_public_api.py` | 公开接口契约：每个模块都定义完整的 `__all__`（无重复、无私有名、无不存在的名称），跨模块只能导入目标 `__all__` 中的公开名称，禁止私有名称与星号导入 |
-| `tests/integration/test_docs.py` | 文档与代码对齐契约：每个包有 README、模块 docstring 非空、每个模块被所属 README 提到、`docs/` 导航收录全部文档、相对链接与锚点可解析、反引号引用的路径与公开名真实存在 |
-| `tests/live/test_live_api.py` | 在线回归：用真实配置调用 `/models` 校验 Key 可用；缺 Key 或配置非法时直接失败并提示配置路径或环境变量 |
-
-注意离线测试（`unit` / `integration`）中的模型调用均被 mock/stub 替换；`tests/live/` 不做替换、需要人工运行，真实 OCR、打分、写故事、翻译链路回归仍可结合 `src/dev/` 手动查看输出。本地离线测试、覆盖率与类型检查只需要安装 `src/requirements-dev.txt`（离线用例不联网，缺 `openai` / `nicegui` 时由 conftest 注入 stub；mypy 对这三个第三方库设了 `ignore_missing_imports`）。
+离线测试不联网、不需要 Key；`tests/live` 默认不进入 `pytest` 收集，必须显式指定。测试细则与清单见 [tests/README.md](../tests/README.md)。
 
 ### 6.3 手动调试脚本（会真实调用模型）
 

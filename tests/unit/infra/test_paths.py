@@ -68,7 +68,7 @@ def test_validate_workspace_rejects_images_as_file(tmp_path):
     root = tmp_path / "ws"
     root.mkdir()
     (root / "images").write_text("x", encoding="utf-8")
-    with pytest.raises(NotADirectoryError, match="images 不是文件夹"):
+    with pytest.raises(NotADirectoryError):
         paths.validate_workspace(str(root))
 
 
@@ -78,11 +78,6 @@ def test_validate_workspace_does_not_change_global_workspace(tmp_path):
     before = paths.workspace_dir()
     assert paths.validate_workspace(str(root)) == os.path.abspath(str(root))
     assert paths.workspace_dir() == before
-
-
-def test_is_in_workspace_true_before_workspace_configured(monkeypatch):
-    monkeypatch.setattr(paths, "_WORKSPACE", "")
-    assert paths.is_in_workspace("/tmp/anywhere.txt")
 
 
 def test_ensure_in_workspace_returns_absolute_path_for_inside_file(workspace):

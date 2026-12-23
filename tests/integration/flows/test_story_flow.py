@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""写故事选词：运行时汇总全部图片词条文件，高分取词与按概率抽词都跨文件。"""
+"""写故事流程：跨文件汇总选词，以及每篇只把随机抽到的 6 个人名交给模型。"""
 import asyncio
 import os
 
@@ -8,7 +8,7 @@ import pytest
 from src.core import schema, store
 from src.flows import story
 from src.infra import paths
-from src.llm.prompts import STORY_NAME_SAMPLE, STORY_NAMES
+from src.llm.prompts import STORY_NAME_SAMPLE, STORY_NAMES, STORY_NAMES_PLACEHOLDER
 
 pytestmark = pytest.mark.integration
 
@@ -54,8 +54,14 @@ def test_make_stories_picks_by_score_across_files(workspace, monkeypatch):
 
 
 def test_draft_story_picks_six_names_from_pool(workspace, monkeypatch):
-    """每篇故事只把随机抽到的 6 个人名喂给模型，完整名单不进入提示词。"""
+    """每篇故事只把随机抽到的 6 个人名喂给模型，其余候选名不进入提示词。"""
     captured: list[dict[str, str]] = []
+    chosen = ["Lucy", "Helen", "Ray", "Mason", "Triston", "Mark"]
+    sample_calls: list[tuple[tuple[str, ...], int]] = []
+
+    def fake_sample(population, k):
+        sample_calls.append((tuple(population), k))
+        return list(chosen)
 
     class _Answer:
         content = "# story"
@@ -64,15 +70,15 @@ def test_draft_story_picks_six_names_from_pool(workspace, monkeypatch):
         captured.extend(messages)
         return _Answer()
 
+    monkeypatch.setattr(story.random, "sample", fake_sample)
     monkeypatch.setattr(story, "ask_ai_notool", fake_ask)
 
     asyncio.run(story.draft_story([schema.new_item("high", "高")]))
 
+    assert sample_calls == [(STORY_NAMES, STORY_NAME_SAMPLE)]
     system = captured[0]["content"]
-    head = "should be chosen from this list: "
-    names = system.split(head, 1)[1].split(".", 1)[0].split(", ")
-    assert len(names) == STORY_NAME_SAMPLE == 6
-    assert len(set(names)) == len(names)
-    assert set(names) < set(STORY_NAMES)
-    assert "may add a name of your own only when the story really needs it" in system
-    assert "do not need to use every name" in system
+    assert STORY_NAMES_PLACEHOLDER not in system
+    assert ", ".join(chosen) in system
+    for name in STORY_NAMES:
+        if name not in chosen:
+            assert name not in system

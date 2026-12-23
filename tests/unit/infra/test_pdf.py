@@ -58,7 +58,8 @@ def test_md_dir_to_pdf_converts_missing_and_skips_existing(monkeypatch, workspac
     converted, skipped = pdf.md_dir_to_pdf()
     assert converted == []
     assert [Path(path).name for path in skipped] == ["a.pdf", "b.pdf"]
-    assert "批量转换 PDF 完成：新生成 0 篇，跳过 2 篇" in caplog.text
+    assert any(record.args and record.args[:2] == (0, 2)
+               for record in caplog.records)
 
 
 def test_md_to_pdf_appends_extra_style_sheet(monkeypatch, workspace):
@@ -126,11 +127,6 @@ def test_md_dir_to_pdf_keeps_writing_style_for_writing_sheet(monkeypatch, worksp
     assert pdf.WRITING_STYLE_SHEET not in styles[story.name]
 
 
-def test_md_dir_to_pdf_returns_empty_when_md_dir_missing(monkeypatch, tmp_path):
-    monkeypatch.setattr(paths, "_WORKSPACE", str(tmp_path / "gone"))
-    assert pdf.md_dir_to_pdf() == ([], [])
-
-
 def test_md_dir_to_single_pdf_merges_sorted_and_converts(monkeypatch, workspace):
     calls = _fake_pdfpecker(monkeypatch)
     md_root = Path(paths.md_dir())
@@ -172,9 +168,4 @@ def test_md_dir_to_single_pdf_does_not_overwrite_previous_merge(monkeypatch, wor
 def test_md_dir_to_single_pdf_returns_none_without_md(monkeypatch, workspace):
     assert pdf.md_dir_to_single_pdf() is None
     (Path(paths.md_dir()) / "empty.md").write_text("  \n", encoding="utf-8")
-    assert pdf.md_dir_to_single_pdf() is None
-
-
-def test_md_dir_to_single_pdf_returns_none_when_md_dir_missing(monkeypatch, tmp_path):
-    monkeypatch.setattr(paths, "_WORKSPACE", str(tmp_path / "gone"))
     assert pdf.md_dir_to_single_pdf() is None

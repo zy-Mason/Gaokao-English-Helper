@@ -2,7 +2,7 @@
 
 > 导航：[src 总览](../README.md)｜[项目规范](../../docs/CONVENTIONS.md)｜[开发者手册](../../docs/DEVELOPER.md)
 
-分层位置：**第 0 层**（与 `llm/` 并列最底层），不 import 任何内部包；`core`、`flows` 与两个入口都依赖它，反向依赖会被 `tests/integration/test_layers.py` 直接判失败。
+分层位置：**第 0 层**（与 `llm/` 并列最底层），不 import 任何内部包；`core`、`flows` 与两个入口都依赖它，反向依赖会被 `tests/integration/contracts/test_layers.py` 直接判失败。
 
 本包统一口径：
 
@@ -93,10 +93,10 @@
 
 | 测试文件 | 覆盖内容 |
 | --- | --- |
-| `tests/unit/test_paths.py` | 工作目录沙箱、`validate_workspace`（含 `images` 被文件占位报错）/ `prepare_workspace`、`md_dir` / `pdf_dir` 布局、越界报错、`unique_path` |
-| `tests/unit/test_io.py` | `get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`copy_images` 只复制图片并自动建目标目录、复制中途失败不留半截目录、目标已存在时合并覆盖、`find_json_files`、`find_latest_md` 边界（只扫 `output/md`、跳过写作整理与合并产物） |
-| `tests/unit/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf`、附加样式表追加、`writing_` 前缀自动套用写作样式、`md_dir_to_pdf` 批量转换与跳过已存在 PDF、`md_dir_to_single_pdf` 合并排序/跳过历史合并产物/不覆盖旧合并文件/空目录边界 |
-| `tests/unit/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段报错、空值合并、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
-| `tests/unit/test_cli.py` | 输入归一化与篇数二次确认 |
-| `tests/unit/test_log.py` | 全局级别与环境变量、轮转备份、切换工作目录、挂盘失败降级、任务上下文与 PDF 上下文、界面文案走 stdout / 诊断日志走 stderr 分流、Web 日志格式与模型客户端日志 |
-| `tests/unit/test_preflight.py` | 依赖预检与失败退出 |
+| `tests/unit/infra/test_paths.py` / `test_paths_private.py` | 工作目录沙箱、`validate_workspace`（含 `images` 被文件占位报错）/ `prepare_workspace`、`md_dir` / `pdf_dir` 布局、越界报错、`unique_path` |
+| `tests/unit/infra/test_io.py` / `test_io_private.py` | `get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`copy_images` 只复制图片并自动建目标目录、复制中途失败不留半截目录、目标已存在时合并覆盖、`find_json_files`、`find_latest_md` 边界（只扫 `output/md`、跳过写作整理与合并产物） |
+| `tests/unit/infra/test_pdf.py` / `test_pdf_private.py` | `md_to_pdf` 输出到 `output/pdf`、附加样式表追加、`writing_` 前缀自动套用写作样式、`md_dir_to_pdf` 批量转换与跳过已存在 PDF、`md_dir_to_single_pdf` 合并排序/跳过历史合并产物/不覆盖旧合并文件/空目录边界 |
+| `tests/unit/infra/test_config.py` / `test_config_private.py` | 模板字段与拒绝覆盖、配置解析与未知字段报错、空值合并、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
+| `tests/unit/infra/test_cli.py` | 输入归一化与篇数二次确认 |
+| `tests/unit/infra/test_log.py` / `test_log_private.py` / `tests/integration/flows/test_logging_flow.py` / `test_web_logging_private.py` | 全局级别与环境变量、轮转备份、切换工作目录、挂盘失败降级、界面文案走 stdout / 诊断日志走 stderr 分流；任务上下文与 PDF 上下文落盘；Web 日志格式 |
+| `tests/unit/infra/test_preflight.py` | 依赖预检与失败退出 |

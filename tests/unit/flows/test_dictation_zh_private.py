@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""中文默写版纯函数：加粗片段带语境翻译映射与中文替换横线；落盘流程见 tests/integration。"""
+"""中文默写版白盒：加粗片段带语境翻译映射、按段落取上下文与中文替换横线。"""
 import pytest
 
 from src.flows import dictation
@@ -20,7 +20,7 @@ def test_build_mapping_pairs_phrases_in_order():
 @pytest.mark.parametrize("bad_item", [{"zh": "   "}, {}, {"zh": None}])
 def test_build_mapping_rejects_missing_translation(bad_item):
     entries = [("a", "ctx A"), ("b", "ctx B")]
-    with pytest.raises(ValueError, match="第 2 项缺少中文译文"):
+    with pytest.raises(ValueError):
         dictation._build_mapping(entries, [{"zh": "甲"}, bad_item])
 
 

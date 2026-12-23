@@ -162,13 +162,3 @@ def test_find_latest_md_only_scans_md_dir(workspace):
     outside = Path(workspace) / "loose.md"
     outside.write_text("", encoding="utf-8")
     assert io.find_latest_md() is None
-
-
-def test_find_latest_md_returns_none_when_workspace_missing(monkeypatch, tmp_path):
-    monkeypatch.setattr(paths, "_WORKSPACE", str(tmp_path / "missing"))
-    assert io.find_latest_md() is None
-
-
-def test_find_latest_md_returns_none_when_workspace_unset(monkeypatch):
-    monkeypatch.setattr(paths, "_WORKSPACE", "")
-    assert io.find_latest_md() is None

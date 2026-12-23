@@ -48,13 +48,13 @@
 
 ## 改数据契约时要同步的地方
 
-改 `WordItem` 字段或键名，必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 各提示词的 JSON 结构说明 → `tests/unit/test_schema.py` 等纯函数断言。详见 [开发者手册 · 数据契约](../../docs/DEVELOPER.md#3-数据契约)。
+改 `WordItem` 字段或键名，必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 各提示词的 JSON 结构说明 → `tests/unit/core/test_schema.py` 等纯函数断言。详见 [开发者手册 · 数据契约](../../docs/DEVELOPER.md#3-数据契约)。
 
 ## 相关测试
 
 | 测试文件 | 覆盖内容 |
 | --- | --- |
-| `tests/unit/test_schema.py` | 键名常量、`new_item` 初始值、`has_score` 判定、`loads_object` 容错 |
-| `tests/unit/test_store.py` | `load_items` / `save_items` 往返、`load_library` 分组与坏文件跳过、`flatten_library` 汇总、畸形词条库报错、`clear_scores` / `clear_tags` 目录级计数 |
-| `tests/unit/test_select.py` | 高分取 N、加权抽样、全 0 分退化、排序稳定性 |
-| `tests/unit/test_render.py` | 渲染行格式 |
+| `tests/unit/core/test_schema.py` | 键名常量、`new_item` 初始值、`has_score` 判定、`loads_object` 容错 |
+| `tests/unit/core/test_store.py` | `load_items` / `save_items` 往返、`load_library` 分组与坏文件跳过、`flatten_library` 汇总、畸形词条库报错、`clear_scores` / `clear_tags` 目录级计数 |
+| `tests/unit/core/test_select.py` | 高分取 N、加权抽样、全 0 分退化、排序稳定性 |
+| `tests/unit/core/test_render.py` | 渲染行格式 |

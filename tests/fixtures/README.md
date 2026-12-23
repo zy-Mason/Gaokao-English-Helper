@@ -1,6 +1,6 @@
 # 测试样本（tests/fixtures）
 
-`tests/integration/test_model_chain.py` 用的真实模型产出，**未做人工改写**。
+`tests/integration/flows/test_model_chain.py` 用的真实模型产出，**未做人工改写**。
 
 来源：2026-12-19 用 `deepseek-flash` 跑通 `src` 链路产出：三页词典扫描图 → `dsocr` → `aijsoner` → `ranker`（3 轮）→ `story_maker` → `translator`，另加两次刻意诱导的坏回复。样本里没有任何 Key、账号或个人信息。
 

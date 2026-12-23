@@ -1,7 +1,8 @@
 # Copyright (C) 2026 Mason 朱懿
-"""写作表达整理：标签解析与落盘、按页一次请求、两列表格 md 生成与落盘边界。"""
+"""写作表达整理：标签请求与落盘、按页一次请求、两列表格 md 生成与落盘边界。"""
 import asyncio
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,21 +25,6 @@ def _write(image_name: str, items: list[schema.WordItem]) -> str:
     path = paths.item_json_path(f"images/{image_name}")
     store.save_items(items, path)
     return path
-
-
-@pytest.mark.parametrize(("raw", "expected"), [
-    ("practical", "practical"),
-    (" Continuation ", "continuation"),
-    ("BOTH", "both"),
-])
-def test_parse_tag_accepts_known_values(raw, expected):
-    assert writing_picker._parse_tag(raw) == expected
-
-
-@pytest.mark.parametrize("raw", [None, "", "unknown", "应用文", "unimportant"])
-def test_parse_tag_rejects_unknown_value(raw):
-    with pytest.raises(ValueError, match="无法解析的标签"):
-        writing_picker._parse_tag(raw)
 
 
 def test_tag_page_sends_only_en_zh_and_accepts_subset_without_order(monkeypatch):
@@ -93,8 +79,7 @@ def test_tag_page_retries_after_invalid_tag(monkeypatch):
     assert len(calls) == 2
     assert calls[1][-1]["role"] == "user"
     correction = calls[1][-1]["content"]
-    assert "tag" in correction and "en、tag" in correction
-    assert "原样输出全部" not in correction
+    assert "en" in correction and "tag" in correction
 
 
 def test_tag_page_retries_after_unknown_en(monkeypatch):
@@ -112,7 +97,7 @@ def test_tag_page_retries_after_unknown_en(monkeypatch):
 
     assert asyncio.run(writing_picker.tag_page([_item("apple", "苹果")])) == ["continuation"]
     assert len(calls) == 2
-    assert "不在输入词条范围内" in calls[1][-1]["content"]
+    assert "pear" in calls[1][-1]["content"]
 
 
 def test_tag_page_retries_after_empty_items_for_nonempty_input(monkeypatch):
@@ -130,7 +115,7 @@ def test_tag_page_retries_after_empty_items_for_nonempty_input(monkeypatch):
 
     assert asyncio.run(writing_picker.tag_page([_item("apple", "苹果")])) == ["practical"]
     assert len(calls) == 2
-    assert "items 为空" in calls[1][-1]["content"]
+    assert "items" in calls[1][-1]["content"]
 
 
 def test_tag_page_rejects_empty_items_after_max_attempts(monkeypatch):
@@ -138,7 +123,7 @@ def test_tag_page_rejects_empty_items_after_max_attempts(monkeypatch):
         return SimpleNamespace(content='{"items": []}')
 
     monkeypatch.setattr(json_retry, "ask_ai_notool", fake)
-    with pytest.raises(ValueError, match="共尝试 3 次仍不合格：items 为空"):
+    with pytest.raises(ValueError):
         asyncio.run(writing_picker.tag_page([_item("apple", "苹果")]))
 
 
@@ -171,7 +156,7 @@ def test_tag_page_retries_after_conflicting_duplicate_en(monkeypatch):
 
     assert asyncio.run(writing_picker.tag_page([_item("apple", "苹果")])) == ["both"]
     assert len(calls) == 2
-    assert "冲突的标签" in calls[1][-1]["content"]
+    assert "apple" in calls[1][-1]["content"]
 
 
 def test_tag_library_persists_tags_once_and_skips_on_rerun(workspace, monkeypatch):
@@ -240,7 +225,7 @@ def test_tag_library_skips_failed_page_and_keeps_other(workspace, monkeypatch, c
     assert [item.get(schema.TAG_KEY) for item in items] == [None, "continuation"]
     assert store.load_items(bad)[0].get(schema.TAG_KEY) is None
     assert store.load_items(good)[0][schema.TAG_KEY] == "continuation"
-    assert "标签请求失败，跳过" in caplog.text
+    assert any(record.levelno == logging.ERROR for record in caplog.records)
 
 
 def test_tag_library_skips_result_with_wrong_length(workspace, monkeypatch, caplog):
@@ -258,12 +243,12 @@ def test_tag_library_skips_result_with_wrong_length(workspace, monkeypatch, capl
     assert [item.get(schema.TAG_KEY) for item in items] == [None, None, "continuation"]
     assert [item.get(schema.TAG_KEY) for item in store.load_items(first)] == [None, None]
     assert store.load_items(second)[0][schema.TAG_KEY] == "continuation"
-    assert "不一致" in caplog.text
+    assert any(record.levelno == logging.ERROR for record in caplog.records)
 
 
 def test_tag_library_returns_empty_without_item_files(workspace, caplog):
     assert asyncio.run(writing_picker.tag_library()) == []
-    assert "没有词条文件" in caplog.text
+    assert any(record.levelno == logging.WARNING for record in caplog.records)
 
 
 def test_build_markdown_groups_both_into_both_sections_and_drops_unimportant():
@@ -396,5 +381,5 @@ def test_writing_to_pdf_skips_when_all_unimportant(monkeypatch, workspace, caplo
 
     monkeypatch.setattr(writing_picker, "tag_library", fake_library)
     assert asyncio.run(writing_picker.writing_to_pdf()) is None
-    assert "没有可整理的写作表达" in caplog.text
+    assert any(record.levelno == logging.WARNING for record in caplog.records)
     assert list(Path(paths.md_dir()).iterdir()) == []

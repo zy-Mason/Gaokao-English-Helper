@@ -11,7 +11,7 @@ import pytest
 
 from src import main_cli
 
-CLI_PATH = Path(__file__).resolve().parents[2] / "src" / "main_cli.py"
+CLI_PATH = Path(__file__).resolve().parents[3] / "src" / "main_cli.py"
 
 pytestmark = pytest.mark.integration
 

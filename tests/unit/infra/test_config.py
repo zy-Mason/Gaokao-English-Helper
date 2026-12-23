@@ -132,31 +132,6 @@ def test_load_config_rejects_malformed_content(tmp_path, content, fragment):
         assert "行第" in message
 
 
-@pytest.mark.parametrize(("value", "fragment"), [
-    ("   ", "不能为空白字符串"),
-    ("https://exa mple.com", "不能包含空白字符"),
-    ("ftp://example.com", "必须是 http:// 或 https:// 开头"),
-    ("https://", "必须是 http:// 或 https:// 开头"),
-    ("https://example.com/?a=1", "不能包含查询参数或片段"),
-    ("https://example.com/#top", "不能包含查询参数或片段"),
-])
-def test_normalize_base_url_rejects_invalid(value, fragment):
-    with pytest.raises(config.ConfigError) as excinfo:
-        config._normalize_base_url(value, "测试配置")
-    message = str(excinfo.value)
-    assert fragment in message
-    assert message.startswith("测试配置：")
-
-
-@pytest.mark.parametrize(("value", "expected"), [
-    ("https://example.com", "https://example.com/"),
-    ("HTTPS://example.com/v1", "https://example.com/v1/"),
-    ("http://example.com/api/", "http://example.com/api/"),
-])
-def test_normalize_base_url_adds_trailing_slash(value, expected):
-    assert config._normalize_base_url(value, "测试配置") == expected
-
-
 @pytest.mark.parametrize("model", ["   ", "deep seek"])
 def test_resolve_settings_rejects_invalid_model(model):
     with pytest.raises(config.ConfigError):

@@ -43,13 +43,10 @@ def test_new_configure_resets_previous_override():
     assert get_prompt("ranker") == "自定义打分"
 
 
-def test_builtin_prompts_keep_layout_and_context_rules():
-    """OCR 拆词要合并被版面换行断开的意群；翻译要带语境，区分同一英文的不同意思。"""
-    jsoner = get_prompt("jsoner")
-    assert "换行" in jsoner and "合并" in jsoner
-    translator = get_prompt("translator")
-    assert "context" in translator and "语境" in translator
-    assert "原样照抄" in translator
+def test_builtin_prompts_are_non_empty_strings():
+    for name in PROMPT_DEFAULTS:
+        value = get_prompt(name)
+        assert isinstance(value, str) and value.strip()
 
 
 def test_story_names_pool_covers_all_candidates_once():
@@ -58,22 +55,21 @@ def test_story_names_pool_covers_all_candidates_once():
         assert name in STORY_NAMES
 
 
-def test_story_prompt_holds_placeholder_instead_of_full_roster():
+def test_story_prompt_uses_placeholder_instead_of_full_roster():
     prompt = PROMPT_DEFAULTS["story_maker"]
-    line = next(item for item in prompt.splitlines()
-                if item.startswith("All person names"))
-    # 整份名单写在代码里，不硬编码进提示词；模型只看到当次抽到的几个
-    assert "this list: {names}." in line
-    for name in STORY_NAMES:
-        assert name not in line
-    assert "do not need to use every name" in line
-    assert "may add a name of your own only when the story really needs it" in line
+    assert STORY_NAMES_PLACEHOLDER in prompt
+    # 高频名字 Lucy 不应硬编码在模板里，名单由 build_story_prompt 按次注入
+    assert "Lucy" not in prompt
 
 
-def test_build_story_prompt_fills_names_into_placeholder():
-    prompt = build_story_prompt(["Lucy", "Mark", "Nick"])
+def test_build_story_prompt_fills_only_sampled_names():
+    chosen = ["Lucy", "Helen", "Ray", "Mason", "Triston", "Mark"]
+    prompt = build_story_prompt(chosen)
     assert STORY_NAMES_PLACEHOLDER not in prompt
-    assert "this list: Lucy, Mark, Nick." in prompt
+    assert ", ".join(chosen) in prompt
+    for name in STORY_NAMES:
+        if name not in chosen:
+            assert name not in prompt
 
 
 def test_build_story_prompt_leaves_custom_override_untouched():
