@@ -4,21 +4,10 @@
 
 ## 1. 架构总览
 
-命令行走完一条"图片 → 词条 → 分数 → 故事 → PDF"的链路，代码按职责分为四层加一个入口：
+命令行走完一条"图片 → 词条 → 分数 → 故事 → PDF"的链路，代码按职责分为四层加一个入口，**依赖方向严格自下而上单向**，只能依赖同级或更低层：
 
 ```
-src/                          包根（启动用 python -m src.main_cli）
-main_cli.py / main_web.py     入口：命令行 / 网页
-  └── flows/                  业务流程
-        ├── core/             领域层（无 IO）
-        │     └── infra/      基础设施
-        └── llm/              模型调用
-```
-
-**依赖方向严格自下而上单向**，只能依赖同级或更低层：
-
-```
-infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
+infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 ```
 
 - `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
@@ -147,7 +136,7 @@ macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `
 
 ## 8. 代码约定
 
-完整规范（含判定方式与违规处理）见[项目规范（CONVENTIONS.md）](CONVENTIONS.md)，agent 常驻速查见 [AGENTS.md](../AGENTS.md)；这里不再复述摘要。
+完整规范（含判定方式与提交前自检）见[项目规范（CONVENTIONS.md）](CONVENTIONS.md)，agent 常驻速查见 [AGENTS.md](../AGENTS.md)；这里不再复述摘要。
 
 ## 9. 已知边界
 
@@ -156,8 +145,5 @@ macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `
 - **运行时全量汇总**：打分与写故事每次都在内存里汇总 `data/json` 下全部词条文件，词条量大时汇总与选词是 O(全量) 的内存操作；打分只写回有变化的文件。
 - **多轮打分成本**：`ROUNDS=3` 意味着约 3 倍请求量，词条多时耗时与费用明显。
 - **模型链路以手动验证为主**：离线测试（`tests/` 的 `unit` / `integration`）只覆盖纯函数、基础设施与隔离后的解析/容错逻辑；`tests/live/` 目前只有 Key 校验冒烟，真实 OCR / 打分 / 写故事 / 翻译 / 写作表达整理回归仍需人工运行 `tests/live` 扩展用例或 `src/dev/` 下的脚本。
-- **写作标签已落盘**：`writing_picker` 把每个词条的 `tag` 写回各自 json，重复运行只处理未打标签词条并重新生成 md/PDF；想对已打标签词条重新分类，用菜单选项 5（`core.store.clear_tags`）清除全部标签后再运行即可。
 
-## 10. 许可
-
-AGPL-3.0，详见仓库根目录 [LICENSE](../LICENSE)。Copyright (C) 2026 Mason 朱懿。
+许可：AGPL-3.0，详见[用户手册 · 许可](USER.md#9-许可)与根目录 [LICENSE](../LICENSE)。Copyright (C) 2026 Mason 朱懿。

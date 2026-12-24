@@ -37,10 +37,4 @@
 - 不读配置文件、不扫描工作目录（那是 `infra/config.py` 与入口的职责）；这里只接受 `configure` 传入的参数。
 - 不 import `infra`，所以默认值与 `infra/config.py` 是**两份人工同步的常量**，改一处要改两处。
 
-## 相关测试
-
-测试覆盖内容以 [测试指南 · 测试文件清单](../../tests/README.md#5-测试文件清单) 为准，这里只列本包相关的测试文件：
-
-- `tests/unit/llm/test_prompts.py`
-- `tests/integration/llm/test_client_logging_private.py`
-- `tests/integration/contracts/test_verify_import_chain.py`
+本包测试见 [测试指南 · 测试文件清单](../../tests/README.md#5-测试文件清单)。

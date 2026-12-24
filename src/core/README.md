@@ -46,15 +46,6 @@
 
 - `render({"items": [...]})` → 每行 `英文 中文 分数`，作为写故事请求的 user 消息。
 
-## 改数据契约时要同步的地方
+改 `WordItem` 字段或键名时，按[开发者手册 · 数据契约](../../docs/DEVELOPER.md#3-数据契约)的同步清单逐处修改。
 
-改 `WordItem` 字段或键名，必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 各提示词的 JSON 结构说明 → `tests/unit/core/test_schema.py` 等纯函数断言。详见 [开发者手册 · 数据契约](../../docs/DEVELOPER.md#3-数据契约)。
-
-## 相关测试
-
-测试覆盖内容以 [测试指南 · 测试文件清单](../../tests/README.md#5-测试文件清单) 为准，这里只列本包相关的测试文件：
-
-- `tests/unit/core/test_schema.py`
-- `tests/unit/core/test_store.py`
-- `tests/unit/core/test_select.py`
-- `tests/unit/core/test_render.py`
+本包测试见 [测试指南 · 测试文件清单](../../tests/README.md#5-测试文件清单)。

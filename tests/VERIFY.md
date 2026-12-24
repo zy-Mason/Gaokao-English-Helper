@@ -4,10 +4,6 @@
 
 本文件是仓库门禁的**权威清单**：每个门禁检查什么、由哪个文件实现、守护哪条规范、怎么运行，都只在这里维护。`docs/CONVENTIONS.md` 的“守护”列和 `docs/VERIFY.md` 只链接到这里，不复述清单。命名约定、新增流程与门禁边界见 [docs/VERIFY.md](../docs/VERIFY.md)。
 
-## 运行方式
-
-通用命令见 [测试指南 · 常用命令](README.md#常用命令)；每个门禁的运行命令见各小节。
-
 ## verify-import-chain
 
 - **实现**：`tests/integration/contracts/test_verify_import_chain.py`

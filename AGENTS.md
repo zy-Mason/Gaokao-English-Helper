@@ -6,15 +6,20 @@
 
 高考英语单词助手（Gaokao-English-Helper）：把词汇书照片 OCR 成词条 → 打分 → 让模型写故事 → 生成默写版与写作整理 → 输出 Markdown / PDF。Python 3.11，命令行（`src/main_cli.py`）与 NiceGUI 网页（`src/main_web.py`）共用同一套 `flows` 业务代码。
 
-## 必读顺序
+## 必读顺序与事实归属
 
-| 要改什么 | 先读什么 |
+同一份事实只放一处，完整分工见 [CONVENTIONS · C3 文档分工](docs/CONVENTIONS.md#c3-文档与代码对齐)。按要做什么或查什么找对应文档；改代码时按项目规范 → 开发者手册 → 所属包 README 的顺序读：
+
+| 要做什么 / 查什么 | 看哪里 |
 | --- | --- |
-| 代码、接口、分层 | [docs/CONVENTIONS.md](docs/CONVENTIONS.md) → [docs/DEVELOPER.md](docs/DEVELOPER.md) → 所属包 README |
-| 测试 | [tests/README.md](tests/README.md) |
-| 文档 | [docs/README.md](docs/README.md) 与本文件“事实归属”表 |
+| 改代码、接口、分层（硬约束与判定方式） | [docs/CONVENTIONS.md](docs/CONVENTIONS.md) |
+| 架构、数据契约、扩展指南 | [docs/DEVELOPER.md](docs/DEVELOPER.md) |
+| 包与模块细节、公开接口 | [src 总览](src/README.md)、各包 README 与模块 docstring |
+| 测试分层、夹具、逐文件清单 | [tests/README.md](tests/README.md) |
 | 查门禁、加门禁 | [tests/VERIFY.md](tests/VERIFY.md) 与 [docs/VERIFY.md](docs/VERIFY.md) |
 | 查某个设计为什么这样定 | [docs/decision/README.md](docs/decision/README.md) |
+| 用户操作、菜单、产物、常见问题 | [docs/USER.md](docs/USER.md) |
+| 文档导航 | [docs/README.md](docs/README.md) |
 
 ## 常用命令
 
@@ -36,21 +41,8 @@ pytest tests/live                        # 在线测试，需真实 API Key，�
 - **文档对齐**：每个包有 README；每个模块有中文职责 docstring 并被所属包 README 提到；文档里的路径、模块名、公开名称必须真实存在。
 - **测试分层**：`tests/unit` / `tests/integration` / `tests/live` 与 marker 必须一致；公开测试不碰 `src` 私有成员，白盒测试放 `*_private.py`。
 - **登记同步**：新增/改名/删除测试文件同步 [tests/README.md](tests/README.md)；新增文档同步 [docs/README.md](docs/README.md)，决策文档同步 [docs/decision/README.md](docs/decision/README.md)。
-- **文件头与语言**：每个文件首行写 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文，注释解释原因而非复述代码（见 C5 第 9 条）。
+- **文件头与语言**：每个文件首行写 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文，注释解释原因而非复述代码（见 C5）。
 - **决策留痕**：有取舍的长期决定写进 [docs/decision/](docs/decision/README.md)，其他地方只链接不复述。
-
-## 事实归属
-
-同一份事实只放一处，完整分工见 [CONVENTIONS · C3 文档分工](docs/CONVENTIONS.md#c3-文档与代码对齐)。快速入口：
-
-- 硬约束、判定方式、提交前自检：[docs/CONVENTIONS.md](docs/CONVENTIONS.md)
-- 架构、数据契约、扩展指南：[docs/DEVELOPER.md](docs/DEVELOPER.md)
-- 测试分层、夹具、逐文件清单：[tests/README.md](tests/README.md)
-- 门禁清单：[tests/VERIFY.md](tests/VERIFY.md)；门禁约定与新增流程：[docs/VERIFY.md](docs/VERIFY.md)
-- 包与模块细节、公开接口：`src/<包>/README.md` 与模块 docstring
-- 用户操作、菜单、产物、常见问题：[docs/USER.md](docs/USER.md)
-- 设计决策的“为什么、放弃了什么”：[docs/decision/README.md](docs/decision/README.md)
-- 文档导航：[docs/README.md](docs/README.md)
 
 ## 提交前
 

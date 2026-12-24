@@ -71,14 +71,4 @@
 - 不直接 `open()`：文件读写只走 `infra.io` / `infra.paths`，路径全部从 `infra.paths` 派生。
 - 不自行重试传输故障：传输类交给 `llm/client.py` 的 `max_retries=2`，内容不合格交给 `ask_json_with_retry`，两者不叠加。
 
-## 相关测试
-
-测试覆盖内容以 [测试指南 · 测试文件清单](../../tests/README.md#5-测试文件清单) 为准，这里只列本包相关的测试文件：
-
-- `tests/unit/flows/test_json_retry.py`
-- `tests/unit/flows/test_rank.py`、`tests/unit/flows/test_rank_private.py`
-- `tests/unit/flows/test_dictation_blanks.py`、`tests/unit/flows/test_dictation_blanks_private.py`、`tests/unit/flows/test_dictation_zh_private.py`
-- `tests/unit/flows/test_story_private.py`
-- `tests/integration/flows/test_ocr_flow.py`、`tests/integration/flows/test_dictation_flows.py`
-- `tests/integration/flows/test_story_flow.py`
-- `tests/unit/flows/test_writing_picker.py`、`tests/unit/flows/test_writing_picker_private.py`、`tests/integration/flows/test_writing_picker_flow.py`
+本包测试见 [测试指南 · 测试文件清单](../../tests/README.md#5-测试文件清单)。
