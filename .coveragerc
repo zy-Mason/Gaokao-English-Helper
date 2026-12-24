@@ -8,5 +8,5 @@ omit =
     */infra/pdf.py
 
 [report]
-fail_under = 92
+fail_under = 94
 show_missing = True

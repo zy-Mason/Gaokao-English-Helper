@@ -2,7 +2,7 @@
 
 > 导航：[src 总览](../README.md)｜[项目规范](../../docs/CONVENTIONS.md)｜[开发者手册](../../docs/DEVELOPER.md)
 
-分层位置：**第 0 层**（与 `llm/` 并列最底层），不 import 任何内部包；`core`、`flows` 与两个入口都依赖它，反向依赖会被 `tests/integration/contracts/test_layers.py` 直接判失败。
+分层位置：**第 0 层**（与 `llm/` 并列最底层），不 import 任何内部包；`core`、`flows` 与两个入口都依赖它，反向依赖会被 `tests/integration/contracts/test_verify_layers.py` 直接判失败。
 
 本包统一口径：
 

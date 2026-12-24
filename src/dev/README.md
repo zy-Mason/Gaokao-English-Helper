@@ -28,7 +28,7 @@ python -m src.dev.ai           # 也要在仓库根目录用 -m 方式跑
 
 ## 约定
 
-- 本包**不参与分层检查**（`tests/integration/contracts/test_layers.py` 跳过 `dev/`），脚本可以按需 import 任意内部模块；但也正因如此，别把业务逻辑写在这里，验证完的逻辑要落到 `flows/` / `infra/`。
-- 其余规范一个都不少：文件首行版权声明、模块 docstring、`__all__` 齐全且只列真实存在的名称（`tests/integration/contracts/test_public_api.py` 会扫 `dev/`）。
+- 本包**不参与分层检查**（`tests/integration/contracts/test_verify_layers.py` 跳过 `dev/`），脚本可以按需 import 任意内部模块；但也正因如此，别把业务逻辑写在这里，验证完的逻辑要落到 `flows/` / `infra/`。
+- 其余规范一个都不少：文件首行版权声明、模块 docstring、`__all__` 齐全且只列真实存在的名称（`tests/integration/contracts/test_verify_public_api.py` 会扫 `dev/`）。
 - 脚本入口统一写成私有 `async def _main()` + `if __name__ == "__main__": asyncio.run(_main())`，所以 `__all__` 里没有公开函数。
 - 默认 `pytest` 不收集本目录（它不在 `pytest.ini` 的 `testpaths` 里），也不强制有测试。

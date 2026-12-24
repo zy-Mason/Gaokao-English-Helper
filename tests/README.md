@@ -2,7 +2,7 @@
 
 > 返回：[开发者手册 · 自动化测试](../docs/DEVELOPER.md#62-自动化测试默认不需要-api-key)｜相关规范：[项目规范 · C4 测试、覆盖率与类型检查](../docs/CONVENTIONS.md#c4-测试覆盖率与类型检查)｜[src 总览](../src/README.md)
 
-本文件是测试的**权威清单与约定**：分层判定、公开/私有测试划分、夹具与全局状态、逐文件覆盖内容、新增用例要求都以这里为准。`docs/DEVELOPER.md` 只保留常用命令和入口链接。
+本文件是测试的**权威清单与约定**：分层判定、公开/私有测试划分、夹具与全局状态、逐文件覆盖内容、新增用例要求都以这里为准。`docs/DEVELOPER.md` 只保留测试入口链接；逐条门禁清单见 [VERIFY.md](VERIFY.md)。
 
 ## 1. 分层与判定
 
@@ -46,7 +46,7 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 
 - **公开测试**（`test_*.py`）：只通过模块 `__all__` 导出的公开名称（函数、常量、类）观察行为，不访问 `src` 模块的下划线成员，不 monkeypatch 私有实现。
 - **私有测试**（`*_private.py`）：需要直接调用下划线函数（如 `_parse_score`、`_build_mapping`）、断言/修改私有模块状态（如 `paths._WORKSPACE`、`main_web._WEB_LOG_HANDLER`）或打桩私有成员时，单独放在同名 `*_private.py` 文件里；目录与 marker 规则不变。
-- 这条规则由 `tests/integration/contracts/test_test_hygiene.py` 扫描 AST 强制执行：公开测试里出现对 `src` 私有成员的导入、属性访问或 `monkeypatch.setattr` 会直接失败。
+- 这条规则由 `tests/integration/contracts/test_verify_test_hygiene.py` 扫描 AST 强制执行：公开测试里出现对 `src` 私有成员的导入、属性访问或 `monkeypatch.setattr` 会直接失败。
 - **唯一例外**：`tests/conftest.py` 的全局状态复原夹具可以碰私有开关（提示词覆盖、日志配置、`main_web` 日志缓存等），因为那是测试基础设施的清理动作，不是产品行为断言。
 - 行为不变时优先改公开测试走公开入口；确实只能白盒验证的，再放到 `*_private.py`。
 
@@ -73,7 +73,7 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 
 ## 5. 测试文件清单
 
-新增、删除或重命名测试文件时必须同步本表；`tests/integration/contracts/test_test_hygiene.py` 会检查 `tests/unit/` 与 `tests/integration/` 下的每个 `test_*.py`（含子目录）都出现在本文件里，并校验子目录与分层/包名的对应关系。
+新增、删除或重命名测试文件时必须同步本表；`tests/integration/contracts/test_verify_test_hygiene.py` 会检查 `tests/unit/` 与 `tests/integration/` 下的每个 `test_*.py`（含子目录）都出现在本文件里，并校验子目录与分层/包名的对应关系。
 
 ### 5.1 `tests/unit/`：公开测试
 
@@ -111,16 +111,18 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 | `tests/unit/infra/test_pdf_private.py` | 模拟 `_WORKSPACE` 指向不存在目录时批量转换返回空结果 |
 | `tests/unit/dev/test_dev_dsocr_private.py` | `src.dev.dsocr` 的 `_resolve_image` 参数优先级、环境变量回退与非法参数退出 |
 
-### 5.3 `tests/integration/contracts/`：仓库契约
+### 5.3 `tests/integration/contracts/`：仓库契约与 verify 门禁
+
+逐条门禁的检查内容、守护规范与运行方式见 [VERIFY.md](VERIFY.md)。
 
 | 测试文件 | 覆盖内容 |
 | --- | --- |
-| `tests/integration/contracts/test_import_chain.py` | 四个业务包与两个入口可导入；导入全部模块后 `pdfpecker` 未被加载（懒加载契约） |
-| `tests/integration/contracts/test_layers.py` | 依赖只允许自下而上单向；`flows` 横向依赖必须在 `FLOWS_WHITELIST` 内 |
-| `tests/integration/contracts/test_public_api.py` | 每个模块 `__all__` 完整且无重复/无私有名/无幽灵名；跨模块只导入公开名称，禁止私有名与星号导入 |
-| `tests/integration/contracts/test_docs.py` | 包 README、模块 docstring、docs 导航、相对链接与锚点、反引号引用的路径与公开名真实存在 |
-| `tests/integration/contracts/test_menu.py` | `MENU` 文案、`CHOICES` 集合、`run_choice` 分支三处同步 |
-| `tests/integration/contracts/test_test_hygiene.py` | 公开测试不引用 `src` 私有成员；全部测试文件登记在 `tests/README.md`；`unit`/`integration` 子目录与包名、分组一一对应 |
+| `tests/integration/contracts/test_verify_import_chain.py` | 四个业务包与两个入口可导入；导入全部模块后 `pdfpecker` 未被加载（懒加载契约） |
+| `tests/integration/contracts/test_verify_layers.py` | 依赖只允许自下而上单向；`flows` 横向依赖必须在 `FLOWS_WHITELIST` 内 |
+| `tests/integration/contracts/test_verify_public_api.py` | 每个模块 `__all__` 完整且无重复/无私有名/无幽灵名；跨模块只导入公开名称，禁止私有名与星号导入 |
+| `tests/integration/contracts/test_verify_docs.py` | 包 README、模块 docstring、docs 导航、decision 目录索引、相对链接与锚点、反引号引用的路径与公开名真实存在（范围含 `AGENTS.md` 与 `tests/VERIFY.md`） |
+| `tests/integration/contracts/test_verify_menu.py` | `MENU` 文案、`CHOICES` 集合、`run_choice` 分支三处同步 |
+| `tests/integration/contracts/test_verify_test_hygiene.py` | 公开测试不引用 `src` 私有成员；全部测试文件登记在 `tests/README.md`；`unit`/`integration` 子目录与包名、分组一一对应 |
 
 ### 5.4 `tests/integration/flows/`：业务流程链路
 
@@ -158,6 +160,6 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 
 - 新功能必须带测试；修 bug 先补一条能复现失败的用例，再修代码。
 - 纯函数/单模块行为放 `tests/unit/<src 包名>/`，跨模块链路放 `tests/integration/flows/`，仓库级契约放 `tests/integration/contracts/`，入口/配置装配放 `tests/integration/app/`；真实模型回归放 `tests/live/` 或 `tests/fixtures/` 样本。
-- 新增测试文件后立刻更新第 5 节清单与对应的包 README「相关测试」表，并放到对应子目录；`test_docs.py` 会校验文档里反引号引用的路径真实存在，`test_test_hygiene.py` 会校验清单同步与公开测试不碰私有成员。
+- 新增测试文件后立刻更新第 5 节清单与对应的包 README「相关测试」表，并放到对应子目录；`test_verify_docs.py` 会校验文档里反引号引用的路径真实存在，`test_verify_test_hygiene.py` 会校验清单同步与公开测试不碰私有成员。
 - 改动提示词、数据字段或日志文案时，不需要同步改测试里的整句断言（测试只断言行为）；如果确实改了行为契约，改对应行为断言并在提交信息里说明。
 - 覆盖率口径与底线见 `.coveragerc` 与 [项目规范 C4](../docs/CONVENTIONS.md#c4-测试覆盖率与类型检查)；离线改动提交前执行 `pytest`、`pytest --cov` 与 `python -m mypy`。

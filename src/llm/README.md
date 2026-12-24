@@ -42,4 +42,4 @@
 | --- | --- |
 | `tests/unit/llm/test_prompts.py` | 内置文本非空、按 key 覆盖与复原、空白串不覆盖、未知键报错、故事人名占位符替换 |
 | `tests/integration/llm/test_client_logging_private.py` | 模型客户端用量/推理摘要/失败日志的结构字段与密钥不泄露 |
-| `tests/integration/contracts/test_import_chain.py` | 导入全部模块后 `pdfpecker` 未被加载（懒加载契约） |
+| `tests/integration/contracts/test_verify_import_chain.py` | 导入全部模块后 `pdfpecker` 未被加载（懒加载契约） |

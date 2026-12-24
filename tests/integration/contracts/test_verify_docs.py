@@ -1,11 +1,12 @@
 # Copyright (C) 2026 Mason 朱懿
 """文档与代码对齐契约：包级 README、模块职责、文档导航与引用真实性。
 
-校验对象是 `docs/*.md` 与 `src/` 下所有 README.md：
+校验对象是 `docs/` 下全部 Markdown（含 `docs/decision/`）、`src/` 下所有 README.md、
+根目录 `README.md`、`AGENTS.md`、`tests/README.md` 与 `tests/VERIFY.md`：
 1. `src` 根与它的每个一级子目录都必须有 README.md；
 2. 每个模块都要有非空的模块 docstring（职责一句话）；
 3. 每个模块都必须在所属包的 README 里被提到（按文件名出现即可）；
-4. `docs/` 下每篇文档都登记在 docs/README.md 的导航表里；
+4. `docs/` 顶层文档登记在 docs/README.md 的导航表里，`docs/decision/` 文档登记在 docs/decision/README.md 的索引里；
 5. 文档里的相对链接（含 `#锚点`）都能打开；
 6. 反引号里引用的路径、模块名、公开名称都真实存在。
 """
@@ -39,11 +40,12 @@ def _readme_files() -> list[Path]:
 
 
 def _markdown_files() -> list[Path]:
-    found = list(DOCS.glob("*.md")) + _readme_files()
-    for path in (ROOT / "README.md", ROOT / "tests" / "README.md"):
+    found = list(DOCS.rglob("*.md")) + _readme_files()
+    for path in (ROOT / "README.md", ROOT / "tests" / "README.md",
+                 ROOT / "tests" / "VERIFY.md", ROOT / "AGENTS.md"):
         if path.is_file():
             found.append(path)
-    return found
+    return sorted(set(found))
 
 
 def _package_dirs() -> list[Path]:
@@ -218,11 +220,20 @@ def test_every_module_listed_in_package_readme() -> None:
 
 
 def test_docs_index_lists_every_document() -> None:
-    """docs/ 下每篇文档都要登记在 docs/README.md 的导航表里。"""
+    """docs/ 顶层文档登记在 docs/README.md；decision 文档登记在 decision/README.md。"""
     index = (DOCS / "README.md").read_text(encoding="utf-8")
     missing = [path.name for path in sorted(DOCS.glob("*.md"))
                if path.name != "README.md" and f"({path.name}" not in index]
-    assert missing == [], "以下文档未登记在 docs/README.md 导航表：\n" + "\n".join(missing)
+    decision = DOCS / "decision"
+    decision_index = decision / "README.md"
+    if decision_index.is_file():
+        if "(decision/README.md" not in index:
+            missing.append("decision/README.md")
+        decision_text = decision_index.read_text(encoding="utf-8")
+        for path in sorted(decision.glob("*.md")):
+            if path.name != "README.md" and f"({path.name}" not in decision_text:
+                missing.append(f"decision/{path.name}")
+    assert missing == [], "以下文档未登记在对应导航或索引：\n" + "\n".join(missing)
 
 
 def test_relative_links_resolve() -> None:

@@ -23,12 +23,9 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 
 - `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
 - `flows` 之间的横向依赖必须显式列入白名单：`flows.story → flows.rank`（写故事前自动补打分），以及 `rank` / `ocr` / `dictation` / `writing_picker` → `flows.json_retry`（共用 JSON 容错）。
-- 该规则由 `tests/integration/contracts/test_layers.py` 用 AST 扫描全部 import 检查，违规直接判定失败。
 - `core` 不碰文件系统，`select` / `render` / `schema` 是纯逻辑；所有路径都由调用方传入或从 `infra.paths` 取。
-- **导入一律用相对导入**：`src` 是唯一的包根（`src/__init__.py`），同层用 `.schema`、跨包用 `..core.schema`（入口在包根，用 `.core.store`）；不写 `sys.path` 补丁，也不用 `core.*` 这类顶层绝对名，避免依赖启动目录或与第三方包重名。
-- **公开接口用 `__all__` 声明**：每个模块（含入口与 `dev` 脚本）都必须定义 `__all__`，列全自身公开的函数、类与常量；以下划线开头的名称只在文件内部使用，其他模块不得导入，跨模块 import 只能使用目标 `__all__` 里的公开名称。该规则由 `tests/integration/contracts/test_public_api.py` 用 AST 校验。
-- **入口两段式检查**：`main_cli.py` / `main_web.py` 只在作为 `__main__` 运行时、且在任何会导入第三方依赖的业务 import 之前调用 `infra.preflight.run_dependency_check("cli" | "web")`，只检查第三方依赖（依赖缺失时也能给出可读提示）；被测试导入时不触发。Key 与配置依赖工作目录，在选定工作目录后由 `infra.config.check_workspace_config` 完成，通过后入口调用 `llm.client.configure` 与 `llm.prompts.configure_prompts` 应用生效配置。
-- **统一日志**：业务模块用 `logging.getLogger(__name__)` 记录诊断日志（logger 名以 `src.` 开头），界面文案统一调用 `infra.log.ui_log()`（记录到固定的 `UI_LOGGER_NAME` logger，级别固定 `INFO`）；入口在 `__main__` 调用 `infra.log.configure_logging()` 统一配置控制台与全局级别：stdout 只放行界面文案并原样输出正文，stderr 输出其余诊断日志（默认 WARNING），选定工作目录后调用 `infra.log.attach_file_handler` 把日志轮转写入工作目录的 `data/logs/geh.log`。并发任务用 `infra.log.task_context` 绑定 `[识别 1/3]`、`[打分 第1轮 1/2组]`、`[故事 1/2]`、`[PDF 1/2]` 等上下文标识，每个流程节点记录参数、数量、结果与耗时；Web 端只消费日志，由 `_WebLogHandler` 把界面文案（只显示正文）与带时间/级别/任务标识的诊断日志写入页面运行日志，不再接管 `sys.stdout` 或做文案去重。日志级别按 `GEH_LOG_LEVEL`（全局，兼容 `DEBUG=true`）控制（详见 [infra/README.md](../src/infra/README.md)）。
+
+依赖方向、相对导入与 `__all__` 的硬约束和判定方式见[项目规范 C1/C2](CONVENTIONS.md)；入口的两段式依赖预检见 [src/README.md](../src/README.md)；统一日志的分流、轮转与任务上下文见 [infra/README.md](../src/infra/README.md)。
 
 ## 2. 模块职责
 
@@ -43,7 +40,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 | `src/flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版 → 写作表达整理的编排与 JSON 容错 | [src/flows/README.md](../src/flows/README.md) |
 | `src/dev/` | 手动调试脚本，真实调用模型，不进离线测试 | [src/dev/README.md](../src/dev/README.md) |
 
-每个模块的职责一句话写在模块 docstring 里，包 README 的“模块一览”与它同源。这是[项目规范 C3](CONVENTIONS.md#c3-文档与代码对齐)的强制要求：`tests/integration/contracts/test_docs.py` 会校验“每个包有 README”“每个模块都被所属 README 提到”“文档引用的名称真实存在”。
+每个模块的职责一句话写在模块 docstring 里，包 README 的“模块一览”与它同源。这是[项目规范 C3](CONVENTIONS.md#c3-文档与代码对齐)的强制要求：`tests/integration/contracts/test_verify_docs.py` 会校验“每个包有 README”“每个模块都被所属 README 提到”“文档引用的名称真实存在”。
 
 ## 3. 数据契约
 
@@ -65,16 +62,20 @@ class WordItem(TypedDict):
 
 ## 4. 关键设计决策
 
-1. **pdfpecker 懒加载**：业务模块导入时不加载，只有入口启动预检校验依赖或真正转 PDF 时才导入；`tests/integration/contracts/test_import_chain.py` 专门断言导入全部模块后 `"pdfpecker" not in sys.modules`，防止有人把 import 挪回顶层。
-2. **单事件循环 + 客户端单例**：避免 `AsyncOpenAI` 连接池被反复重建，所有 `asyncio.run` 只在 `__main__` 出现一次。
-3. **识别落盘不加锁**：每张图片写入自己的同名 json，`save_items` 是同步阻塞写、中间没有 `await`，在单个事件循环内不会被其他协程打断；若将来改成多线程或多进程写入，必须自行加锁串行化。
-4. **同步阻塞调用进线程**：`md_to_pdf`、`image_to_base64` 都通过 `asyncio.to_thread` 执行，避免卡住事件循环。
-5. **路径沙箱**：所有手输路径都经 `ensure_in_workspace`，越界抛 `ValueError` 由上层提示；派生路径一律从 `infra.paths` 取，不在业务层拼字符串。
-6. **幂等优先**：识别跳过已存在的同名图片 json、打分跳过已有分数、写作表达整理跳过已有合法 `tag` 的词条（每页未打标签词条一组只请求一次并写回 json）、故事名冲突自动追加序号、选项 11 批量转 PDF 跳过已存在的同名 PDF、选项 12 合并全部 md 跳过历史 `merged_` 产物并给新文件追加序号，重复执行不覆盖也不重复付费。
-7. **两层容错、职责正交**：传输类故障交给 `AsyncOpenAI(max_retries=2)` 由 SDK 退避重试（不改对话、不重试 4xx）；模型已答但内容不合格（结构不对、条数不符、`en` 与输入顺序/原文对不上，或写作打标签时 `en` 不在输入范围、同 `en` 标签冲突、非空输入返回空 `items`、标签非法）由 `flows/json_retry.py` 的 `ask_json_with_retry` 在同一对话里追问（最多 3 次）。两者不叠加；内容 3 次仍不合格即放弃该组，相关词条保持未打分或未打标签，下次自动补打。
-8. **单流程失败不退出**：`interact` 捕获异常提示后回到菜单，交互不中断。
-9. **统一日志不破坏界面输出**：界面文案统一走 `infra.log.ui_log()`，CLI 控制台由 stdout 处理器原样输出正文（观感与原先 `print` 一致）；诊断日志走 `logging`，控制台写 stderr、文件写工作目录 `data/logs/geh.log`（1MB × 3 份轮转）；Web 端只消费日志，不再有 `print` 与日志双轨及去重逻辑。`llm` 只用标准库 `logging`，不 import `infra.log`，保持零内部依赖。
-10. **工作目录不强制 images**：`validate_workspace` 只校验目录存在、且已有 `images` 时必须是文件夹；入口在 `images` 缺失时先问图片来源目录（`_ask_image_source` / Web 的「图片来源目录」输入框），先由 `infra.io.copy_images` 把来源目录下一层的图片复制进 `<工作目录>/images`（只复制不移动；先落临时目录、全部成功后整体移入，失败不留半截图片或空目录），复制成功后才 `prepare_workspace` 统一创建目录并切换全局工作目录；复制失败不改工作目录，CLI 提示后重问来源目录，Web 保持 busy 直到复制结束并提示失败原因。
+本节只做索引：每条决策的背景、选项与取舍、后果与验证都在 [docs/decision/](decision/README.md) 的对应记录里，这里不复述。
+
+| 编号 | 决策 | 状态 |
+| --- | --- | --- |
+| [0001](decision/0001-pdfpecker-lazy-load.md) | pdfpecker 懒加载 | 已采纳 |
+| [0002](decision/0002-single-event-loop-client-singleton.md) | 单事件循环与客户端单例 | 已采纳 |
+| [0003](decision/0003-no-lock-on-ocr-write.md) | 识别落盘不加锁 | 已采纳 |
+| [0004](decision/0004-blocking-calls-in-thread.md) | 同步阻塞调用进线程 | 已采纳 |
+| [0005](decision/0005-path-sandbox.md) | 路径沙箱 | 已采纳 |
+| [0006](decision/0006-idempotency-first.md) | 幂等优先 | 已采纳 |
+| [0007](decision/0007-two-layer-retry.md) | 两层容错、职责正交 | 已采纳 |
+| [0008](decision/0008-isolate-flow-failures.md) | 单流程失败不退出 | 已采纳 |
+| [0009](decision/0009-unified-logging.md) | 统一日志不破坏界面输出 | 已采纳 |
+| [0010](decision/0010-workspace-without-images.md) | 工作目录不强制 images | 已采纳 |
 
 ## 5. 并发与容错参数
 
@@ -113,19 +114,7 @@ macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `
 
 ### 6.2 自动化测试（默认不需要 API Key）
 
-测试分层、公开/私有测试约定、夹具与逐文件覆盖清单见 [测试指南](../tests/README.md)。
-
-```powershell
-pytest                                   # 默认离线测试（单元 + 集成）
-pytest -m unit                           # 只跑单元测试
-pytest -m integration                    # 只跑集成测试
-pytest tests/unit/infra/test_config.py   # 单文件、单用例可单独运行
-pytest tests/live                        # 在线测试（需真实 API Key，人工按需运行）
-pytest --cov                             # 离线测试 + 覆盖率，跌破 fail_under 失败
-python -m mypy                           # 类型检查，必须 0 报错
-```
-
-离线测试不联网、不需要 Key；`tests/live` 默认不进入 `pytest` 收集，必须显式指定。测试细则与清单见 [tests/README.md](../tests/README.md)。
+测试分层、公开/私有测试约定、夹具、逐文件覆盖清单与常用命令见 [tests/README.md](../tests/README.md)；逐条门禁见 [tests/VERIFY.md](../tests/VERIFY.md)。离线测试不联网、不需要 Key；`tests/live` 默认不进入 `pytest` 收集，必须显式指定。
 
 ### 6.3 手动调试脚本（会真实调用模型）
 
@@ -165,15 +154,7 @@ python -m mypy                           # 类型检查，必须 0 报错
 
 ## 8. 代码约定
 
-完整规范（含判定方式与违规处理）见[项目规范（CONVENTIONS.md）](CONVENTIONS.md)，这里只留最常用的摘要：
-
-- 每个文件首行 `# Copyright (C) 2026 Mason 朱懿`。
-- docstring 用中文说明“做什么、返回什么”；注释解释“为什么”，不复述代码；每个模块都要有一句话职责 docstring。
-- 保留完整类型注解（`list[WordItem]`、`str | None` 等），`python -m mypy` 零报错（配置见 `mypy.ini`，规则见项目规范 C4.7）。
-- 文件读写只走 `infra.io` / `infra.paths`，业务层不直接 `open()`；所有路径必须先过沙箱校验。
-- 常量集中放在模块顶部、全大写，并注释其对性能或成本的影响。
-- 不要为了“顺手”打破依赖方向；确需 `flows` 横向依赖时，显式加入 `FLOWS_WHITELIST` 并说明理由。
-- 公开名进 `__all__`，内部实现一律下划线开头；改接口要同步改 docstring 与所属包 README。
+完整规范（含判定方式与违规处理）见[项目规范（CONVENTIONS.md）](CONVENTIONS.md)，agent 常驻速查见 [AGENTS.md](../AGENTS.md)；这里不再复述摘要。
 
 ## 9. 已知边界
 

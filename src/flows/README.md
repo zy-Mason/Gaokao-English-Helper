@@ -4,7 +4,7 @@
 
 分层位置：**第 2 层**，可依赖 `core` / `infra` / `llm`，被两个入口调用；本包不 import 入口模块（`main_cli` / `main_web`）。
 
-同层横向依赖必须列入 `tests/integration/contracts/test_layers.py` 的 `FLOWS_WHITELIST`，目前只有五条：`flows.story → flows.rank`（写故事前自动补打分），以及 `flows.rank` / `flows.ocr` / `flows.dictation` / `flows.writing_picker` → `flows.json_retry`（共用 JSON 容错）。
+同层横向依赖必须列入 `tests/integration/contracts/test_verify_layers.py` 的 `FLOWS_WHITELIST`，目前只有五条：`flows.story → flows.rank`（写故事前自动补打分），以及 `flows.rank` / `flows.ocr` / `flows.dictation` / `flows.writing_picker` → `flows.json_retry`（共用 JSON 容错）。
 
 ## 模块一览
 
