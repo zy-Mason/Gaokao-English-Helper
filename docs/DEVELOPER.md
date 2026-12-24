@@ -60,22 +60,9 @@ class WordItem(TypedDict):
 
 `geh_settings.json` 允许的字段只有 `api_key`、`base_url`、`model`、`prompts`，不写 `version`。`prompts` 只允许 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 六个键；任意层级的未知字段、类型错误都会在读取时抛 `ConfigError`。空字符串语义：`api_key` 空串时读取 `DEEPSEEK_API_KEY`；`base_url`、`model` 空串使用内置值；`prompts` 某键为空串或纯空白时不覆盖该项，非空值按原文使用。模板由 `infra.config.build_template()` 统一生成，字段顺序固定为 `api_key`、`base_url`、`model`、`prompts`。
 
-## 4. 关键设计决策
+## 4. 设计决策
 
-本节只做索引：每条决策的背景、选项与取舍、后果与验证都在 [docs/decision/](decision/README.md) 的对应记录里，这里不复述。
-
-| 编号 | 决策 | 状态 |
-| --- | --- | --- |
-| [0001](decision/0001-pdfpecker-lazy-load.md) | pdfpecker 懒加载 | 已采纳 |
-| [0002](decision/0002-single-event-loop-client-singleton.md) | 单事件循环与客户端单例 | 已采纳 |
-| [0003](decision/0003-no-lock-on-ocr-write.md) | 识别落盘不加锁 | 已采纳 |
-| [0004](decision/0004-blocking-calls-in-thread.md) | 同步阻塞调用进线程 | 已采纳 |
-| [0005](decision/0005-path-sandbox.md) | 路径沙箱 | 已采纳 |
-| [0006](decision/0006-idempotency-first.md) | 幂等优先 | 已采纳 |
-| [0007](decision/0007-two-layer-retry.md) | 两层容错、职责正交 | 已采纳 |
-| [0008](decision/0008-isolate-flow-failures.md) | 单流程失败不退出 | 已采纳 |
-| [0009](decision/0009-unified-logging.md) | 统一日志不破坏界面输出 | 已采纳 |
-| [0010](decision/0010-workspace-without-images.md) | 工作目录不强制 images | 已采纳 |
+每条设计决策的背景、选项与取舍、后果与验证都记录在[决策记录](decision/README.md)，索引也在那里维护，这里不再重复。
 
 ## 5. 并发与容错参数
 
