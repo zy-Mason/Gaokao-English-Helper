@@ -36,7 +36,7 @@ pytest tests/live                        # 在线测试，需真实 API Key，�
 - **文档对齐**：每个包有 README；每个模块有中文职责 docstring 并被所属包 README 提到；文档里的路径、模块名、公开名称必须真实存在。
 - **测试分层**：`tests/unit` / `tests/integration` / `tests/live` 与 marker 必须一致；公开测试不碰 `src` 私有成员，白盒测试放 `*_private.py`。
 - **登记同步**：新增/改名/删除测试文件同步 [tests/README.md](tests/README.md)；新增文档同步 [docs/README.md](docs/README.md)，决策文档同步 [docs/decision/README.md](docs/decision/README.md)。
-- **文件头与语言**：每个文件首行 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文，注释讲“为什么”不复述代码。
+- **文件头与语言**：每个文件首行写 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文，注释解释原因而非复述代码（见 C5 第 9 条）。
 - **决策留痕**：有取舍的长期决定写进 [docs/decision/](docs/decision/README.md)，其他地方只链接不复述。
 
 ## 事实归属

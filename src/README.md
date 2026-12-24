@@ -33,7 +33,7 @@ python -m src.dev.ai        # 手动调试脚本
 
 | 名称 | 职责 |
 | --- | --- |
-| `MENU` / `CHOICES` | 菜单文案与合法编号（按词条库 / 写故事 / 默写与 PDF / 配置分区；含选项 4 整理写作表达、选项 5 清除标签、选项 12 合并全部 md 并转 PDF、选项 13 生成配置模板），**两处必须同步**；新增选项两处都要改 |
+| `MENU` / `CHOICES` | 菜单文案与合法编号（按词条库 / 写故事 / 默写与 PDF / 配置分区；含选项 4 整理写作表达、选项 5 清除标签、选项 12 合并全部 md 并转 PDF、选项 13 生成配置模板），**三处必须同步**（`MENU`、`CHOICES`、`run_choice`，见 [C8](../docs/CONVENTIONS.md#c8-菜单选项同步)） |
 | `read_choice` | NFKC 归一化输入（全角 `９` → `9`） |
 | `ask_md_path` | 询问 md 路径，回车则用 `find_latest_md()` 的默认值，并做工作目录沙箱校验 |
 | `create_config_template` | 选项 13：调用 `infra.config.create_template(workspace_dir())`，提示模板路径；上层已有配置时提示“新模板优先生效”；已存在时提示拒绝原因 |
@@ -74,15 +74,14 @@ python -m src.dev.ai        # 手动调试脚本
 ## 3. 包根约定
 
 - **入口两段式检查**：`main_cli.py` / `main_web.py` 只在作为 `__main__` 运行时、且在任何会导入第三方依赖的业务 import 之前调用 `infra.preflight.run_dependency_check("cli" | "web")`，只检查第三方依赖（依赖缺失时也能给出可读提示）；被测试导入时不触发。Key 与配置依赖工作目录，在选定工作目录后由 `infra.config.check_workspace_config` 完成，通过后入口调用 `llm.client.configure` 与 `llm.prompts.configure_prompts` 应用生效配置。
-- **导入一律用相对导入**：同层用 `.schema`、跨包用 `..core.schema`（入口在包根，用 `.core.store`）；不写 `sys.path` 补丁，也不用 `core.*` 这类顶层绝对名，避免依赖启动目录或与第三方包重名。详见[项目规范 · C1](../docs/CONVENTIONS.md#c1-单向依赖不得反向)。
-- **公开接口用 `__all__` 声明**：每个模块（含入口与 `dev` 脚本）都要定义 `__all__`，列全自身公开的函数、类与常量；下划线名称只在模块内部使用。详见[项目规范 · C2](../docs/CONVENTIONS.md#c2-公开接口与下划线私有)。
+- **相对导入与 `__all__`**：硬约束与判定方式见 [项目规范 C1](../docs/CONVENTIONS.md#c1-单向依赖不得反向) 与 [C2](../docs/CONVENTIONS.md#c2-公开接口与下划线私有)。
 
 ## 4. 相关测试
 
-| 测试文件 | 覆盖内容 |
-| --- | --- |
-| `tests/unit/infra/test_cli.py` | 菜单输入归一化、篇数二次确认 |
-| `tests/integration/contracts/test_verify_menu.py` | `MENU` / `CHOICES` / `run_choice` 三处同步 |
-| `tests/integration/contracts/test_verify_import_chain.py` | 四个业务包与两个入口都能导入；导入后 `pdfpecker` 未被加载 |
-| `tests/integration/app/test_workspace_config.py` | 工作目录配置校验链路（建模板、拒绝覆盖、失败提示） |
-| `tests/unit/flows/test_writing_picker.py` / `test_writing_picker_private.py` / `tests/integration/flows/test_writing_picker_flow.py` | 写作表达整理：标签解析与落盘、每页一次请求、两列 md 与 PDF 生成 |
+测试覆盖内容以 [测试指南 · 测试文件清单](../tests/README.md#5-测试文件清单) 为准，这里只列本包相关的测试文件：
+
+- `tests/unit/infra/test_cli.py`
+- `tests/integration/contracts/test_verify_menu.py`
+- `tests/integration/contracts/test_verify_import_chain.py`
+- `tests/integration/app/test_workspace_config.py`
+- `tests/unit/flows/test_writing_picker.py`、`tests/unit/flows/test_writing_picker_private.py`、`tests/integration/flows/test_writing_picker_flow.py`

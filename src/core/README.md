@@ -52,9 +52,9 @@
 
 ## 相关测试
 
-| 测试文件 | 覆盖内容 |
-| --- | --- |
-| `tests/unit/core/test_schema.py` | 键名常量、`new_item` 初始值、`has_score` 判定、`loads_object` 容错 |
-| `tests/unit/core/test_store.py` | `load_items` / `save_items` 往返、`load_library` 分组与坏文件跳过、`flatten_library` 汇总、畸形词条库报错、`clear_scores` / `clear_tags` 目录级计数 |
-| `tests/unit/core/test_select.py` | 高分取 N、加权抽样、全 0 分退化、排序稳定性 |
-| `tests/unit/core/test_render.py` | 渲染行格式 |
+测试覆盖内容以 [测试指南 · 测试文件清单](../../tests/README.md#5-测试文件清单) 为准，这里只列本包相关的测试文件：
+
+- `tests/unit/core/test_schema.py`
+- `tests/unit/core/test_store.py`
+- `tests/unit/core/test_select.py`
+- `tests/unit/core/test_render.py`

@@ -75,10 +75,11 @@
 
 ### `config.py`
 
+配置字段契约（允许的键、空串语义、模板字段顺序）见[开发者手册 · 配置文件契约](../../docs/DEVELOPER.md#31-配置文件契约)；这里只列模块实现要点：
+
 - `CONFIG_FILENAME = "geh_settings.json"`；`discover_config` 从工作目录逐级向上找，找到第一个文件即停止。
 - `load_config` 拒绝未知顶层字段、未知 `prompts` 键与类型错误，并报告语法错误行列。
-- `resolve_settings` 合并空值与环境变量：`api_key` 空串回退 `DEEPSEEK_API_KEY`，`base_url` / `model` 空串用内置值，`prompts` 六个键各自独立、空白串不覆盖。
-- `build_template` 生成字段顺序固定的模板字典；`create_template` 在指定工作目录根写模板（不写 `version`），已存在拒绝覆盖，上层已有配置时仍写入并返回上层路径。
+- `resolve_settings` 合并空值与环境变量；`build_template` 生成字段顺序固定的模板字典；`create_template` 在指定工作目录根写模板（不写 `version`），已存在拒绝覆盖，上层已有配置时仍写入并返回上层路径。
 - `check_api_key` 用 `urllib` 请求 `<base_url>models`，区分 `ok` / `missing` / `invalid` / `insufficient` / `http_error` / `network`（401/403 判无效、402 判余额不足、非 200 判服务异常、连接或超时判网络不可用）。
 - `check_workspace_config` 在扫描不到配置且结果为 `missing` 或 `invalid` 时自动在工作目录根创建模板，已有配置或其他失败类型不创建。
 - `guide_text` 生成统一的中文引导文案。
@@ -91,12 +92,12 @@
 
 ## 相关测试
 
-| 测试文件 | 覆盖内容 |
-| --- | --- |
-| `tests/unit/infra/test_paths.py` / `test_paths_private.py` | 工作目录沙箱、`validate_workspace`（含 `images` 被文件占位报错）/ `prepare_workspace`、`md_dir` / `pdf_dir` 布局、越界报错、`unique_path` |
-| `tests/unit/infra/test_io.py` / `test_io_private.py` | `get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`copy_images` 只复制图片并自动建目标目录、复制中途失败不留半截目录、目标已存在时合并覆盖、`find_json_files`、`find_latest_md` 边界（只扫 `output/md`、跳过写作整理与合并产物） |
-| `tests/unit/infra/test_pdf.py` / `test_pdf_private.py` | `md_to_pdf` 输出到 `output/pdf`、附加样式表追加、`writing_` 前缀自动套用写作样式、`md_dir_to_pdf` 批量转换与跳过已存在 PDF、`md_dir_to_single_pdf` 合并排序/跳过历史合并产物/不覆盖旧合并文件/空目录边界 |
-| `tests/unit/infra/test_config.py` / `test_config_private.py` | 模板字段与拒绝覆盖、配置解析与未知字段报错、空值合并、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案 |
-| `tests/unit/infra/test_cli.py` | 输入归一化与篇数二次确认 |
-| `tests/unit/infra/test_log.py` / `test_log_private.py` / `tests/integration/flows/test_logging_flow.py` / `test_web_logging_private.py` | 全局级别与环境变量、轮转备份、切换工作目录、挂盘失败降级、界面文案走 stdout / 诊断日志走 stderr 分流；任务上下文与 PDF 上下文落盘；Web 日志格式 |
-| `tests/unit/infra/test_preflight.py` | 依赖预检与失败退出 |
+测试覆盖内容以 [测试指南 · 测试文件清单](../../tests/README.md#5-测试文件清单) 为准，这里只列本包相关的测试文件：
+
+- `tests/unit/infra/test_paths.py`、`tests/unit/infra/test_paths_private.py`
+- `tests/unit/infra/test_io.py`、`tests/unit/infra/test_io_private.py`
+- `tests/unit/infra/test_pdf.py`、`tests/unit/infra/test_pdf_private.py`
+- `tests/unit/infra/test_config.py`、`tests/unit/infra/test_config_private.py`
+- `tests/unit/infra/test_cli.py`
+- `tests/unit/infra/test_log.py`、`tests/unit/infra/test_log_private.py`、`tests/integration/flows/test_logging_flow.py`、`tests/integration/app/test_web_logging_private.py`
+- `tests/unit/infra/test_preflight.py`

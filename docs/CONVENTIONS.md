@@ -14,6 +14,7 @@
 | [C4](#c4-测试覆盖率与类型检查) | 测试分层，覆盖率与类型守住基线 | 用例漏标 marker、默认测试联网、覆盖率跌破底线、类型注解对不上 mypy | [verify-test-hygiene](../tests/VERIFY.md#verify-test-hygiene) + [收集阶段校验](../tests/VERIFY.md#收集阶段校验) + [覆盖率门禁](../tests/VERIFY.md#覆盖率门禁) + [类型检查门禁](../tests/VERIFY.md#类型检查门禁) |
 | [C5](#c5-提交前自检) | 改动一次到位 | 改完接口忘了改文档/`__all__` | 人工评审（见检查清单） |
 | [C7](#c7-错误处理) | 禁止无说明地吞异常 | `except ...: pass` 不写原因、异常被静默忽略 | 人工评审（见检查清单） |
+| [C8](#c8-菜单选项同步) | 菜单三处同步 | 菜单文案、`CHOICES` 与 `run_choice` 分支不一致 | [verify-menu](../tests/VERIFY.md#verify-menu) |
 
 ## C1 单向依赖，不得反向
 
@@ -116,9 +117,9 @@ pytest tests/integration/contracts/test_verify_docs.py
 
 测试分层、子目录划分、夹具、断言原则与逐文件清单以 [tests/README.md](../tests/README.md) 为权威；这里只保留必须遵守的规范条目与判定方式。
 
-- **C4.1** 用例必须放在对应目录、只带对应 marker；漏标或放错目录在收集阶段就报错（`--strict-markers` + `conftest.py` 校验）。`tests/live` 不进 `testpaths`，默认 `pytest` 不会收集。
-- **C4.2** 离线测试**不联网、不需要 API Key**：模型调用用 stub/mock，`openai` 与 `nicegui` 缺失时由 `tests/conftest.py` 注入 stub。任何让默认 `pytest` 需要真 Key 或联网的改动都不合规范。
-- **C4.3** 新增功能必须有测试；修 bug 先补一条能复现的失败用例；纯函数放 `unit`，跨模块链路/契约放 `integration`。真实调模型的回归放 `tests/live` 或 `src/dev/`，不进默认测试。
+- **C4.1** 用例必须放在对应目录、只带对应 marker；漏标或放错目录在收集阶段就报错（`--strict-markers` + `conftest.py` 校验）。分层与目录规则见 [tests/README.md §1](../tests/README.md#1-分层与判定)。
+- **C4.2** 默认离线测试**不联网、不需要 API Key**；模型调用用 stub/mock 隔离。细则见 [tests/README.md §1](../tests/README.md#1-分层与判定)。
+- **C4.3** 新增功能必须有测试；修 bug 先补一条能复现的失败用例；真实调模型的回归放 `tests/live` 或 `src/dev/`，不进默认测试。用例放置见 [tests/README.md §6](../tests/README.md#6-新增与修改测试)。
 - **C4.4** 覆盖率按 `.coveragerc` 的口径统计：`source = src`，`omit` 掉 `dev/*`、`main_cli.py`、`main_web.py`、`infra/pdf.py`。理由见表下“豁免”。
 - **C4.5** 覆盖率是**棘轮**：`fail_under` 是底线，只能往上抬。当前实测 **95.65%**（1355 语句、漏 59），底线设在 **94%**；把覆盖率提上去之后，请同步把 `fail_under` 调到新的实测值减一，别让底线长期滞后。
 - **C4.6** 覆盖率需在提交前本地执行 `pytest --cov`（CI 尚未接入）；跌破 `fail_under` 会直接失败，别只看 `pytest` 是否绿。
@@ -127,9 +128,9 @@ pytest tests/integration/contracts/test_verify_docs.py
   - `# type: ignore[...]` 只允许用在确实要与第三方 SDK 联合类型拉开距离的地方，必须带错误码（如 `[call-overload]`、`[arg-type]`）并写清原因；能用具体类型解决的不许用 ignore 糊。
   - `openai` / `nicegui` / `pdfpecker` 不随测试依赖安装，`mypy.ini` 对这三个模块设了 `ignore_missing_imports`；因此**装与不装运行时依赖两种环境都要零报错**（已实测四种组合：openai 装／不装 × nicegui、pdfpecker 装／不装）。不要为了过检查去改依赖清单。
   - 现状：31 个源文件 0 报错，没有 `disallow_untyped_defs` 这类更严的开关；想加更严的检查请先在 C6 里提规则，再改配置。
-- **C4.8** 公开测试与私有测试分开：`test_*.py` 只通过 `__all__` 公开名称断言行为，不得导入、访问或打桩 `src` 的下划线成员；需要白盒验证私有函数/状态的用例放同名 `*_private.py`。由 `tests/integration/contracts/test_verify_test_hygiene.py` 扫描 AST 判定，`tests/conftest.py` 的全局状态复原夹具是唯一例外。
-- **C4.9** 测试文件清单以 [tests/README.md](../tests/README.md) 为权威：每个 `tests/unit`、`tests/integration` 下的 `test_*.py` 都必须登记，新增/改名/删除同步更新；由 `test_verify_test_hygiene.py` 与 `test_verify_docs.py` 判定。
-- **C4.10** 测试目录固定：`tests/unit/` 下子目录必须与 `src` 五个包一一对应、`tests/integration/` 下子目录固定为 `contracts/`、`flows/`、`app/`、`llm/`；测试文件不得直接放在 `tests/unit/`、`tests/integration/` 根下。由 `tests/integration/contracts/test_verify_test_hygiene.py` 判定，新增/改名子目录前先改本规范与契约测试。
+- **C4.8** 公开测试只通过 `__all__` 公开名称断言行为，不得导入、访问或打桩 `src` 的下划线成员；白盒验证放 `*_private.py`。细则与唯一例外见 [tests/README.md §2](../tests/README.md#2-公开测试与私有测试)。
+- **C4.9** 测试文件清单以 [tests/README.md 第 5 节](../tests/README.md#5-测试文件清单) 为权威：新增/改名/删除测试文件必须同步更新。
+- **C4.10** 测试目录结构以 [tests/README.md §1 子目录划分](../tests/README.md#子目录划分) 为准：测试文件不得散放在分层根目录，新增/改名子目录前先改规则与契约测试。
 
 **当前基线**
 
@@ -172,11 +173,12 @@ python -m mypy                     # 类型检查，输出 Success 才算过
 8. 提示词或数据字段有变动时，`core/schema.py`、`llm/prompts.py`、用户手册三处一致。
 9. 文件首行是 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文，注释讲“为什么”不复述代码。
 10. 新增或改动的 `except` 块没有无说明的 `pass`/`...`；确需忽略的异常已命名并写明为什么安全（见 C7）。
+11. 改了菜单项：`MENU`、`CHOICES` 与 `run_choice` 三处已同步（见 C8）。
 
 ## C6 规范自身的修改
 
 - 新增规则必须同时回答三件事：**违反时长什么样、怎么判定（测试或人工评审）、违反了怎么改**。答不上就别加。
-- 规则编号（C1–C7）不复用、不跳号重排；删规则就留空号并在提交信息里说明。
+- 规则编号（C1–C8）不复用、不跳号重排；删规则就留空号并在提交信息里说明。
 - 规范与代码冲突时，二者必须在一个提交里对齐：要么改代码，要么先改规范并写明理由，不允许文档写一套、代码跑一套。
 - 本规范由 `tests/integration/contracts/test_verify_docs.py` 守住“文档与代码不自相矛盾”的部分；分层、接口、测试分层的判定在各自的契约测试里。新增或修改规则时，同步更新“守护”列到 [tests/VERIFY.md](../tests/VERIFY.md) 对应小节，并在该清单登记门禁。
 
@@ -187,3 +189,11 @@ python -m mypy                     # 类型检查，输出 Success 才算过
 - **C7.3** 这条规则由人工评审守护：提交前按 C5 第 10 条检查新增或改动的 `except` 块。
 
 **为什么**：静默失败在用户那里表现为“没反应”，日志里也查不到原因；宁可多一行有理由的忽略，也不要无说明的 `pass`。
+
+## C8 菜单选项同步
+
+- **C8.1** `main_cli.MENU` 文案里的编号、`CHOICES` 集合与 `run_choice` 的 `choice == "N"` 分支必须一致；新增、删除或改编号时三处同一次改完。
+- **C8.2** 选项 `0` 只用于退出，不进 `CHOICES`；每个非 0 选项在三处都有对应项。
+- **C8.3** 由 `tests/integration/contracts/test_verify_menu.py` 守护，负向对照覆盖编号与分支不一致。
+
+**为什么**：菜单是命令行唯一入口，三处任意一处漏改都会让选项“看得见选不到”或“选得到没实现”，而交互循环本身很难被单元测试覆盖。

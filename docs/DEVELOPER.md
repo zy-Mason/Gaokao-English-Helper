@@ -7,12 +7,12 @@
 命令行走完一条"图片 → 词条 → 分数 → 故事 → PDF"的链路，代码按职责分为四层加一个入口：
 
 ```
-src/                          包根：内部导入全部是相对导入（启动用 python -m src.main_cli）
-main_cli.py / main_web.py     入口：命令行菜单 / NiceGUI 网页
-  └── flows/                  业务流程（ocr → rank → story → dictation → writing_picker）与 JSON 容错
-        ├── core/             数据契约、词条库、选词、渲染
-        │     └── infra/      路径、文件 IO、PDF、命令行输入
-        └── llm/              模型调用与提示词（零内部依赖，与 infra 同为最底层适配器）
+src/                          包根（启动用 python -m src.main_cli）
+main_cli.py / main_web.py     入口：命令行 / 网页
+  └── flows/                  业务流程
+        ├── core/             领域层（无 IO）
+        │     └── infra/      基础设施
+        └── llm/              模型调用
 ```
 
 **依赖方向严格自下而上单向**，只能依赖同级或更低层：
@@ -22,7 +22,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main(3)
 ```
 
 - `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
-- `flows` 之间的横向依赖必须显式列入白名单：`flows.story → flows.rank`（写故事前自动补打分），以及 `rank` / `ocr` / `dictation` / `writing_picker` → `flows.json_retry`（共用 JSON 容错）。
+- `flows` 之间的横向依赖必须显式列入白名单并写明理由，清单见 [项目规范 C1.3](CONVENTIONS.md#c1-单向依赖不得反向)。
 - `core` 不碰文件系统，`select` / `render` / `schema` 是纯逻辑；所有路径都由调用方传入或从 `infra.paths` 取。
 
 依赖方向、相对导入与 `__all__` 的硬约束和判定方式见[项目规范 C1/C2](CONVENTIONS.md)；入口的两段式依赖预检见 [src/README.md](../src/README.md)；统一日志的分流、轮转与任务上下文见 [infra/README.md](../src/infra/README.md)。
@@ -112,8 +112,8 @@ macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `
 **新增一个菜单流程**
 
 1. 在 `flows/` 对应文件（或新文件）实现入口，输入校验用 `infra/cli.py`，路径用 `infra/paths.py` 派生；
-2. `main_cli.py` 的 `MENU` 与 `CHOICES` 同时加编号；
-3. `run_choice` 增加分支，只做"取输入 + 调用入口"，异常交给 `interact` 统一兜底；
+2. 按 [C8](CONVENTIONS.md#c8-菜单选项同步) 同步 `main_cli.py` 的 `MENU`、`CHOICES` 与 `run_choice` 分支；
+3. `run_choice` 的分支只做“取输入 + 调用入口”，异常交给 `interact` 统一兜底；
 4. 若产生新文件，md 落在 `output/md/`、pdf 落在 `output/pdf/`，且遵守沙箱校验；
 5. 跑 `pytest`。
 
@@ -133,7 +133,7 @@ macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `
 
 **调整故事人名名单**
 
-改 `src/llm/prompts.py` 里的 `STORY_NAMES` 候选池即可，不用动提示词正文；每次写故事由 `draft_story` 随机抽 `STORY_NAME_SAMPLE`（默认 6）个，再由 `build_story_messages` 放进 user 消息开头，整份名单不会进提示词。内置 `story_maker` 的 system 文本固定、不含占位符，以保持前缀缓存（见 [决策 0011](decision/0011-stable-story-system-prompt.md)）。自定义 `story_maker` 提示词时若保留 `{names}` 占位符，名单会按旧行为替换进 system；没有占位符则仍放进 user 消息。
+改 `src/llm/prompts.py` 里的 `STORY_NAMES` 候选池即可；名单如何随机抽样、注入 user 消息与自定义占位符兼容见 [llm/README.md](../src/llm/README.md)，取舍见 [决策 0011](decision/0011-stable-story-system-prompt.md)。
 
 **新增工作目录子目录**
 

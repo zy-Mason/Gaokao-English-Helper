@@ -38,8 +38,8 @@
 
 ## 相关测试
 
-| 测试文件 | 覆盖内容 |
-| --- | --- |
-| `tests/unit/llm/test_prompts.py` | 内置文本非空、按 key 覆盖与复原、空白串不覆盖、未知键报错、名单只进 user 消息、system 固定、自定义提示词占位符兼容 |
-| `tests/integration/llm/test_client_logging_private.py` | 模型客户端用量/推理摘要/失败日志的结构字段与密钥不泄露 |
-| `tests/integration/contracts/test_verify_import_chain.py` | 导入全部模块后 `pdfpecker` 未被加载（懒加载契约） |
+测试覆盖内容以 [测试指南 · 测试文件清单](../../tests/README.md#5-测试文件清单) 为准，这里只列本包相关的测试文件：
+
+- `tests/unit/llm/test_prompts.py`
+- `tests/integration/llm/test_client_logging_private.py`
+- `tests/integration/contracts/test_verify_import_chain.py`

@@ -10,7 +10,7 @@
 
 当前门禁分三类：
 
-- **verify 契约门禁**：`tests/integration/contracts/test_verify_*.py`，用 pytest 执行，覆盖导入链、分层、公开接口、文档对齐、菜单同步与测试卫生；
+- **verify 契约门禁**：`tests/integration/contracts/test_verify_*.py`，用 pytest 执行；
 - **收集阶段门禁**：`tests/conftest.py` 校验测试目录与 marker 一致、跳过未显式指定的在线测试；
 - **工具门禁**：`.coveragerc` 的覆盖率底线与 `mypy.ini` 的类型检查。
 
@@ -24,12 +24,7 @@
 
 ## 运行方式
 
-```powershell
-pytest                                                       # 默认离线测试，包含全部 verify 门禁
-pytest tests/integration/contracts/test_verify_docs.py       # 只跑单个门禁
-pytest --cov                                                 # 覆盖率门禁（需安装 pytest-cov）
-python -m mypy                                               # 类型检查门禁
-```
+通用命令见 [测试指南 · 常用命令](../tests/README.md#常用命令)；每个门禁的运行命令见 [tests/VERIFY.md](../tests/VERIFY.md) 对应小节。
 
 门禁必须可离线执行：不联网、不需要 API Key；真实模型调用只放在 `tests/live/` 或 `src/dev/`，不进入默认门禁。
 

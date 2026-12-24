@@ -2,18 +2,11 @@
 
 > 返回：[测试指南](README.md)｜[门禁体系说明](../docs/VERIFY.md)｜[项目规范](../docs/CONVENTIONS.md)
 
-本文件是仓库门禁的**权威清单**：每个门禁检查什么、由哪个文件实现、守护哪条规范、怎么运行，都只在这里维护。`docs/CONVENTIONS.md` 的“守护”列和 `docs/VERIFY.md` 只链接到这里，不复述清单。
-
-门禁实现文件统一放在 `tests/integration/contracts/`，文件名含 `verify` 且保留 `test_` 前缀（`test_verify_*.py`），这样默认 `pytest` 会自动收集执行。每个扫描型门禁都自带负向对照用例（在临时目录构造违规），证明违规真的会被抓出来；`test_verify_import_chain.py` 直接验证导入后的运行时状态，没有扫描器需要负向对照。
+本文件是仓库门禁的**权威清单**：每个门禁检查什么、由哪个文件实现、守护哪条规范、怎么运行，都只在这里维护。`docs/CONVENTIONS.md` 的“守护”列和 `docs/VERIFY.md` 只链接到这里，不复述清单。命名约定、新增流程与门禁边界见 [docs/VERIFY.md](../docs/VERIFY.md)。
 
 ## 运行方式
 
-```powershell
-pytest                                                        # 离线测试，包含全部 verify 门禁
-pytest tests/integration/contracts/test_verify_docs.py        # 只跑单个门禁
-pytest --cov                                                  # 离线测试 + 覆盖率门禁
-python -m mypy                                                # 类型检查门禁
-```
+通用命令见 [测试指南 · 常用命令](README.md#常用命令)；每个门禁的运行命令见各小节。
 
 ## verify-import-chain
 
@@ -47,7 +40,7 @@ python -m mypy                                                # 类型检查门�
 
 - **实现**：`tests/integration/contracts/test_verify_menu.py`
 - **检查**：`main_cli.MENU` 文案编号、`CHOICES` 集合、`run_choice` 分支三处同步。
-- **守护**：C4.3 仓库级契约（菜单同步）。
+- **守护**：C8.1–C8.2。
 - **运行**：`pytest tests/integration/contracts/test_verify_menu.py`
 
 ## verify-test-hygiene
@@ -81,8 +74,4 @@ python -m mypy                                                # 类型检查门�
 
 ## 新增门禁
 
-1. 在 `tests/integration/contracts/` 新增 `test_verify_<name>.py`（文件名含 `verify`，保留 `test_` 前缀）。
-2. 在本文件增加对应小节，写清检查内容、守护规范与运行方式。
-3. 在 `tests/README.md` 的测试文件清单登记该文件。
-4. 在 `docs/CONVENTIONS.md` 对应规范条目的“守护”列链接到本文件的小节。
-5. 若影响 agent 的常驻命令或必读顺序，同步 `AGENTS.md`。
+新增门禁的完整流程见 [docs/VERIFY.md · 新增门禁](../docs/VERIFY.md#新增门禁)；完成后在本文件补上对应小节即可。

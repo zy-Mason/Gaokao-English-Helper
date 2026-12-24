@@ -2,7 +2,7 @@
 
 > 返回：[开发者手册 · 自动化测试](../docs/DEVELOPER.md#62-自动化测试默认不需要-api-key)｜相关规范：[项目规范 · C4 测试、覆盖率与类型检查](../docs/CONVENTIONS.md#c4-测试覆盖率与类型检查)｜[src 总览](../src/README.md)
 
-本文件是测试的**权威清单与约定**：分层判定、公开/私有测试划分、夹具与全局状态、逐文件覆盖内容、新增用例要求都以这里为准。`docs/DEVELOPER.md` 只保留测试入口链接；逐条门禁清单见 [VERIFY.md](VERIFY.md)。
+本文件是测试的**权威清单与约定**：分层判定、公开/私有测试划分、夹具与全局状态、逐文件覆盖内容、新增用例要求都以这里为准（verify 门禁的检查内容见 [VERIFY.md](VERIFY.md)）。`docs/DEVELOPER.md` 只保留测试入口链接。
 
 ## 1. 分层与判定
 
@@ -70,7 +70,7 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 - **提示词**：只断言程序行为——名单只进 user 消息、system 文本保持固定、整份名单不硬编码进模板、自定义覆盖的 `{names}` 占位符兼容、随机抽样参数正确；提示词文案质量靠人工评审与样本回归（`tests/fixtures/`），不写句子级断言。
 - **日志/通知**：优先断言 `caplog.records` 的 `levelno`、logger 名或 `record.args` 里的数据；面向用户的提示只保留极少数冒烟断言。
 - **随机性**：需要确定结果时固定随机源（如 `monkeypatch` 替换 `random.sample` / `random.shuffle`），不靠运气或 `sleep` 等结果。
-- **门禁自身要有负向对照**：每个扫描型 verify 门禁都要在临时目录构造一条违规，证明“违规真的会被抓出来”，避免扫描路径或解析逻辑写错后门禁静默永远通过。
+- **门禁自身要有负向对照**：每个扫描型 verify 门禁都要在临时目录构造一条违规，证明“违规真的会被抓出来”，约定见 [门禁体系 · 门禁的边界](../docs/VERIFY.md#门禁的边界)。
 
 ## 5. 测试文件清单
 
@@ -114,16 +114,14 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 
 ### 5.3 `tests/integration/contracts/`：仓库契约与 verify 门禁
 
-逐条门禁的检查内容、守护规范与运行方式见 [VERIFY.md](VERIFY.md)。
+每个门禁的检查内容、守护规范与运行方式只维护在 [VERIFY.md](VERIFY.md)，这里只列测试文件：
 
-| 测试文件 | 覆盖内容 |
-| --- | --- |
-| `tests/integration/contracts/test_verify_import_chain.py` | 四个业务包与两个入口可导入；导入全部模块后 `pdfpecker` 未被加载（懒加载契约） |
-| `tests/integration/contracts/test_verify_layers.py` | 依赖只允许自下而上单向；`flows` 横向依赖必须在 `FLOWS_WHITELIST` 内；含反向依赖与未登记横向依赖的负向对照 |
-| `tests/integration/contracts/test_verify_public_api.py` | 每个模块 `__all__` 完整且无重复/无私有名/无幽灵名；跨模块只导入公开名称，禁止私有名与星号导入；含缺 `__all__` 与导入私有名称的负向对照 |
-| `tests/integration/contracts/test_verify_docs.py` | 包 README、模块 docstring、docs 导航、decision 目录索引、相对链接与锚点、反引号引用的路径与公开名真实存在（范围含 `AGENTS.md` 与 `tests/VERIFY.md`）；含缺 docstring、坏链接与错误引用的负向对照 |
-| `tests/integration/contracts/test_verify_menu.py` | `MENU` 文案、`CHOICES` 集合、`run_choice` 分支三处同步；含编号与分支不一致的负向对照 |
-| `tests/integration/contracts/test_verify_test_hygiene.py` | 公开测试不引用 `src` 私有成员；全部测试文件登记在 `tests/README.md`；`unit`/`integration` 子目录与包名、分组一一对应；含访问私有成员与导入私有名称的负向对照 |
+- `tests/integration/contracts/test_verify_import_chain.py`
+- `tests/integration/contracts/test_verify_layers.py`
+- `tests/integration/contracts/test_verify_public_api.py`
+- `tests/integration/contracts/test_verify_docs.py`
+- `tests/integration/contracts/test_verify_menu.py`
+- `tests/integration/contracts/test_verify_test_hygiene.py`
 
 ### 5.4 `tests/integration/flows/`：业务流程链路
 
@@ -162,6 +160,6 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 
 - 新功能必须带测试；修 bug 先补一条能复现失败的用例，再修代码。
 - 纯函数/单模块行为放 `tests/unit/<src 包名>/`，跨模块链路放 `tests/integration/flows/`，仓库级契约放 `tests/integration/contracts/`，入口/配置装配放 `tests/integration/app/`；真实模型回归放 `tests/live/` 或 `tests/fixtures/` 样本。
-- 新增测试文件后立刻更新第 5 节清单与对应的包 README「相关测试」表，并放到对应子目录；`test_verify_docs.py` 会校验文档里反引号引用的路径真实存在，`test_verify_test_hygiene.py` 会校验清单同步与公开测试不碰私有成员。
+- 新增测试文件后立刻更新第 5 节清单与对应的包 README「相关测试」列表，并放到对应子目录；`test_verify_docs.py` 会校验文档里反引号引用的路径真实存在，`test_verify_test_hygiene.py` 会校验清单同步与公开测试不碰私有成员。
 - 改动提示词、数据字段或日志文案时，不需要同步改测试里的整句断言（测试只断言行为）；如果确实改了行为契约，改对应行为断言并在提交信息里说明。
 - 覆盖率口径与底线见 `.coveragerc` 与 [项目规范 C4](../docs/CONVENTIONS.md#c4-测试覆盖率与类型检查)；离线改动提交前执行 `pytest`、`pytest --cov` 与 `python -m mypy`。

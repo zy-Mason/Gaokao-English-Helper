@@ -4,7 +4,7 @@
 
 分层位置：**第 2 层**，可依赖 `core` / `infra` / `llm`，被两个入口调用；本包不 import 入口模块（`main_cli` / `main_web`）。
 
-同层横向依赖必须列入 `tests/integration/contracts/test_verify_layers.py` 的 `FLOWS_WHITELIST`，目前只有五条：`flows.story → flows.rank`（写故事前自动补打分），以及 `flows.rank` / `flows.ocr` / `flows.dictation` / `flows.writing_picker` → `flows.json_retry`（共用 JSON 容错）。
+同层横向依赖必须列入 `FLOWS_WHITELIST` 并写明理由，清单与规则见[项目规范 C1.3](../../docs/CONVENTIONS.md#c1-单向依赖不得反向)。
 
 ## 模块一览
 
@@ -72,11 +72,11 @@
 
 ## 相关测试
 
-| 测试文件 | 覆盖内容 |
-| --- | --- |
-| `tests/unit/flows/test_json_retry.py` | 追问重试、条数校验、en 对应校验（重排判不合格、忽略大小写空白）、尝试耗尽（mock 模型） |
-| `tests/unit/flows/test_rank.py` / `tests/unit/flows/test_rank_private.py` | 跨文件汇总打分与写回、全局 shuffle 分组、已打分跳过；分数归一化到 1–10 |
-| `tests/unit/flows/test_dictation_blanks.py` / `test_dictation_blanks_private.py` / `test_dictation_zh_private.py` | 默写横线长度与序号、中文翻译按 (英文, 段落) 映射、同一短语在不同段落各用各自译文 |
-| `tests/integration/flows/test_ocr_flow.py` / `tests/integration/flows/test_dictation_flows.py` | 每张图片写同名 json、同名跳过不调模型、同名不同后缀加序号、空目录不发请求、单张失败不拖累其它；默写版与中文默写版落盘及 PDF 调用 |
-| `tests/integration/flows/test_story_flow.py` | 写故事时汇总全部图片词条，高分取词与按概率抽词都跨文件 |
-| `tests/unit/flows/test_writing_picker.py` / `test_writing_picker_private.py` / `tests/integration/flows/test_writing_picker_flow.py` | 标签解析与非法标签/越界 en/同 en 冲突/非空页空返回/写回长度不符的追问或跳过、每页一次请求且只发 en/zh、模型可乱序与丢弃词条（丢弃记为 unimportant）、标签落盘与重跑跳过、失败页跳过、两列 md 配对/转义/去重/both 双章节、空库与全 unimportant 边界、md/PDF 落盘与附加样式 |
+测试覆盖内容以 [测试指南 · 测试文件清单](../../tests/README.md#5-测试文件清单) 为准，这里只列本包相关的测试文件：
+
+- `tests/unit/flows/test_json_retry.py`
+- `tests/unit/flows/test_rank.py`、`tests/unit/flows/test_rank_private.py`
+- `tests/unit/flows/test_dictation_blanks.py`、`tests/unit/flows/test_dictation_blanks_private.py`、`tests/unit/flows/test_dictation_zh_private.py`
+- `tests/integration/flows/test_ocr_flow.py`、`tests/integration/flows/test_dictation_flows.py`
+- `tests/integration/flows/test_story_flow.py`
+- `tests/unit/flows/test_writing_picker.py`、`tests/unit/flows/test_writing_picker_private.py`、`tests/integration/flows/test_writing_picker_flow.py`
