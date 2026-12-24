@@ -6,7 +6,6 @@ import os
 import random
 import time
 from datetime import datetime
-from typing import Any
 
 from ..core.render import render
 from ..core.schema import EN_KEY, ITEMS_KEY, WordItem
@@ -16,7 +15,7 @@ from ..infra.log import task_context, ui_log
 from ..infra.paths import md_dir
 from ..infra.pdf import md_to_pdf
 from ..llm.client import ask_ai_notool
-from ..llm.prompts import STORY_NAME_SAMPLE, STORY_NAMES, build_story_prompt
+from ..llm.prompts import STORY_NAME_SAMPLE, STORY_NAMES, build_story_messages
 
 from .rank import rank_library
 
@@ -42,10 +41,7 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
     # 每次只随机抽 STORY_NAME_SAMPLE 个人名喂给模型，不把整份名单塞进去
     names = random.sample(STORY_NAMES, STORY_NAME_SAMPLE)
     _LOGGER.debug("本次故事随机人名：%s", "、".join(names))
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": build_story_prompt(names)},
-        {"role": "user", "content": text},
-    ]
+    messages = build_story_messages(names, text)
     ui_log("正在让模型写故事……")
     answer = await ask_ai_notool(messages, reasoning_effort="max")
     # 文件名带时间戳和序号；同名时由 unique_path 追加序号，不覆盖旧故事

@@ -146,7 +146,7 @@ macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `
 
 **调整故事人名名单**
 
-改 `src/llm/prompts.py` 里的 `STORY_NAMES` 候选池即可，不用动提示词正文；每次写故事由 `draft_story` 随机抽 `STORY_NAME_SAMPLE`（默认 6）个填进 `story_maker` 的 `{names}` 占位符，整份名单不会进提示词。自定义 `story_maker` 提示词时保留 `{names}` 占位符才会填人名，没有占位符则原样使用你的文本。
+改 `src/llm/prompts.py` 里的 `STORY_NAMES` 候选池即可，不用动提示词正文；每次写故事由 `draft_story` 随机抽 `STORY_NAME_SAMPLE`（默认 6）个，再由 `build_story_messages` 放进 user 消息开头，整份名单不会进提示词。内置 `story_maker` 的 system 文本固定、不含占位符，以保持前缀缓存（见 [决策 0011](decision/0011-stable-story-system-prompt.md)）。自定义 `story_maker` 提示词时若保留 `{names}` 占位符，名单会按旧行为替换进 system；没有占位符则仍放进 user 消息。
 
 **新增工作目录子目录**
 

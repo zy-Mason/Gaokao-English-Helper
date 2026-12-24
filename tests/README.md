@@ -67,9 +67,10 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 ## 4. 断言原则
 
 - **断言行为与契约**：返回值、落盘内容、调用次数与顺序、异常类型、日志级别/记录字段、任务上下文前缀；不整句断言中文日志、提示词规则句或 UI 提示语。
-- **提示词**：只断言程序行为——占位符被当次抽到的人名替换、整份名单不硬编码进模板、自定义覆盖原样返回、随机抽样参数正确；提示词文案质量靠人工评审与样本回归（`tests/fixtures/`），不写句子级断言。
+- **提示词**：只断言程序行为——名单只进 user 消息、system 文本保持固定、整份名单不硬编码进模板、自定义覆盖的 `{names}` 占位符兼容、随机抽样参数正确；提示词文案质量靠人工评审与样本回归（`tests/fixtures/`），不写句子级断言。
 - **日志/通知**：优先断言 `caplog.records` 的 `levelno`、logger 名或 `record.args` 里的数据；面向用户的提示只保留极少数冒烟断言。
 - **随机性**：需要确定结果时固定随机源（如 `monkeypatch` 替换 `random.sample` / `random.shuffle`），不靠运气或 `sleep` 等结果。
+- **门禁自身要有负向对照**：每个扫描型 verify 门禁都要在临时目录构造一条违规，证明“违规真的会被抓出来”，避免扫描路径或解析逻辑写错后门禁静默永远通过。
 
 ## 5. 测试文件清单
 
@@ -94,7 +95,7 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 | `tests/unit/infra/test_cli.py` | 全角/上标数字归一化、正整数循环校验、yes/no 判定、故事篇数超并发上限二次确认 |
 | `tests/unit/infra/test_preflight.py` | 依赖可导入性检查、传递依赖与导入失败报告、检查失败时退出并输出缺失项 |
 | `tests/unit/infra/test_log.py` | 全局级别与环境变量、DEBUG 兼容开关与非法级别告警、界面文案走 stdout / 诊断日志走 stderr 分流、文件级别跟随、挂盘失败降级、切换工作目录、文件处理器自动配置与重建、任务上下文与异步任务隔离 |
-| `tests/unit/llm/test_prompts.py` | 内置提示词非空、按 key 覆盖与复原、空白串不覆盖、未知键报错、人名候选池 17 个且不重复、`build_story_prompt` 只填抽到的人名、自定义覆盖原样返回 |
+| `tests/unit/llm/test_prompts.py` | 内置提示词非空、按 key 覆盖与复原、空白串不覆盖、未知键报错、人名候选池 17 个且不重复、名单只进 user 消息、自定义提示词占位符兼容 |
 
 ### 5.2 `tests/unit/`：私有测试（白盒）
 
@@ -118,11 +119,11 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 | 测试文件 | 覆盖内容 |
 | --- | --- |
 | `tests/integration/contracts/test_verify_import_chain.py` | 四个业务包与两个入口可导入；导入全部模块后 `pdfpecker` 未被加载（懒加载契约） |
-| `tests/integration/contracts/test_verify_layers.py` | 依赖只允许自下而上单向；`flows` 横向依赖必须在 `FLOWS_WHITELIST` 内 |
-| `tests/integration/contracts/test_verify_public_api.py` | 每个模块 `__all__` 完整且无重复/无私有名/无幽灵名；跨模块只导入公开名称，禁止私有名与星号导入 |
-| `tests/integration/contracts/test_verify_docs.py` | 包 README、模块 docstring、docs 导航、decision 目录索引、相对链接与锚点、反引号引用的路径与公开名真实存在（范围含 `AGENTS.md` 与 `tests/VERIFY.md`） |
-| `tests/integration/contracts/test_verify_menu.py` | `MENU` 文案、`CHOICES` 集合、`run_choice` 分支三处同步 |
-| `tests/integration/contracts/test_verify_test_hygiene.py` | 公开测试不引用 `src` 私有成员；全部测试文件登记在 `tests/README.md`；`unit`/`integration` 子目录与包名、分组一一对应 |
+| `tests/integration/contracts/test_verify_layers.py` | 依赖只允许自下而上单向；`flows` 横向依赖必须在 `FLOWS_WHITELIST` 内；含反向依赖与未登记横向依赖的负向对照 |
+| `tests/integration/contracts/test_verify_public_api.py` | 每个模块 `__all__` 完整且无重复/无私有名/无幽灵名；跨模块只导入公开名称，禁止私有名与星号导入；含缺 `__all__` 与导入私有名称的负向对照 |
+| `tests/integration/contracts/test_verify_docs.py` | 包 README、模块 docstring、docs 导航、decision 目录索引、相对链接与锚点、反引号引用的路径与公开名真实存在（范围含 `AGENTS.md` 与 `tests/VERIFY.md`）；含缺 docstring、坏链接与错误引用的负向对照 |
+| `tests/integration/contracts/test_verify_menu.py` | `MENU` 文案、`CHOICES` 集合、`run_choice` 分支三处同步；含编号与分支不一致的负向对照 |
+| `tests/integration/contracts/test_verify_test_hygiene.py` | 公开测试不引用 `src` 私有成员；全部测试文件登记在 `tests/README.md`；`unit`/`integration` 子目录与包名、分组一一对应；含访问私有成员与导入私有名称的负向对照 |
 
 ### 5.4 `tests/integration/flows/`：业务流程链路
 
@@ -139,6 +140,7 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 
 | 测试文件 | 覆盖内容 |
 | --- | --- |
+| `tests/integration/app/test_entry_smoke.py` | 真实入口冒烟：子进程按文档命令启动 `python -m src.main_cli` / `src.main_web`，验证 `__main__` 守卫、依赖预检、菜单退出与页面注册；第三方依赖用临时 stub，API Key 校验用本地假服务 |
 | `tests/integration/app/test_workspace_config.py` | 工作目录配置校验链路：无配置按失败类型决定是否建模板、已有配置不改动、配置非法/网络失败/模板写失败的结果 |
 | `tests/integration/app/test_workspace_setup.py` | 命令行工作目录设置：已有 images 不再询问；缺 images 时询问来源目录并复制；来源/工作目录非法或复制失败时重输且不切换工作目录 |
 | `tests/integration/app/test_workspace_setup_private.py` | Web 工作目录设置：复制失败与成功时的 busy 状态、通知、是否切换目录与应用配置 |

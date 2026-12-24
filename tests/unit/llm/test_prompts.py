@@ -1,12 +1,14 @@
 # Copyright (C) 2026 Mason 朱懿
 """提示词配置：按 key 独立覆盖，空白不覆盖；全局状态由 conftest 自动复原。"""
+import re
+
 import pytest
 
 from src.llm.prompts import (
     PROMPT_DEFAULTS,
     STORY_NAMES,
     STORY_NAMES_PLACEHOLDER,
-    build_story_prompt,
+    build_story_messages,
     configure_prompts,
     get_prompt,
 )
@@ -55,23 +57,39 @@ def test_story_names_pool_covers_all_candidates_once():
         assert name in STORY_NAMES
 
 
-def test_story_prompt_uses_placeholder_instead_of_full_roster():
+def test_story_prompt_keeps_names_out_of_system_text():
     prompt = PROMPT_DEFAULTS["story_maker"]
-    assert STORY_NAMES_PLACEHOLDER in prompt
-    # 高频名字 Lucy 不应硬编码在模板里，名单由 build_story_prompt 按次注入
+    assert STORY_NAMES_PLACEHOLDER not in prompt
+    # 高频名字 Lucy 不应硬编码在模板里，名单由 build_story_messages 按次注入
     assert "Lucy" not in prompt
 
 
-def test_build_story_prompt_fills_only_sampled_names():
+def test_build_story_messages_puts_sampled_names_in_user_message():
     chosen = ["Lucy", "Helen", "Ray", "Mason", "Triston", "Mark"]
-    prompt = build_story_prompt(chosen)
-    assert STORY_NAMES_PLACEHOLDER not in prompt
-    assert ", ".join(chosen) in prompt
+    messages = build_story_messages(chosen, "词条列表")
+
+    assert [item["role"] for item in messages] == ["system", "user"]
+    assert messages[0]["content"] == PROMPT_DEFAULTS["story_maker"]
+    user = messages[1]["content"]
+    assert ", ".join(chosen) in user
+    assert user.endswith("词条列表")
     for name in STORY_NAMES:
         if name not in chosen:
-            assert name not in prompt
+            assert name not in user
+        assert not re.search(rf"\b{re.escape(name)}\b", messages[0]["content"])
 
 
-def test_build_story_prompt_leaves_custom_override_untouched():
+def test_build_story_messages_keeps_custom_prompt_and_adds_names_to_user():
     configure_prompts({"story_maker": "自定义提示词"})
-    assert build_story_prompt(["Lucy"]) == "自定义提示词"
+    messages = build_story_messages(["Lucy"], "词条列表")
+
+    assert messages[0]["content"] == "自定义提示词"
+    assert "Lucy" in messages[1]["content"]
+
+
+def test_build_story_messages_supports_placeholder_in_custom_prompt():
+    configure_prompts({"story_maker": "名单：{names}"})
+    messages = build_story_messages(["Lucy", "Helen"], "词条列表")
+
+    assert messages[0]["content"] == "名单：Lucy, Helen"
+    assert messages[1]["content"] == "词条列表"

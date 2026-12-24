@@ -154,6 +154,7 @@ def configure_logging() -> None:
         try:
             _file_handler.close()
         except OSError:
+            # 日志处理器自身关闭失败不影响后续重新配置，忽略即可
             pass
         _file_handler = None
     for handler in list(base.handlers):
@@ -162,6 +163,7 @@ def configure_logging() -> None:
             try:
                 handler.close()
             except OSError:
+                # 重建处理器时旧处理器关闭失败不影响后续配置，忽略即可
                 pass
 
     warnings: list[str] = []
@@ -226,6 +228,7 @@ def attach_file_handler(workspace: str) -> str | None:
             try:
                 _file_handler.close()
             except OSError:
+                # 已经降级为仅控制台输出，旧处理器关闭失败不再影响业务
                 pass
             _file_handler = None
         _LOGGER.warning("无法创建日志文件：%s，已降级为仅控制台输出", target,

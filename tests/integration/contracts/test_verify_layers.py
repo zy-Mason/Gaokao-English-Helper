@@ -34,11 +34,11 @@ def _resolve_module(current: str, level: int, module: str | None) -> str:
     return ".".join(parts)
 
 
-def _iter_modules() -> list[tuple[Path, str]]:
+def _iter_modules(src: Path = SRC) -> list[tuple[Path, str]]:
     """遍历 src 下所有业务模块，排除人工调试目录。"""
     found: list[tuple[Path, str]] = []
-    for path in sorted(SRC.rglob("*.py")):
-        rel = path.relative_to(SRC)
+    for path in sorted(src.rglob("*.py")):
+        rel = path.relative_to(src)
         if rel.parts[0] in {"dev", "__pycache__"}:
             continue
         parts = rel.with_suffix("").parts
@@ -60,10 +60,11 @@ def _iter_imports(path: Path, module: str) -> list[str]:
     return targets
 
 
-def test_dependency_direction_is_one_way():
+def _layer_violations(src: Path) -> list[str]:
+    """扫描指定 src 目录，返回所有分层违规；空列表表示通过。"""
     violations: list[str] = []
     checked = 0
-    for path, module in _iter_modules():
+    for path, module in _iter_modules(src):
         source_layer = LAYERS.get(module.split(".")[0])
         if source_layer is None:
             continue
@@ -79,5 +80,30 @@ def test_dependency_direction_is_one_way():
             elif (source_layer == target_layer == LAYERS["flows"]
                   and module != target and (module, target) not in FLOWS_WHITELIST):
                 violations.append(f"{module} → {target}（flows 横向依赖未列入白名单）")
-    assert checked > 0, "没有扫描到任何分层依赖，检查扫描路径"
+    if checked == 0:
+        violations.append("没有扫描到任何分层依赖，检查扫描路径")
+    return violations
+
+
+def test_dependency_direction_is_one_way():
+    violations = _layer_violations(SRC)
     assert violations == [], "依赖方向违规：\n" + "\n".join(violations)
+
+
+def test_layer_gate_detects_violations(tmp_path: Path) -> None:
+    """负向对照：临时构造反向依赖与未登记的 flows 横向依赖，确认门禁能抓出来。"""
+    src = tmp_path / "src"
+    (src / "core").mkdir(parents=True)
+    (src / "flows").mkdir()
+    (src / "core" / "bad.py").write_text(
+        "from ..flows.rank import score_items\n", encoding="utf-8")
+    (src / "flows" / "rank.py").write_text(
+        "__all__ = ['score_items']\nscore_items = 1\n", encoding="utf-8")
+    (src / "flows" / "a.py").write_text(
+        "from .b import thing\n", encoding="utf-8")
+    (src / "flows" / "b.py").write_text(
+        "__all__ = ['thing']\nthing = 1\n", encoding="utf-8")
+
+    violations = _layer_violations(src)
+    assert any("反向" in item for item in violations)
+    assert any("横向依赖未列入白名单" in item for item in violations)

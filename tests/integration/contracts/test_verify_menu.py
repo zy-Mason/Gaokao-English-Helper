@@ -16,20 +16,16 @@ CLI_PATH = Path(__file__).resolve().parents[3] / "src" / "main_cli.py"
 pytestmark = pytest.mark.integration
 
 
+def _menu_numbers_from(text: str) -> set[str]:
+    return set(re.findall(r"^\s*(\d+)\.", text, re.M))
+
+
 def _menu_numbers() -> set[str]:
-    return set(re.findall(r"^\s*(\d+)\.", main_cli.MENU, re.M))
+    return _menu_numbers_from(main_cli.MENU)
 
 
-def test_menu_lists_exit_option_zero():
-    assert "0" in _menu_numbers()
-
-
-def test_menu_numbers_match_choices():
-    assert _menu_numbers() - {"0"} == main_cli.CHOICES
-
-
-def test_run_choice_covers_all_choices():
-    tree = ast.parse(CLI_PATH.read_text(encoding="utf-8"))
+def _run_choice_branches_from_source(source: str) -> set[str]:
+    tree = ast.parse(source)
     func = next(node for node in ast.walk(tree)
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                 and node.name == "run_choice")
@@ -41,4 +37,30 @@ def test_run_choice_covers_all_choices():
                 and isinstance(node.comparators[0], ast.Constant)
                 and isinstance(node.comparators[0].value, str)):
             branches.add(node.comparators[0].value)
+    return branches
+
+
+def test_menu_lists_exit_option_zero():
+    assert "0" in _menu_numbers()
+
+
+def test_menu_numbers_match_choices():
+    assert _menu_numbers() - {"0"} == main_cli.CHOICES
+
+
+def test_run_choice_covers_all_choices():
+    branches = _run_choice_branches_from_source(CLI_PATH.read_text(encoding="utf-8"))
     assert branches == main_cli.CHOICES
+
+
+def test_menu_gate_detects_mismatch():
+    """负向对照：临时构造菜单编号与分支不一致的入口源码，确认门禁能识别。"""
+    menu = "1. 甲\n2. 乙\n0. 退出"
+    source = (
+        "async def run_choice(choice):\n"
+        "    if choice == '1':\n"
+        "        pass\n"
+    )
+    assert _menu_numbers_from(menu) - {"0"} == {"1", "2"}
+    assert _run_choice_branches_from_source(source) == {"1"}
+    assert _run_choice_branches_from_source(source) != {"1", "2"}

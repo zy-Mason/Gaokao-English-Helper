@@ -45,7 +45,7 @@
 
 ### `story.py`
 
-- `draft_story(top_items, tag="")` 用 `render` 拼输入、从 `STORY_NAMES` 随机抽 `STORY_NAME_SAMPLE` 个名字填进 `story_maker` 的 `{names}` 占位符（每次只给 6 个，整份名单不进提示词）、调模型（`reasoning_effort="max"`）；落盘到 `output/md`，文件名 `story_%Y%m%d_%H%M%S{tag}` 再经 `unique_path` 防覆盖。
+- `draft_story(top_items, tag="")` 用 `render` 拼输入、从 `STORY_NAMES` 随机抽 `STORY_NAME_SAMPLE` 个名字交给 `build_story_messages` 放进 user 消息（每次只给 6 个，整份名单不进提示词，system 保持固定）、调模型（`reasoning_effort="max"`）；落盘到 `output/md`，文件名 `story_%Y%m%d_%H%M%S{tag}` 再经 `unique_path` 防覆盖。
 - `make_stories(word_num, pool_num=None, ...)` 先 `rank_library()` 拿运行时汇总的全量词条并补齐分数，每篇在这个全局列表上**独立选词**（跨文件，不受单张图片限制），受 `STORY_CONCURRENCY` 限制，`gather(return_exceptions=True)` 让单篇失败不影响其他。
 - `story_to_pdf(...)` 用 `asyncio.to_thread` 并发转 PDF。
 

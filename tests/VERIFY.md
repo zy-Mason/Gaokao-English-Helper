@@ -4,7 +4,7 @@
 
 本文件是仓库门禁的**权威清单**：每个门禁检查什么、由哪个文件实现、守护哪条规范、怎么运行，都只在这里维护。`docs/CONVENTIONS.md` 的“守护”列和 `docs/VERIFY.md` 只链接到这里，不复述清单。
 
-门禁实现文件统一放在 `tests/integration/contracts/`，文件名含 `verify` 且保留 `test_` 前缀（`test_verify_*.py`），这样默认 `pytest` 会自动收集执行。
+门禁实现文件统一放在 `tests/integration/contracts/`，文件名含 `verify` 且保留 `test_` 前缀（`test_verify_*.py`），这样默认 `pytest` 会自动收集执行。每个扫描型门禁都自带负向对照用例（在临时目录构造违规），证明违规真的会被抓出来；`test_verify_import_chain.py` 直接验证导入后的运行时状态，没有扫描器需要负向对照。
 
 ## 运行方式
 

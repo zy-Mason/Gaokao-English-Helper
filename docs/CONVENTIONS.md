@@ -13,6 +13,7 @@
 | [C3](#c3-文档与代码对齐) | 文档与代码对齐，每包一份 README | 文档引用不存在的路径/名称、模块没有归属说明、旧文档与新代码打架 | [verify-docs](../tests/VERIFY.md#verify-docs) |
 | [C4](#c4-测试覆盖率与类型检查) | 测试分层，覆盖率与类型守住基线 | 用例漏标 marker、默认测试联网、覆盖率跌破底线、类型注解对不上 mypy | [verify-test-hygiene](../tests/VERIFY.md#verify-test-hygiene) + [收集阶段校验](../tests/VERIFY.md#收集阶段校验) + [覆盖率门禁](../tests/VERIFY.md#覆盖率门禁) + [类型检查门禁](../tests/VERIFY.md#类型检查门禁) |
 | [C5](#c5-提交前自检) | 改动一次到位 | 改完接口忘了改文档/`__all__` | 人工评审（见检查清单） |
+| [C7](#c7-错误处理) | 禁止无说明地吞异常 | `except ...: pass` 不写原因、异常被静默忽略 | 人工评审（见检查清单） |
 
 ## C1 单向依赖，不得反向
 
@@ -101,6 +102,7 @@ src/core/select.py：公开定义未列入 __all__：select_items
 - **C3.5** 文档里用反引号引用的**路径、模块名、公开名称必须真实存在**；写错的引用会被测试直接拦下。检查范围包括 `docs/` 下文档、各包 README、`AGENTS.md`、`tests/README.md` 与 `tests/VERIFY.md`。
 - **C3.6** `docs/` 顶层每篇文档都要登记在 [docs/README.md](README.md) 的导航表里；`docs/decision/` 下的决策文档登记在 [docs/decision/README.md](decision/README.md) 的索引里，`docs/README.md` 只链接决策目录入口；文档间的相对链接必须能打开（含 `#锚点`）。
 - **C3.7** 改动的提交里，代码与文档必须一起改：改公开名 → `__all__` + docstring + 包 README；改分层 → 开发者手册 §1/§2 与本规范 C1；改数据契约 → 开发者手册 §3 与提示词说明。**接口改了文档没改，视为改动未完成。**
+- **C3.8** 文档只写**当前状态**：不保留“下一步计划”“覆盖率已推进到多少”这类会过期的进度叙述；设计取舍的历史写进 [决策记录](decision/README.md)，过期的进度与数字直接删除。
 
 **怎么判**
 
@@ -118,7 +120,7 @@ pytest tests/integration/contracts/test_verify_docs.py
 - **C4.2** 离线测试**不联网、不需要 API Key**：模型调用用 stub/mock，`openai` 与 `nicegui` 缺失时由 `tests/conftest.py` 注入 stub。任何让默认 `pytest` 需要真 Key 或联网的改动都不合规范。
 - **C4.3** 新增功能必须有测试；修 bug 先补一条能复现的失败用例；纯函数放 `unit`，跨模块链路/契约放 `integration`。真实调模型的回归放 `tests/live` 或 `src/dev/`，不进默认测试。
 - **C4.4** 覆盖率按 `.coveragerc` 的口径统计：`source = src`，`omit` 掉 `dev/*`、`main_cli.py`、`main_web.py`、`infra/pdf.py`。理由见表下“豁免”。
-- **C4.5** 覆盖率是**棘轮**：`fail_under` 是底线，只能往上抬。当前实测 **95.63%**（1351 语句、漏 59），底线设在 **94%**；把覆盖率提上去之后，请同步把 `fail_under` 调到新的实测值减一，别让底线长期滞后。
+- **C4.5** 覆盖率是**棘轮**：`fail_under` 是底线，只能往上抬。当前实测 **95.65%**（1355 语句、漏 59），底线设在 **94%**；把覆盖率提上去之后，请同步把 `fail_under` 调到新的实测值减一，别让底线长期滞后。
 - **C4.6** 覆盖率需在提交前本地执行 `pytest --cov`（CI 尚未接入）；跌破 `fail_under` 会直接失败，别只看 `pytest` 是否绿。
 - **C4.7** 静态类型检查由 mypy 守住：`python -m mypy`（配置在 `mypy.ini`，`files = src`，目标 Python 3.11）必须 **0 报错**，提交前本地执行。
   - 新增或改动的函数要带完整参数与返回注解；`check_untyped_defs` 已开启，没写注解的函数体也会被检查。
@@ -135,9 +137,9 @@ pytest tests/integration/contracts/test_verify_docs.py
 | --- | --- | --- | --- |
 | `core` | 125 | 98% | 仅 `store.py` 个别跳过分支未覆盖 |
 | `infra`（不含 `pdf.py`） | 533 | 98% | 缺口集中在 `log.py` 的 Web 日志/异常分支与 `config.py` 少量错误分支 |
-| `flows` | 605 | 93% | `json_retry`、`dictation`、`writing_picker` 100%；`ocr` 83%、`rank` 84%、`story` 96% |
-| `llm` | 87 | 93% | `prompts` 100%；`client.py` 的请求构造只在 stub 下走到开头 |
-| 合计（统计口径内） | 1351 | 95.63% | 全仓口径（含入口与 `dev/`）低于此值，被 UI 回调与脚本拉低 |
+| `flows` | 604 | 93% | `json_retry`、`dictation`、`writing_picker` 100%；`ocr` 83%、`rank` 84%、`story` 96% |
+| `llm` | 92 | 93% | `prompts` 100%；`client.py` 的请求构造只在 stub 下走到开头 |
+| 合计（统计口径内） | 1355 | 95.65% | 全仓口径（含入口与 `dev/`）低于此值，被 UI 回调与脚本拉低 |
 
 **豁免清单**（这些文件不进覆盖率分母，但豁免不等于可以不测）
 
@@ -148,7 +150,7 @@ pytest tests/integration/contracts/test_verify_docs.py
 | `src/main_web.py` | NiceGUI 事件回调与页面构建，脱离浏览器无法驱动 |
 | `src/infra/pdf.py` | 依赖 `pdfpecker`，且按设计在函数内懒加载，离线环境不保证安装 |
 
-真实模型样本用例（`tests/integration/flows/test_model_chain.py` + `tests/fixtures/`，样本说明见 `tests/fixtures/README.md`）已把 `flows` 推到 89%；下一步补 `ocr.py` 的图片识别与失败分支（82%）与 `llm/client.py` 的请求构造断言（29%）；**不要**为了提高数字去写只走一遍赋值语句的空壳用例。
+**不要**为了提高覆盖率数字去写只走一遍赋值语句的空壳用例；缺口分布看上面的基线表，具体行用 `pytest --cov --cov-report=term-missing` 查。
 
 ```powershell
 pytest --cov                        # 离线测试 + 覆盖率，跌破 fail_under 直接失败
@@ -169,10 +171,19 @@ python -m mypy                     # 类型检查，输出 Success 才算过
 7. 新增文档已登记进 `docs/README.md` 导航表，决策文档已登记进 `docs/decision/README.md` 索引；新增/改名/删除测试文件已同步 `tests/README.md` 清单；新增/修改门禁已同步 `tests/VERIFY.md` 与本规范“守护”列；`pytest tests/integration/contracts/test_verify_docs.py` 与 `test_verify_test_hygiene.py` 通过。
 8. 提示词或数据字段有变动时，`core/schema.py`、`llm/prompts.py`、用户手册三处一致。
 9. 文件首行是 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文，注释讲“为什么”不复述代码。
+10. 新增或改动的 `except` 块没有无说明的 `pass`/`...`；确需忽略的异常已命名并写明为什么安全（见 C7）。
 
 ## C6 规范自身的修改
 
 - 新增规则必须同时回答三件事：**违反时长什么样、怎么判定（测试或人工评审）、违反了怎么改**。答不上就别加。
-- 规则编号（C1–C6）不复用、不跳号重排；删规则就留空号并在提交信息里说明。
+- 规则编号（C1–C7）不复用、不跳号重排；删规则就留空号并在提交信息里说明。
 - 规范与代码冲突时，二者必须在一个提交里对齐：要么改代码，要么先改规范并写明理由，不允许文档写一套、代码跑一套。
 - 本规范由 `tests/integration/contracts/test_verify_docs.py` 守住“文档与代码不自相矛盾”的部分；分层、接口、测试分层的判定在各自的契约测试里。新增或修改规则时，同步更新“守护”列到 [tests/VERIFY.md](../tests/VERIFY.md) 对应小节，并在该清单登记门禁。
+
+## C7 错误处理
+
+- **C7.1** 禁止无说明地吞异常：`except` 块不得只写 `pass` 或 `...`；确实可以安全忽略的（例如日志处理器自身关闭失败）必须写 `except 具体异常 as exc:`，并用注释说明为什么忽略不会掩盖业务问题。
+- **C7.2** 其余异常要么记录日志（带上下文与堆栈）、要么转换成面向用户的提示、要么继续抛出；不要用裸 `except:`。
+- **C7.3** 这条规则由人工评审守护：提交前按 C5 第 10 条检查新增或改动的 `except` 块。
+
+**为什么**：静默失败在用户那里表现为“没反应”，日志里也查不到原因；宁可多一行有理由的忽略，也不要无说明的 `pass`。

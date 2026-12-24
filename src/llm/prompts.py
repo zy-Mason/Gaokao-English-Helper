@@ -4,14 +4,15 @@
 # 修改数据结构时请人工同步这里的提示词说明。
 
 from collections.abc import Sequence
+from typing import Any
 
 __all__ = [
     "PROMPT_DEFAULTS", "STORY_NAMES", "STORY_NAME_SAMPLE", "STORY_NAMES_PLACEHOLDER",
-    "build_story_prompt", "configure_prompts", "get_prompt",
+    "build_story_messages", "configure_prompts", "get_prompt",
     "jsoner", "ocrer", "ranker", "story_maker", "translator", "writing_picker"
 ]
 
-# 故事人名候选池：每次写故事只随机抽 STORY_NAME_SAMPLE 个写进提示词，不把整份名单塞给模型
+# 故事人名候选池：每次写故事只随机抽 STORY_NAME_SAMPLE 个写进用户消息，不把整份名单塞给模型
 STORY_NAMES: tuple[str, ...] = (
     "Lucy", "Helen", "Ray", "Mason", "Triston", "Clerence", "Tina", "Sugar",
     "Jennifer", "Landonge", "Mark", "Steven", "Sunny", "Juli", "Bryce",
@@ -19,7 +20,7 @@ STORY_NAMES: tuple[str, ...] = (
 )
 # 单篇故事喂给模型的人名个数
 STORY_NAME_SAMPLE = 6
-# story_maker 提示词里的人名占位符，由 build_story_prompt 替换为随机抽到的人名
+# 自定义 story_maker 提示词可保留的人名占位符；内置提示词不含它，名单改放用户消息以保持 system 稳定
 STORY_NAMES_PLACEHOLDER = "{names}"
 
 # region 提示词主体
@@ -61,7 +62,7 @@ e.g. "provided he pays for his own meals" can be changed to "provided she is qua
 5.Minor grammatical changes in tense and singular/plural forms are permitted when necessary, but the core expression must remain unchanged.
 
 ##Character Names
-All person names in the story should be chosen from this list: {names}. You may add a name of your own only when the story really needs it; otherwise do not use names outside the list. You do not need to use every name in the list; use only the ones your story needs.
+All person names in the story should be chosen from the list provided in the user message. You may add a name of your own only when the story really needs it; otherwise do not use names outside the list. You do not need to use every name in the list; use only the ones your story needs.
 
 ##Output format
 Center the title.Use <h1 align="center">TITLE</h1>.
@@ -259,10 +260,21 @@ def get_prompt(name: str) -> str:
     return _ACTIVE_PROMPTS[name]
 
 
-def build_story_prompt(names: Sequence[str]) -> str:
-    """把本次抽到的人名填进 story_maker 提示词的占位符。
+def build_story_messages(names: Sequence[str], text: str) -> list[dict[str, Any]]:
+    """构造写故事消息：system 保持固定文本，本次抽到的人名放进 user 消息。
 
-    自定义覆盖的提示词里若没有占位符，则原样返回，不改动用户文本。
+    内置 story_maker 不含占位符，system 前缀在所有故事请求间保持一致，利于前缀缓存。
+    为兼容自定义提示词：若覆盖文本里仍有 `{names}` 占位符，则按旧行为替换进 system，
+    不再往 user 消息重复注入名单。
     """
-    return get_prompt("story_maker").replace(
-        STORY_NAMES_PLACEHOLDER, ", ".join(names))
+    system = get_prompt("story_maker")
+    joined = ", ".join(names)
+    if STORY_NAMES_PLACEHOLDER in system:
+        return [
+            {"role": "system", "content": system.replace(STORY_NAMES_PLACEHOLDER, joined)},
+            {"role": "user", "content": text},
+        ]
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": f"Character names for this story: {joined}\n\n{text}"},
+    ]

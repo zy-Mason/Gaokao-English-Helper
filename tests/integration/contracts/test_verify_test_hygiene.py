@@ -32,7 +32,8 @@ def _stray_tests(folder: str) -> list[str]:
     return sorted(path.name for path in (ROOT / "tests" / folder).glob("test_*.py"))
 
 
-def _module_aliases(tree: ast.Module) -> tuple[dict[str, str], list[tuple[int, str]]]:
+def _module_aliases(tree: ast.Module,
+                    src: Path = SRC) -> tuple[dict[str, str], list[tuple[int, str]]]:
     """返回 {测试里的变量名: src 模块全名} 以及直接导入私有名称的违规。"""
     aliases: dict[str, str] = {}
     violations: list[tuple[int, str]] = []
@@ -45,7 +46,7 @@ def _module_aliases(tree: ast.Module) -> tuple[dict[str, str], list[tuple[int, s
                 bound = alias.asname or alias.name
                 if node.module.startswith("src.") and alias.name.startswith("_"):
                     violations.append((node.lineno, f"导入私有名称 {node.module}.{alias.name}"))
-                base = SRC.joinpath(*node.module.split(".")[1:])
+                base = src.joinpath(*node.module.split(".")[1:])
                 candidate = base / alias.name
                 is_module = ((candidate.is_dir()
                               and (candidate / "__init__.py").is_file())
@@ -60,6 +61,39 @@ def _module_aliases(tree: ast.Module) -> tuple[dict[str, str], list[tuple[int, s
     return aliases, violations
 
 
+def _public_test_violations(path: Path, root: Path, src: Path) -> list[str]:
+    """扫描一个公开测试文件，返回它接触 src 私有成员的违规列表。"""
+    violations: list[str] = []
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    aliases, import_issues = _module_aliases(tree, src)
+    rel = path.relative_to(root)
+    for lineno, issue in import_issues:
+        violations.append(f"{rel}:{lineno}：{issue}")
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id in aliases
+                and node.attr.startswith("_")):
+            violations.append(
+                f"{rel}:{node.lineno}：访问私有成员 {aliases[node.value.id]}.{node.attr}")
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "setattr"
+                and len(node.args) >= 2):
+            continue
+        target, name = node.args[0], node.args[1]
+        if (isinstance(target, ast.Name) and target.id in aliases
+                and isinstance(name, ast.Constant)
+                and isinstance(name.value, str) and name.value.startswith("_")):
+            violations.append(
+                f"{rel}:{node.lineno}：对 {aliases[target.id]} 打桩私有成员 {name.value}")
+        if (isinstance(target, ast.Constant) and isinstance(target.value, str)
+                and target.value.startswith("src.")
+                and any(part.startswith("_") for part in target.value.split("."))):
+            violations.append(f"{rel}:{node.lineno}：按路径打桩私有成员 {target.value}")
+    return violations
+
+
 def test_public_tests_do_not_touch_private_src_members() -> None:
     violations: list[str] = []
     scanned = 0
@@ -67,35 +101,30 @@ def test_public_tests_do_not_touch_private_src_members() -> None:
         if path.name.endswith("_private.py"):
             continue
         scanned += 1
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        aliases, import_issues = _module_aliases(tree)
-        rel = path.relative_to(ROOT)
-        for lineno, issue in import_issues:
-            violations.append(f"{rel}:{lineno}：{issue}")
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.Attribute)
-                    and isinstance(node.value, ast.Name)
-                    and node.value.id in aliases
-                    and node.attr.startswith("_")):
-                violations.append(
-                    f"{rel}:{node.lineno}：访问私有成员 {aliases[node.value.id]}.{node.attr}")
-            if not (isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "setattr"
-                    and len(node.args) >= 2):
-                continue
-            target, name = node.args[0], node.args[1]
-            if (isinstance(target, ast.Name) and target.id in aliases
-                    and isinstance(name, ast.Constant)
-                    and isinstance(name.value, str) and name.value.startswith("_")):
-                violations.append(
-                    f"{rel}:{node.lineno}：对 {aliases[target.id]} 打桩私有成员 {name.value}")
-            if (isinstance(target, ast.Constant) and isinstance(target.value, str)
-                    and target.value.startswith("src.")
-                    and any(part.startswith("_") for part in target.value.split("."))):
-                violations.append(f"{rel}:{node.lineno}：按路径打桩私有成员 {target.value}")
+        violations.extend(_public_test_violations(path, ROOT, SRC))
     assert scanned >= 20, "没有扫描到足够的公开测试文件，检查扫描路径"
     assert violations == [], "公开测试引用了 src 私有成员（请移入 *_private.py）：\n" + "\n".join(violations)
+
+
+def test_hygiene_gate_detects_private_access(tmp_path: Path) -> None:
+    """负向对照：临时构造访问私有成员与导入私有名称的公开测试。"""
+    src = tmp_path / "src"
+    (src / "core").mkdir(parents=True)
+    (src / "core" / "store.py").write_text("__all__ = []\n_secret = 1\n", encoding="utf-8")
+    test_file = tmp_path / "tests" / "integration" / "app" / "test_bad.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text(
+        "import src.core.store as store\n"
+        "from src.core.store import _secret\n"
+        "\n"
+        "def test_bad():\n"
+        "    assert store._secret is None and _secret is None\n",
+        encoding="utf-8",
+    )
+
+    violations = _public_test_violations(test_file, tmp_path, src)
+    assert any("导入私有名称" in item for item in violations)
+    assert any("访问私有成员" in item for item in violations)
 
 
 def test_every_test_file_is_listed_in_tests_readme() -> None:

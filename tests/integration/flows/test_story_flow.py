@@ -2,6 +2,7 @@
 """写故事流程：跨文件汇总选词，以及每篇只把随机抽到的 6 个人名交给模型。"""
 import asyncio
 import os
+import re
 
 import pytest
 
@@ -77,8 +78,10 @@ def test_draft_story_picks_six_names_from_pool(workspace, monkeypatch):
 
     assert sample_calls == [(STORY_NAMES, STORY_NAME_SAMPLE)]
     system = captured[0]["content"]
+    user = captured[1]["content"]
     assert STORY_NAMES_PLACEHOLDER not in system
-    assert ", ".join(chosen) in system
+    assert ", ".join(chosen) in user
     for name in STORY_NAMES:
         if name not in chosen:
-            assert name not in system
+            assert name not in user
+        assert not re.search(rf"\b{re.escape(name)}\b", system)

@@ -17,13 +17,14 @@ SRC = ROOT / "src"
 pytestmark = pytest.mark.integration
 
 
-def _iter_modules() -> list[tuple[Path, str, bool]]:
+def _iter_modules(src: Path = SRC) -> list[tuple[Path, str, bool]]:
     """返回 (文件路径, 模块全名, 是否包 __init__)。"""
+    root = src.parent
     found: list[tuple[Path, str, bool]] = []
-    for path in sorted(SRC.rglob("*.py")):
+    for path in sorted(src.rglob("*.py")):
         if "__pycache__" in path.parts:
             continue
-        rel = path.relative_to(ROOT).with_suffix("")
+        rel = path.relative_to(root).with_suffix("")
         parts = list(rel.parts)
         is_package = parts[-1] == "__init__"
         if is_package:
@@ -127,13 +128,15 @@ def _resolve_import(module: str, is_package: bool, level: int,
     return ".".join(base)
 
 
-def test_every_module_declares_complete_all() -> None:
-    """每个模块必须有 __all__，且与自身公开定义完全一致。"""
+def _all_declaration_violations(src: Path) -> list[str]:
+    """扫描指定 src 目录，返回 __all__ 声明违规；空列表表示通过。"""
     violations: list[str] = []
-    modules = _iter_modules()
-    assert modules, "没有扫描到任何源码模块"
+    modules = _iter_modules(src)
+    if not modules:
+        return ["没有扫描到任何源码模块"]
+    root = src.parent
     for path, _, _ in modules:
-        rel = path.relative_to(ROOT)
+        rel = path.relative_to(root)
         tree = ast.parse(path.read_text(encoding="utf-8"))
         all_names, error = _parse_all(tree)
         if all_names is None:
@@ -154,21 +157,22 @@ def test_every_module_declares_complete_all() -> None:
         ghosts = sorted(set(all_names) - bound)
         if ghosts:
             violations.append(f"{rel}：__all__ 包含不存在的名称：{'、'.join(ghosts)}")
-    assert violations == [], "模块公开接口声明违规：\n" + "\n".join(violations)
+    return violations
 
 
-def test_private_names_are_not_imported_across_modules() -> None:
-    """模块间只能导入目标 __all__ 暴露的公开名称，私有名称与星号导入均违规。"""
-    modules = _iter_modules()
+def _private_import_violations(src: Path) -> list[str]:
+    """扫描指定 src 目录，返回跨模块导入未公开名称的违规。"""
+    modules = _iter_modules(src)
     exported: dict[str, set[str]] = {}
     for path, module, _ in modules:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         all_names, _ = _parse_all(tree)
         exported[module] = set(all_names or [])
 
+    root = src.parent
     violations: list[str] = []
     for path, module, is_package in modules:
-        rel = path.relative_to(ROOT)
+        rel = path.relative_to(root)
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
@@ -199,4 +203,33 @@ def test_private_names_are_not_imported_across_modules() -> None:
                         if _is_private(part):
                             violations.append(
                                 f"{rel}:{node.lineno}：不得导入私有模块 {alias.name}")
+    return violations
+
+
+def test_every_module_declares_complete_all() -> None:
+    """每个模块必须有 __all__，且与自身公开定义完全一致。"""
+    violations = _all_declaration_violations(SRC)
+    assert violations == [], "模块公开接口声明违规：\n" + "\n".join(violations)
+
+
+def test_private_names_are_not_imported_across_modules() -> None:
+    """模块间只能导入目标 __all__ 暴露的公开名称，私有名称与星号导入均违规。"""
+    violations = _private_import_violations(SRC)
     assert violations == [], "跨模块导入了未公开名称：\n" + "\n".join(violations)
+
+
+def test_public_api_gate_detects_violations(tmp_path: Path) -> None:
+    """负向对照：临时构造缺 __all__ 与导入私有名称的模块，确认门禁能抓出来。"""
+    src = tmp_path / "src"
+    core = src / "core"
+    core.mkdir(parents=True)
+    (core / "other.py").write_text(
+        "__all__ = ['visible']\nvisible = 1\n_secret = 2\n", encoding="utf-8")
+    (core / "bad.py").write_text(
+        "from .other import _secret\n\ndef run():\n    return _secret\n",
+        encoding="utf-8")
+
+    declaration = _all_declaration_violations(src)
+    imports = _private_import_violations(src)
+    assert any("缺少 __all__" in item for item in declaration)
+    assert any("私有名称 _secret" in item for item in imports)

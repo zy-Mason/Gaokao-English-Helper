@@ -35,29 +35,30 @@ BARE_PY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.py$")
 MEDIA_PREFIXES = ("http://", "https://", "mailto:")
 
 
-def _readme_files() -> list[Path]:
-    return sorted(SRC.rglob("README.md"))
+def _readme_files(src: Path = SRC) -> list[Path]:
+    return sorted(src.rglob("README.md"))
 
 
-def _markdown_files() -> list[Path]:
-    found = list(DOCS.rglob("*.md")) + _readme_files()
-    for path in (ROOT / "README.md", ROOT / "tests" / "README.md",
-                 ROOT / "tests" / "VERIFY.md", ROOT / "AGENTS.md"):
+def _markdown_files(root: Path = ROOT, docs: Path = DOCS,
+                    src: Path = SRC) -> list[Path]:
+    found = list(docs.rglob("*.md")) + _readme_files(src)
+    for path in (root / "README.md", root / "tests" / "README.md",
+                 root / "tests" / "VERIFY.md", root / "AGENTS.md"):
         if path.is_file():
             found.append(path)
     return sorted(set(found))
 
 
-def _package_dirs() -> list[Path]:
-    dirs = [SRC]
-    for path in sorted(SRC.iterdir()):
+def _package_dirs(src: Path = SRC) -> list[Path]:
+    dirs = [src]
+    for path in sorted(src.iterdir()):
         if path.is_dir() and path.name not in {"__pycache__"} and not path.name.startswith("."):
             dirs.append(path)
     return dirs
 
 
-def _modules() -> list[Path]:
-    return [p for p in sorted(SRC.rglob("*.py")) if "__pycache__" not in p.parts]
+def _modules(src: Path = SRC) -> list[Path]:
+    return [p for p in sorted(src.rglob("*.py")) if "__pycache__" not in p.parts]
 
 
 def _text_lines_outside_fences(path: Path) -> list[tuple[int, str]]:
@@ -121,25 +122,25 @@ def _top_level_names(path: Path) -> set[str]:
     return names
 
 
-def _module_path(module: str) -> Path | None:
+def _module_path(module: str, src: Path = SRC) -> Path | None:
     """把 `infra.paths` 这类模块名还原成文件路径；包也算存在。"""
     relative = Path(*module.split("."))
-    file_path = SRC / relative.with_suffix(".py")
+    file_path = src / relative.with_suffix(".py")
     if file_path.is_file():
         return file_path
-    dir_path = SRC / relative
+    dir_path = src / relative
     if dir_path.is_dir():
         return dir_path
     return None
 
 
-def _check_path_ref(token: str) -> str | None:
+def _check_path_ref(token: str, root: Path = ROOT, src: Path = SRC) -> str | None:
     if token.startswith(ROOT_PREFIXES):
-        candidate = ROOT / token
+        candidate = root / token
     elif PKG_PREFIX_RE.match(token):
-        candidate = SRC / token
+        candidate = src / token
     elif BARE_PY_RE.match(token):
-        hit = next((p for p in ROOT.rglob(token)
+        hit = next((p for p in root.rglob(token)
                     if ".git" not in p.parts and "__pycache__" not in p.parts), None)
         return None if hit else f"路径引用不存在：{token}"
     else:
@@ -147,7 +148,7 @@ def _check_path_ref(token: str) -> str | None:
     return None if candidate.exists() else f"路径引用不存在：{token}"
 
 
-def _check_dotted_ref(token: str) -> str | None:
+def _check_dotted_ref(token: str, root: Path = ROOT, src: Path = SRC) -> str | None:
     if token.rsplit(".", 1)[-1] in {"py", "md", "txt", "ini", "json", "jpg", "toml"}:
         return None  # 文件名（paths.py / README.md）由路径校验负责
     match = DOTTED_RE.match(token)
@@ -156,7 +157,7 @@ def _check_dotted_ref(token: str) -> str | None:
     parts = token.removeprefix("src.").split(".")
     if parts[0] not in INTERNAL_PACKAGES and parts[0] not in {"main_cli", "main_web"}:
         # 可能是裸模块名（如 samples.SAMPLE_OCR_TEXT），只在名字唯一时校验
-        hits = [p for p in _modules() if p.stem == parts[0]]
+        hits = [p for p in _modules(src) if p.stem == parts[0]]
         if len(hits) != 1:
             return None
         module_file = hits[0]
@@ -166,7 +167,7 @@ def _check_dotted_ref(token: str) -> str | None:
         module_file = None
         attr_parts: list[str] = []
         for index in range(len(parts), 0, -1):
-            candidate = _module_path(".".join(parts[:index]))
+            candidate = _module_path(".".join(parts[:index]), src)
             if candidate is not None:
                 module_file = candidate
                 attr_parts = parts[index:]
@@ -181,32 +182,84 @@ def _check_dotted_ref(token: str) -> str | None:
         # 包本身只有 __init__.py 可引用
         module_file = module_file / "__init__.py"
     if head not in _top_level_names(module_file):
-        return f"名称不存在：{token}（{module_file.relative_to(ROOT)} 未定义 {head}）"
+        return f"名称不存在：{token}（{module_file.relative_to(root)} 未定义 {head}）"
     return None
+
+
+def _missing_readmes(src: Path, root: Path) -> list[str]:
+    return [str(d.relative_to(root)) for d in _package_dirs(src)
+            if not (d / "README.md").is_file()]
+
+
+def _missing_docstrings(src: Path, root: Path) -> list[str]:
+    missing: list[str] = []
+    for path in _modules(src):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docstring = ast.get_docstring(tree)
+        if not docstring or not docstring.strip():
+            missing.append(str(path.relative_to(root)))
+    return missing
+
+
+def _link_violations(paths: list[Path], root: Path) -> list[str]:
+    violations: list[str] = []
+    for path in paths:
+        for number, line in _text_lines_outside_fences(path):
+            for match in LINK_RE.finditer(line):
+                target = match.group(1).strip()
+                if target.startswith(MEDIA_PREFIXES) or "<" in target:
+                    continue
+                path_part, anchor = _strip_anchor(target)
+                destination = (path.parent / path_part).resolve() if path_part else path
+                if not destination.exists():
+                    violations.append(
+                        f"{path.relative_to(root)}:{number}：链接目标不存在 {target}")
+                    continue
+                if anchor and destination.is_file() and destination.suffix == ".md":
+                    if anchor not in _anchors(destination):
+                        violations.append(
+                            f"{path.relative_to(root)}:{number}：锚点不存在 {target}")
+    return violations
+
+
+def _backtick_violations(paths: list[Path], root: Path, src: Path) -> list[str]:
+    violations: list[str] = []
+    for path in paths:
+        for number, line in _text_lines_outside_fences(path):
+            for match in CODE_RE.finditer(line):
+                token = match.group(1).strip()
+                if not token or any(ch in token for ch in "<>*"):
+                    continue
+                # 带括号的调用写成 `infra.config.create_template(...)`，只校验名称部分
+                head = token.split("(", 1)[0].rstrip("()")
+                if not head:
+                    continue
+                problem = _check_path_ref(head, root, src) or _check_dotted_ref(head, root, src)
+                if problem:
+                    violations.append(f"{path.relative_to(root)}:{number}：{problem}")
+    return violations
 
 
 def test_every_package_has_readme() -> None:
     """src 根与每个一级子目录都要有 README.md。"""
-    missing = [str(d.relative_to(ROOT)) for d in _package_dirs()
-               if not (d / "README.md").is_file()]
+    missing = _missing_readmes(SRC, ROOT)
+    assert _package_dirs(SRC), "没有扫描到任何包目录"
     assert missing == [], "以下目录缺少 README.md：\n" + "\n".join(missing)
 
 
 def test_every_module_has_docstring() -> None:
     """每个模块都要有非空 docstring，用一句话说明职责。"""
-    missing: list[str] = []
-    for path in _modules():
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        docstring = ast.get_docstring(tree)
-        if not docstring or not docstring.strip():
-            missing.append(str(path.relative_to(ROOT)))
+    missing = _missing_docstrings(SRC, ROOT)
+    assert _modules(SRC), "没有扫描到任何源码模块"
     assert missing == [], "以下模块缺少模块 docstring：\n" + "\n".join(missing)
 
 
 def test_every_module_listed_in_package_readme() -> None:
     """每个模块都要在所属包的 README 里被提到（按文件名出现即可）。"""
     violations: list[str] = []
-    for path in _modules():
+    modules = _modules(SRC)
+    assert modules, "没有扫描到任何源码模块"
+    for path in modules:
         if path.name == "__init__.py":
             continue  # 包的 __init__ 由“每包有 README”覆盖，不要求单独罗列
         readme = path.parent / "README.md"
@@ -238,40 +291,38 @@ def test_docs_index_lists_every_document() -> None:
 
 def test_relative_links_resolve() -> None:
     """文档里的相对链接（含锚点）必须能打开目标文件与标题。"""
-    violations: list[str] = []
-    for path in _markdown_files():
-        for number, line in _text_lines_outside_fences(path):
-            for match in LINK_RE.finditer(line):
-                target = match.group(1).strip()
-                if target.startswith(MEDIA_PREFIXES) or "<" in target:
-                    continue
-                path_part, anchor = _strip_anchor(target)
-                destination = (path.parent / path_part).resolve() if path_part else path
-                if not destination.exists():
-                    violations.append(
-                        f"{path.relative_to(ROOT)}:{number}：链接目标不存在 {target}")
-                    continue
-                if anchor and destination.is_file() and destination.suffix == ".md":
-                    if anchor not in _anchors(destination):
-                        violations.append(
-                            f"{path.relative_to(ROOT)}:{number}：锚点不存在 {target}")
+    files = _markdown_files()
+    assert files, "没有扫描到任何文档"
+    violations = _link_violations(files, ROOT)
     assert violations == [], "文档链接失效：\n" + "\n".join(violations)
 
 
 def test_backticked_references_exist() -> None:
     """反引号里的路径、模块名、公开名都要真实存在；写错的引用直接暴露。"""
-    violations: list[str] = []
-    for path in _markdown_files():
-        for number, line in _text_lines_outside_fences(path):
-            for match in CODE_RE.finditer(line):
-                token = match.group(1).strip()
-                if not token or any(ch in token for ch in "<>*"):
-                    continue
-                # 带括号的调用写成 `infra.config.create_template(...)`，只校验名称部分
-                head = token.split("(", 1)[0].rstrip("()")
-                if not head:
-                    continue
-                problem = _check_path_ref(head) or _check_dotted_ref(head)
-                if problem:
-                    violations.append(f"{path.relative_to(ROOT)}:{number}：{problem}")
+    files = _markdown_files()
+    assert files, "没有扫描到任何文档"
+    violations = _backtick_violations(files, ROOT, SRC)
     assert violations == [], "文档引用了不存在的代码对象：\n" + "\n".join(violations)
+
+
+def test_docs_gate_detects_violations(tmp_path: Path) -> None:
+    """负向对照：临时构造缺 docstring 的模块、坏链接与错误反引号引用。"""
+    src = tmp_path / "src"
+    docs = tmp_path / "docs"
+    (src / "infra").mkdir(parents=True)
+    docs.mkdir()
+    (src / "infra" / "__init__.py").write_text(
+        '"""包初始化。"""\n__all__ = []\n', encoding="utf-8")
+    (src / "infra" / "bad.py").write_text("value = 1\n", encoding="utf-8")
+    bad_doc = docs / "bad.md"
+    bad_doc.write_text(
+        "# 标题\n\n[坏链接](missing.md)\n\n引用 `src/nope.py` 与 `infra.missing.name`。\n",
+        encoding="utf-8",
+    )
+
+    assert _missing_docstrings(src, tmp_path) == ["src/infra/bad.py"]
+    links = _link_violations([bad_doc], tmp_path)
+    refs = _backtick_violations([bad_doc], tmp_path, src)
+    assert any("链接目标不存在" in item for item in links)
+    assert any("路径引用不存在" in item for item in refs)
+    assert any("名称不存在" in item for item in refs)

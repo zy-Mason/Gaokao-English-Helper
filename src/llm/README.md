@@ -9,7 +9,7 @@
 | 模块 | 职责（与模块 docstring 同源） | 公开接口 |
 | --- | --- | --- |
 | `client.py` | 模型客户端：进程级生效配置与 `AsyncOpenAI` 单例，负责发消息拿文本和图片转 base64 | `configure`、`ask_ai_notool`、`image_to_base64` |
-| `prompts.py` | 提示词注册表：六个内置提示词文本，以及按 key 独立覆盖的配置入口 | `PROMPT_DEFAULTS`、`ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker`、`configure_prompts`、`get_prompt` |
+| `prompts.py` | 提示词注册表：六个内置提示词文本，以及按 key 独立覆盖的配置入口 | `PROMPT_DEFAULTS`、`STORY_NAMES`、`STORY_NAME_SAMPLE`、`STORY_NAMES_PLACEHOLDER`、`ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker`、`build_story_messages`、`configure_prompts`、`get_prompt` |
 
 ## 逐模块要点
 
@@ -23,7 +23,7 @@
 
 ### `prompts.py`
 
-- 六个内置提示词 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 与注册表 `PROMPT_DEFAULTS`；`jsoner` 明确把词典版面换行当折行、被断开的意群要合并，`translator` 的输入每项带 `context` 段落并据此区分同一英文的不同含义，`story_maker` 要求故事里所有人物姓名优先从给定名单中选取、不必把名单里的人名全部用上，确有必要时允许模型自行新增名字；该名单在提示词里写作占位符 `{names}`，由 `build_story_prompt` 每次从 `STORY_NAMES` 候选池（共 17 个：Lucy、Helen、Ray、Mason、Triston、Clerence、Tina、Sugar、Jennifer、Landonge、Mark、Steven、Sunny、Juli、Bryce、Jenny、Nick）随机抽 `STORY_NAME_SAMPLE`（6）个填入，不把整份名单塞给模型；`writing_picker` 要求模型只输出有用词条的 `en/tag`（不输出 `zh`）、允许丢弃词条，且 `tag` 只能是 `practical`、`continuation`、`both` 之一。
+- 六个内置提示词 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 与注册表 `PROMPT_DEFAULTS`；`jsoner` 明确把词典版面换行当折行、被断开的意群要合并，`translator` 的输入每项带 `context` 段落并据此区分同一英文的不同含义，`story_maker` 要求故事里所有人物姓名优先从用户消息给出的名单中选取、不必把名单里的人名全部用上，确有必要时允许模型自行新增名字；内置 `story_maker` 不含占位符，名单由 `build_story_messages` 每次从 `STORY_NAMES` 候选池（共 17 个：Lucy、Helen、Ray、Mason、Triston、Clerence、Tina、Sugar、Jennifer、Landonge、Mark、Steven、Sunny、Juli、Bryce、Jenny、Nick）随机抽 `STORY_NAME_SAMPLE`（6）个放进 user 消息开头，system 文本保持固定以利用前缀缓存；自定义覆盖若仍含 `{names}` 占位符则按旧行为替换进 system 且不重复注入 user；`writing_picker` 要求模型只输出有用词条的 `en/tag`（不输出 `zh`）、允许丢弃词条，且 `tag` 只能是 `practical`、`continuation`、`both` 之一。
 - `_story_maker_source` 是保留的旧版文本，不对外使用，改了不影响生成结果。
 - `configure_prompts(overrides)` 每次先回内置文本，再按 key 独立应用非空覆盖（空白串或缺键不覆盖），未知键抛 `ValueError`。
 - `get_prompt(name)` 返回当前生效文本；`flows` 在每次调用时读取，所以配置可以随时切换。
@@ -40,6 +40,6 @@
 
 | 测试文件 | 覆盖内容 |
 | --- | --- |
-| `tests/unit/llm/test_prompts.py` | 内置文本非空、按 key 覆盖与复原、空白串不覆盖、未知键报错、故事人名占位符替换 |
+| `tests/unit/llm/test_prompts.py` | 内置文本非空、按 key 覆盖与复原、空白串不覆盖、未知键报错、名单只进 user 消息、system 固定、自定义提示词占位符兼容 |
 | `tests/integration/llm/test_client_logging_private.py` | 模型客户端用量/推理摘要/失败日志的结构字段与密钥不泄露 |
 | `tests/integration/contracts/test_verify_import_chain.py` | 导入全部模块后 `pdfpecker` 未被加载（懒加载契约） |
