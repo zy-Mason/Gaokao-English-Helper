@@ -56,6 +56,8 @@ class WordItem(TypedDict):
 
 修改字段时必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 里各提示词的 JSON 结构说明 → `tests/unit/core/test_schema.py` 等纯函数断言。
 
+故事产物除 `output/md` 下的 md 与 `output/pdf` 下的 PDF 外，还在 md 同目录同主名保存 `.vocab.json`（路径由 `infra.paths.vocab_json_path` 派生）：结构为 `{"items": [{"en": ..., "zh": ...}, ...]}`，按故事中加粗出现顺序逐条对应（同一英文出现多次就重复列出，各自带语境译文）。清单由 `flows.story` 在写故事后追问模型并严格校验（逐处对应、`en` 与加粗一致、`zh` 非空），`flows.dictation` 的中文默写版优先复用这份译文，缺失或对不上时回退逐段翻译。
+
 ### 3.1 配置文件契约
 
 `geh_settings.json` 允许的字段只有 `api_key`、`base_url`、`model`、`prompts`，不写 `version`。`prompts` 只允许 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 六个键；任意层级的未知字段、类型错误都会在读取时抛 `ConfigError`。空字符串语义：`api_key` 空串时读取 `DEEPSEEK_API_KEY`；`base_url`、`model` 空串使用内置值；`prompts` 某键为空串或纯空白时不覆盖该项，非空值按原文使用。模板由 `infra.config.build_template()` 统一生成，字段顺序固定为 `api_key`、`base_url`、`model`、`prompts`。
@@ -72,7 +74,7 @@ class WordItem(TypedDict):
 | `BATCH_SIZE`                        | `flows/rank.py`                                         | 25                        | 一次打分请求的词条数                                     |
 | `ROUNDS`                            | `flows/rank.py`                                         | 3                         | 随机分组打分轮数，决定请求量与稳定性                             |
 | `MAX_CONCURRENCY`                   | `flows/rank.py`                                         | 50                        | 同时进行的打分请求数                                     |
-| `MAX_ATTEMPTS`                      | `flows/rank.py` / `flows/ocr.py` / `flows/dictation.py` / `flows/writing_picker.py` | 3                         | 模型返回内容不合格时同一对话追问的最大尝试次数（含首次）                   |
+| `MAX_ATTEMPTS`                      | `flows/rank.py` / `flows/ocr.py` / `flows/dictation.py` / `flows/writing_picker.py`（`flows/story.py` 复用 `dictation` 的） | 3                         | 模型返回内容不合格时同一对话追问的最大尝试次数（含首次）                   |
 | `PICK_CONCURRENCY`                  | `flows/writing_picker.py`                              | 10                        | 同时进行的写作标签按页请求数；每页未打标签词条一组只请求一次            |
 | `max_retries`                       | `llm/client.py`                                         | 2                         | 传输类故障由 SDK 重试的次数（总尝试 3 次），含退避并遵循 `Retry-After` |
 | `STORY_CONCURRENCY`                 | `flows/story.py`                                        | 5                         | 同时生成的故事数上限；篇数超过它时 CLI / Web 入口先要求二次确认          |
@@ -130,6 +132,10 @@ macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `
 **调整故事篇幅**
 
 改 `story_maker`（注意：`_story_maker_source` 是历史保留版本，改了不生效）。
+
+**调整故事词汇清单**
+
+改 `llm/prompts.py` 的 `STORY_VOCAB_PROMPT`（固定内置，不参与配置覆盖）与 `flows/story.py` 的 `_parse_vocab` 校验；校验由 `_collect_vocab_problems` 一次汇总条数、逐项英文、空译文、多余与缺少项等全部问题再抛出，纠正消息会完整带给模型。清单格式属于程序严格校验的契约，改动时同步提示词、校验回调与测试。
 
 **调整故事人名名单**
 

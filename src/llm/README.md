@@ -9,7 +9,7 @@
 | 模块 | 职责（与模块 docstring 同源） | 公开接口 |
 | --- | --- | --- |
 | `client.py` | 模型客户端：进程级生效配置与 `AsyncOpenAI` 单例，负责发消息拿文本和图片转 base64 | `configure`、`ask_ai_notool`、`image_to_base64` |
-| `prompts.py` | 提示词注册表：六个内置提示词文本，以及按 key 独立覆盖的配置入口 | `PROMPT_DEFAULTS`、`STORY_NAMES`、`STORY_NAME_SAMPLE`、`STORY_NAMES_PLACEHOLDER`、`ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker`、`build_story_messages`、`configure_prompts`、`get_prompt` |
+| `prompts.py` | 提示词注册表：六个可配置内置提示词、写故事后的固定词汇清单提示词，以及按 key 独立覆盖的配置入口 | `PROMPT_DEFAULTS`、`STORY_NAMES`、`STORY_NAME_SAMPLE`、`STORY_NAMES_PLACEHOLDER`、`STORY_VOCAB_PROMPT`、`ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker`、`build_story_messages`、`configure_prompts`、`get_prompt` |
 
 ## 逐模块要点
 
@@ -24,6 +24,7 @@
 ### `prompts.py`
 
 - 六个内置提示词 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 与注册表 `PROMPT_DEFAULTS`；`jsoner` 明确把词典版面换行当折行、被断开的意群要合并，`translator` 的输入每项带 `context` 段落并据此区分同一英文的不同含义，`story_maker` 要求故事里所有人物姓名优先从用户消息给出的名单中选取、不必把名单里的人名全部用上，确有必要时允许模型自行新增名字；内置 `story_maker` 不含占位符，名单由 `build_story_messages` 每次从 `STORY_NAMES` 候选池（共 17 个：Lucy、Helen、Ray、Mason、Triston、Clerence、Tina、Sugar、Jennifer、Landonge、Mark、Steven、Sunny、Juli、Bryce、Jenny、Nick）随机抽 `STORY_NAME_SAMPLE`（6）个放进 user 消息开头，system 文本保持固定以利用前缀缓存；自定义覆盖若仍含 `{names}` 占位符则按旧行为替换进 system 且不重复注入 user；`writing_picker` 要求模型只输出有用词条的 `en/tag`（不输出 `zh`）、允许丢弃词条，且 `tag` 只能是 `practical`、`continuation`、`both` 之一。
+- `STORY_VOCAB_PROMPT` 是写故事后第二轮追问的固定提示词（不属于 `PROMPT_DEFAULTS`，不能在配置里覆盖）：要求模型按故事中加粗出现顺序逐次输出 `{"items": [{"en", "zh"}]}`，`en` 与加粗原文一致，`zh` 结合语境并优先沿用最初词条给的释义；清单格式由 `flows.story` 严格校验，固定内置避免自定义提示词破坏契约。
 - `_story_maker_source` 是保留的旧版文本，不对外使用，改了不影响生成结果。
 - `configure_prompts(overrides)` 每次先回内置文本，再按 key 独立应用非空覆盖（空白串或缺键不覆盖），未知键抛 `ValueError`。
 - `get_prompt(name)` 返回当前生效文本；`flows` 在每次调用时读取，所以配置可以随时切换。

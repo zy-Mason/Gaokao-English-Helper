@@ -40,3 +40,4 @@
 | [0009](0009-unified-logging.md) | 统一日志不破坏界面输出 | 已采纳 |
 | [0010](0010-workspace-without-images.md) | 工作目录不强制 images | 已采纳 |
 | [0011](0011-stable-story-system-prompt.md) | 写故事时保持 system 提示词稳定 | 已采纳 |
+| [0012](0012-story-vocab-checklist.md) | 写故事后追问词汇清单并落盘复用 | 已采纳 |

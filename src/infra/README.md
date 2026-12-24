@@ -12,15 +12,15 @@
 
 ## 模块一览
 
-| 模块 | 职责（与模块 docstring 同源） | 公开接口 |
-| --- | --- | --- |
-| `paths.py` | 工作目录状态与目录布局：整个进程共用一个工作目录，`images`/`data`/`output` 都归到它下面，md 与 pdf 分置 `output` 子目录 | `workspace_dir`、`images_dir`、`data_dir`、`json_dir`、`log_dir`、`item_json_path`、`output_dir`、`md_dir`、`pdf_dir`、`validate_workspace`、`set_workspace`、`prepare_workspace`、`is_in_workspace`、`ensure_in_workspace` |
-| `log.py` | 统一日志配置：全局级别、环境变量控制与轮转文件落盘；界面文案统一由 `ui_log` 输出，CLI 原样写 stdout、诊断日志写 stderr | `LOG_LEVEL_ENV`、`UI_LOGGER_NAME`、`configure_logging`、`attach_file_handler`、`detach_file_handler`、`make_formatter`、`task_context`、`ui_log` |
-| `io.py` | 文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验 | `MERGED_MD_PREFIX`、`get_file_object`、`find_images`、`copy_images`、`find_json_files`、`find_latest_md`、`unique_path` |
-| `pdf.py` | md → pdf 转换：md 统一来自 `output/md`、pdf 统一写到 `output/pdf`；`pdfpecker` 在函数内导入，不做 PDF 的流程不必拖入这个重量级依赖 | `WRITING_STYLE_SHEET`、`md_dir_to_pdf`、`md_dir_to_single_pdf`、`md_to_pdf` |
-| `cli.py` | 命令行输入的小工具：统一输入归一化和正整数校验，供菜单和完整流程共用 | `normalize_digits`、`ask_positive_int`、`ask_yes_no`、`ask_word_num`、`ask_story_count` |
-| `preflight.py` | 启动前依赖预检：检查当前入口所需的第三方依赖是否已安装且可导入 | `ENTRY_DEPENDENCIES`、`ENTRY_LABELS`、`check_dependencies`、`run_dependency_check` |
-| `config.py` | 配置文件（`geh_settings.json`）的查找、校验、模板生成与 API Key 有效性检查 | `CONFIG_FILENAME`、`API_KEY_ENV`、`DEFAULT_BASE_URL`、`DEFAULT_MODEL`、`API_KEY_TIMEOUT`、`PROMPT_KEYS`、`TOP_LEVEL_KEYS`、`ConfigError`、`Settings`、`KeyCheckResult`、`ConfigCheckResult`、`discover_config`、`load_config`、`resolve_settings`、`build_template`、`create_template`、`check_api_key`、`check_workspace_config`、`guide_text` |
+| 模块             | 职责（与模块 docstring 同源）                                                                           | 公开接口                                                                                                                                                                                                                                                                                                                          |
+| -------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paths.py`     | 工作目录状态与目录布局：整个进程共用一个工作目录，`images`/`data`/`output` 都归到它下面，md 与 pdf 分置 `output` 子目录              | `workspace_dir`、`images_dir`、`data_dir`、`json_dir`、`log_dir`、`item_json_path`、`output_dir`、`md_dir`、`pdf_dir`、`vocab_json_path`、`validate_workspace`、`set_workspace`、`prepare_workspace`、`is_in_workspace`、`ensure_in_workspace`                                                                                              |
+| `log.py`       | 统一日志配置：全局级别、环境变量控制与轮转文件落盘；界面文案统一由 `ui_log` 输出，CLI 原样写 stdout、诊断日志写 stderr                      | `LOG_LEVEL_ENV`、`UI_LOGGER_NAME`、`configure_logging`、`attach_file_handler`、`detach_file_handler`、`make_formatter`、`task_context`、`ui_log`                                                                                                                                                                                     |
+| `io.py`        | 文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验                                                             | `MERGED_MD_PREFIX`、`get_file_object`、`find_images`、`copy_images`、`find_json_files`、`find_latest_md`、`unique_path`                                                                                                                                                                                                             |
+| `pdf.py`       | md → pdf 转换：md 统一来自 `output/md`、pdf 统一写到 `output/pdf`；`pdfpecker` 在函数内导入，不做 PDF 的流程不必拖入这个重量级依赖 | `WRITING_STYLE_SHEET`、`md_dir_to_pdf`、`md_dir_to_single_pdf`、`md_to_pdf`                                                                                                                                                                                                                                                      |
+| `cli.py`       | 命令行输入的小工具：统一输入归一化和正整数校验，供菜单和完整流程共用                                                             | `normalize_digits`、`ask_positive_int`、`ask_yes_no`、`ask_word_num`、`ask_story_count`                                                                                                                                                                                                                                           |
+| `preflight.py` | 启动前依赖预检：检查当前入口所需的第三方依赖是否已安装且可导入                                                                | `ENTRY_DEPENDENCIES`、`ENTRY_LABELS`、`check_dependencies`、`run_dependency_check`                                                                                                                                                                                                                                               |
+| `config.py`    | 配置文件（`geh_settings.json`）的查找、校验、模板生成与 API Key 有效性检查                                            | `CONFIG_FILENAME`、`API_KEY_ENV`、`DEFAULT_BASE_URL`、`DEFAULT_MODEL`、`API_KEY_TIMEOUT`、`PROMPT_KEYS`、`TOP_LEVEL_KEYS`、`ConfigError`、`Settings`、`KeyCheckResult`、`ConfigCheckResult`、`discover_config`、`load_config`、`resolve_settings`、`build_template`、`create_template`、`check_api_key`、`check_workspace_config`、`guide_text` |
 
 ## 逐模块要点
 
@@ -30,6 +30,7 @@
 - `validate_workspace(path)` 只校验目录存在、且已有 `images` 时必须是文件夹（缺失允许；被同名文件占位抛 `NotADirectoryError`），返回绝对路径，**不改全局状态**——Web 端校验候选目录时先调它，全部通过才 `prepare_workspace`。
 - `set_workspace(path)` 在 `validate_workspace` 之上写 `_WORKSPACE`；`prepare_workspace(path)` 创建 `images/`、`data/`、`data/logs/`、`output/md/`、`output/pdf/`；`log_dir(root=None)` 返回 `data/logs`（`root` 为空取当前工作目录，供挂盘前/切换目录时指定）。
 - `item_json_path(image_path, out_dir=None)` 把图片映射到同名词条文件（`images/unit1.jpg` → `data/json/unit1.json`），对应关系只由文件名决定；`out_dir` 为空时取当前工作目录的 `data/json`。
+- `vocab_json_path(md_path)` 返回故事 md 对应的词汇清单路径：同目录同主名加 `.vocab.json` 后缀（随 md 的唯一化文件名一起变化），写故事与中文默写版共用这一命名口径。
 - `json_dir()`、`item_json_path()`、`md_dir()`、`pdf_dir()` 等派生路径必须在 `set_workspace` / `prepare_workspace` 之后调用，**不能存成模块常量**。
 - `is_in_workspace(path)` 用 `normcase` 前缀比较（Windows 大小写不敏感）；`ensure_in_workspace(path, what)` 越界抛 `ValueError`。
 

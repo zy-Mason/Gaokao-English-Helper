@@ -9,10 +9,10 @@ import re
 import time
 from typing import Any
 
-from ..core.schema import EN_KEY, ZH_KEY
+from ..core.schema import EN_KEY, ITEMS_KEY, ZH_KEY, loads_object
 from ..infra.io import get_file_object
 from ..infra.log import task_context, ui_log
-from ..infra.paths import md_dir
+from ..infra.paths import md_dir, vocab_json_path
 from ..infra.pdf import md_to_pdf
 from ..llm.prompts import get_prompt
 
@@ -125,28 +125,59 @@ async def _translate(entries: list[tuple[str, str]]) -> dict[tuple[str, str], st
         expected_en=[english for english, _ in entries])
 
 
-def _add_zh_blanks(text: str, mapping: dict[tuple[str, str], str]) -> str:
-    """把每个加粗英文换成中文译文，并在后面补上带序号的默写横线。
+def _add_zh_blanks(text: str, translations: list[str]) -> str:
+    """把每个加粗英文换成对应中文译文，并在后面补上带序号的默写横线。
 
-    形如 **Crowds jammed the entrance** → **人群挤满了入口** 1.___________，
-    横线长度按英文原文折算，方便学生对着中文默写英文；译文按出现位置取，
-    重复出现的短语各用自己那一段的译文。
+    translations 按加粗出现顺序给出每条译文，形如
+    **Crowds jammed the entrance** → **人群挤满了入口** 1.___________，
+    横线长度按英文原文折算，方便学生对着中文默写英文。
     """
-    entries = iter(_bold_entries(text))
+    iterator = iter(translations)
     number = 0
 
     def replace(match: re.Match) -> str:
         nonlocal number
         number += 1
         english = match.group(1)
-        return (f"**{mapping[next(entries)]}** "
+        return (f"**{next(iterator)}** "
                 f"{number}.{'_' * _blank_length(english)} ")
 
     return BOLD_PATTERN.sub(replace, text)
 
 
+def _load_vocab_zh(md_path: str,
+                   occurrences: list[tuple[str, str]]) -> list[str] | None:
+    """读取故事同名的 .vocab.json，按加粗出现顺序返回中文译文；失效时返回 None 回退翻译。"""
+    vocab_path = vocab_json_path(md_path)
+    if not os.path.isfile(vocab_path):
+        return None
+    try:
+        with get_file_object(vocab_path, "r") as datafile:
+            items = loads_object(datafile.read()).get(ITEMS_KEY)
+        if not isinstance(items, list) or len(items) != len(occurrences):
+            raise ValueError("词汇清单条数与正文加粗不一致")
+        translations: list[str] = []
+        for index, ((english, _), item) in enumerate(zip(occurrences, items), 1):
+            if not isinstance(item, dict):
+                raise ValueError(f"第 {index} 项不是对象")
+            got_en = str(item.get(EN_KEY) or "").strip()
+            if got_en.casefold() != english.strip().casefold():
+                raise ValueError(f"第 {index} 项英文与正文加粗不一致")
+            zh = str(item.get(ZH_KEY) or "").strip()
+            if not zh:
+                raise ValueError(f"第 {index} 项缺少中文译文")
+            translations.append(zh)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        _LOGGER.warning("词汇清单不可用，回退模型翻译：%s（%s）", vocab_path, exc)
+        return None
+    return translations
+
+
 async def dictation_zh(md_path: str) -> tuple[str, str]:
     """把 md 里每个加粗英文翻译成中文并补默写横线，落盘 output/md 与 output/pdf。
+
+    优先复用故事同名的 .vocab.json 里逐处加粗的中文译文；清单缺失、损坏或与
+    当前加粗序列对不上时，整体回退到模型翻译。
 
     :param md_path: 原始 md 路径，通常是 draft_story 生成的故事
     :return: (中文默写版 md 路径, pdf 路径)，文件名加 _dictation_zh 后缀
@@ -161,24 +192,31 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
     if not occurrences:
         _LOGGER.warning("md 里没有加粗英文，无法生成默写版：%s", md_path)
         raise ValueError(f"md 里没有加粗英文，无法生成默写版：{md_path}")
-    # 同一个英文在不同语境下可能是不同意思（run 可以指竞选、经营、刊登），
-    # 所以按 (英文, 所在段落) 去重，把段落一起交给模型分辨，而不是只按英文去重
-    entries = list(dict.fromkeys(occurrences))
-
-    ui_log("共 %d 个加粗片段（去重后 %d 个），正在让模型翻译……",
-           len(occurrences), len(entries))
-    with task_context(f"翻译 {len(entries)} 条"):
-        mapping = await _translate(entries)
+    unique_count = len(dict.fromkeys(occurrences))
+    vocab_zh = _load_vocab_zh(md_path, occurrences)
+    if vocab_zh is not None:
+        ui_log("已复用故事词汇清单的 %d 条中文译文：%s", len(vocab_zh),
+               vocab_json_path(md_path))
+        translations = vocab_zh
+    else:
+        # 同一个英文在不同语境下可能是不同意思（run 可以指竞选、经营、刊登），
+        # 所以按 (英文, 所在段落) 去重，把段落一起交给模型分辨，而不是只按英文去重
+        entries = list(dict.fromkeys(occurrences))
+        ui_log("共 %d 个加粗片段（去重后 %d 个），正在让模型翻译……",
+               len(occurrences), len(entries))
+        with task_context(f"翻译 {len(entries)} 条"):
+            mapping = await _translate(entries)
+        translations = [mapping[entry] for entry in occurrences]
 
     name, ext = os.path.splitext(os.path.basename(md_path))
     new_mdpath = os.path.join(md_dir(), f"{name}_dictation_zh{ext}")
     with get_file_object(new_mdpath, "w") as datafile:
-        datafile.write(_add_zh_blanks(text, mapping))
+        datafile.write(_add_zh_blanks(text, translations))
     ui_log("中文默写版 Markdown 已保存：%s", new_mdpath)
 
     # md_to_pdf 是同步阻塞调用，放进线程避免卡住事件循环
     with task_context("PDF 1/1"):
         pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
     _LOGGER.info("中文默写版完成：片段 %d 条（去重后 %d 条），耗时 %.2f 秒",
-                 len(occurrences), len(entries), time.perf_counter() - started)
+                 len(occurrences), unique_count, time.perf_counter() - started)
     return new_mdpath, pdfpath

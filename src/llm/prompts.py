@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""提示词注册表：六个内置提示词文本，以及按 key 独立覆盖的配置入口。"""
+"""提示词注册表：六个可配置内置提示词、写故事后的固定词汇清单提示词，以及按 key 独立覆盖的配置入口。"""
 # 提示词文本中的 JSON 格式契约（items/en/zh/score/tag）以 core/schema.py 为唯一定义点，
 # 修改数据结构时请人工同步这里的提示词说明。
 
@@ -8,7 +8,7 @@ from typing import Any
 
 __all__ = [
     "PROMPT_DEFAULTS", "STORY_NAMES", "STORY_NAME_SAMPLE", "STORY_NAMES_PLACEHOLDER",
-    "build_story_messages", "configure_prompts", "get_prompt",
+    "STORY_VOCAB_PROMPT", "build_story_messages", "configure_prompts", "get_prompt",
     "jsoner", "ocrer", "ranker", "story_maker", "translator", "writing_picker"
 ]
 
@@ -69,6 +69,21 @@ Center the title.Use <h1 align="center">TITLE</h1>.
 Every selected vocabulary item must be wrapped in Markdown bold using **...**
 Do not bold any other words or phrases. Only the selected vocabulary items should be bolded.
 Output valid Markdown ONLY. Do NOT wrap the whole answer in a code block.
+'''
+
+# 写故事后同一对话的第二轮反问：要求模型输出故事中所有加粗词汇的 JSON 清单。
+# 固定内置、不进入 PROMPT_DEFAULTS：清单格式由程序严格校验，不允许配置改动破坏契约。
+STORY_VOCAB_PROMPT = '''故事已经写完。请根据上文故事和最初给出的词条列表，输出本故事中所有加粗词汇的清单。
+
+##要求
+1. 按故事中加粗出现的顺序逐条列出；同一个英文加粗出现几次就列几项，每一项都对应当前位置的语境。
+2. en 必须与故事中该处加粗内容完全一致（包括时态、单复数等词形变化），不得改写、合并、拆分或调整大小写。
+3. zh 结合该处上下文翻译，要能反过来提示学生写出这个英文表达；最初词条列表里已经给出中文的，优先沿用该中文，词形或语境变化时按语境调整。
+4. 只列故事中实际加粗的内容，不增加未加粗的词条，也不遗漏任何一处加粗。
+
+##输出格式
+这一轮只输出一个合法 JSON 对象（不再输出故事或 Markdown 格式），不要代码围栏、解释或任何额外文字：
+{"items": [{"en": "英文", "zh": "中文"}]}
 '''
 
 jsoner = '''

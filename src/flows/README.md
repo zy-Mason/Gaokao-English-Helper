@@ -13,7 +13,7 @@
 | `json_retry.py` | 结构化 JSON 调用的容错：结构、条数或词条对应不合格时，把回答接回同一对话追问重发 | `ask_json_with_retry` |
 | `ocr.py` | 图片识别流程：图片 → 文字 → 词条 → 写入该图片同名的词条 json | `IMAGE_CONCURRENCY`、`MAX_ATTEMPTS`、`dsocr`、`aijsoner`、`process_images`、`recognize_dir`、`recognize_images` |
 | `rank.py` | 词条打分：汇总全部图片词条文件后全局随机分组，每批打 1–10 分，多轮取平均并写回各自文件 | `BATCH_SIZE`、`ROUNDS`、`MAX_CONCURRENCY`、`MAX_ATTEMPTS`、`score_items`、`rank_json`、`rank_library` |
-| `story.py` | 批量生成英语小故事：选词 → 调模型写作 → 落盘 md → 转 PDF | `STORY_CONCURRENCY`、`draft_story`、`make_stories`、`story_to_pdf` |
+| `story.py` | 批量生成英语小故事：选词 → 调模型写作并生成词汇清单 → 落盘 md/json → 转 PDF | `STORY_CONCURRENCY`、`draft_story`、`make_stories`、`story_to_pdf` |
 | `dictation.py` | 默写版生成：把故事里的加粗短语挖成横线（英文版），或换成中文并补横线（中文版） | `BOLD_PATTERN`、`UNDERLINE_RATIO`、`MIN_UNDERLINE`、`MAX_ATTEMPTS`、`add_blanks`、`dictation`、`dictation_zh` |
 | `writing_picker.py` | 写作表达整理：按页给未打标签的词条打标签并落盘，再按标签生成两列对照 md 与 PDF | `MAX_ATTEMPTS`、`PICK_CONCURRENCY`、`tag_page`、`tag_library`、`build_markdown`、`writing_to_pdf` |
 
@@ -46,6 +46,7 @@
 ### `story.py`
 
 - `draft_story(top_items, tag="")` 用 `render` 拼输入、从 `STORY_NAMES` 随机抽 `STORY_NAME_SAMPLE` 个名字交给 `build_story_messages` 放进 user 消息（每次只给 6 个，整份名单不进提示词，system 保持固定）、调模型（`reasoning_effort="max"`）；落盘到 `output/md`，文件名 `story_%Y%m%d_%H%M%S{tag}` 再经 `unique_path` 防覆盖。
+- 故事落盘后在同一消息历史追加 `assistant` 故事与 `user` 固定提示词 `STORY_VOCAB_PROMPT`，再调模型输出词汇清单 JSON（私有 `_request_vocab` 走 `ask_json_with_retry`，`parse` 由 `_parse_vocab(items, bold_words)` 做完整校验）：要求逐处一一对应，条数不符、缺项/多项、顺序错、改写、空译文、空英文都判不合格；`_collect_vocab_problems` 会一次收集全部问题并合为一条 `ValueError`，让模型在同一轮纠正消息里看到所有问题并一次改完，在同一对话追问重发最多 3 次；仍不合格则该篇抛错，但已保存的故事 md 保留、不写 `.vocab.json`、不进 PDF 转换。通过后把 `{"items": [{"en", "zh"}]}` 写到同目录同主名的 `.vocab.json`（路径由 `infra.paths.vocab_json_path` 派生）；故事里没有加粗时跳过第二轮，写空 `items` 清单。
 - `make_stories(word_num, pool_num=None, ...)` 先 `rank_library()` 拿运行时汇总的全量词条并补齐分数，每篇在这个全局列表上**独立选词**（跨文件，不受单张图片限制），受 `STORY_CONCURRENCY` 限制，`gather(return_exceptions=True)` 让单篇失败不影响其他。
 - `story_to_pdf(...)` 用 `asyncio.to_thread` 并发转 PDF。
 
@@ -54,7 +55,7 @@
 - `BOLD_PATTERN = \*\*(.+?)\*\*` 非贪婪匹配加粗片段。
 - 私有 `_blank_length` 按可见字符数（不计空白）× `UNDERLINE_RATIO` 计算横线长度，最少 `MIN_UNDERLINE`；`add_blanks(text)` 在原加粗后追加“序号.横线”。
 - `dictation(md_path)` 在 `output/md` 生成 `_dictation.md`。
-- 私有 `_context_of` 取加粗片段所在段落作为语境（空行分段）；`_bold_entries` 按出现顺序给出 `(英文, 语境)`，同段落内同短语去重后交给 `_translate`，请求项是 `{"en", "context"}`，走 `ask_json_with_retry` 并带 `expected_en` 校验，拿到 `{(英文, 语境): 中文}`；私有 `_add_zh_blanks` 按出现位置替换为中文后补横线——同一个英文在不同段落里各用各自语境的译文（避免 `run` 一律译成“经营”）。
+- 私有 `_context_of` 取加粗片段所在段落作为语境（空行分段）；`_bold_entries` 按出现顺序给出 `(英文, 语境)`；私有 `_load_vocab_zh` 优先读取故事同名的 `.vocab.json`（按加粗出现序列逐项核对条数、`en` 与 `zh`，忽略首尾空白与大小写），读到匹配清单就直接复用译文、不调模型；清单缺失/损坏/对不上时回退翻译：同段落内同短语去重后交给 `_translate`，请求项是 `{"en", "context"}`，走 `ask_json_with_retry` 并带 `expected_en` 校验，拿到 `{(英文, 语境): 中文}`；私有 `_add_zh_blanks(text, translations)` 按出现位置把每条加粗替换成对应顺序的中文译文后补横线——同一个英文在不同段落里各用各自语境的译文（避免 `run` 一律译成“经营”）。
 - `dictation_zh(md_path)` 在 `output/md` 写 `_dictation_zh.md` 并转 PDF（PDF 落在 `output/pdf`），返回 `(md, pdf)`。
 
 ### `writing_picker.py`
@@ -77,6 +78,7 @@
 - `tests/unit/flows/test_json_retry.py`
 - `tests/unit/flows/test_rank.py`、`tests/unit/flows/test_rank_private.py`
 - `tests/unit/flows/test_dictation_blanks.py`、`tests/unit/flows/test_dictation_blanks_private.py`、`tests/unit/flows/test_dictation_zh_private.py`
+- `tests/unit/flows/test_story_private.py`
 - `tests/integration/flows/test_ocr_flow.py`、`tests/integration/flows/test_dictation_flows.py`
 - `tests/integration/flows/test_story_flow.py`
 - `tests/unit/flows/test_writing_picker.py`、`tests/unit/flows/test_writing_picker_private.py`、`tests/integration/flows/test_writing_picker_flow.py`

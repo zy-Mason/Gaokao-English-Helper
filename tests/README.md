@@ -88,14 +88,14 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 | `tests/unit/flows/test_json_retry.py` | 首次合格不重试、条数/结构/en 对应不符时接回同一对话追问重发、parse 异常重试、`expected=None` 不校验条数、尝试耗尽报 `ValueError`、空回答不追加 assistant 消息 |
 | `tests/unit/flows/test_dictation_blanks.py` | `add_blanks` 追加序号与横线、横线长度随原文变化 |
 | `tests/unit/flows/test_writing_picker.py` | 按页请求只发 en/zh、模型可乱序/丢弃词条、非法标签与越界 en/空 items 的追问重试、同 en 重复映射与冲突重试、标签写回与重跑跳过、单页失败/长度不符跳过、两列 md 分组/配对/转义/去重/empty 边界、md/PDF 落盘与附加样式 |
-| `tests/unit/infra/test_paths.py` | `unique_path` 多级冲突、工作目录沙箱、`validate_workspace`（含 `images` 被文件占位）、`prepare_workspace` 建目录、`item_json_path` 映射、`ensure_in_workspace` |
+| `tests/unit/infra/test_paths.py` | `unique_path` 多级冲突、工作目录沙箱、`validate_workspace`（含 `images` 被文件占位）、`prepare_workspace` 建目录、`item_json_path` 映射、`vocab_json_path` 派生 `.vocab.json`、`ensure_in_workspace` |
 | `tests/unit/infra/test_io.py` | `get_file_object` 自动建目录与追加写、`find_images` 后缀过滤、`copy_images` 只复制图片/失败不留半截/目标存在时合并、`find_json_files`、`find_latest_md` 边界（只扫 `output/md`、跳过默写版与整理/合并产物） |
 | `tests/unit/infra/test_pdf.py` | `md_to_pdf` 输出到 `output/pdf`、附加样式表、`writing_` 前缀自动套用写作样式、`md_dir_to_pdf` 批量转换与跳过已存在 PDF、`md_dir_to_single_pdf` 合并排序/跳过历史合并产物/不覆盖旧合并文件/空目录边界 |
 | `tests/unit/infra/test_config.py` | 模板字段与拒绝覆盖、配置解析与未知字段/类型报错、`model` 规范化、空值合并、向上查找配置、Key 判定（假 `urlopen` 覆盖 HTTP/网络分支）、引导文案生成 |
 | `tests/unit/infra/test_cli.py` | 全角/上标数字归一化、正整数循环校验、yes/no 判定、故事篇数超并发上限二次确认 |
 | `tests/unit/infra/test_preflight.py` | 依赖可导入性检查、传递依赖与导入失败报告、检查失败时退出并输出缺失项 |
 | `tests/unit/infra/test_log.py` | 全局级别与环境变量、DEBUG 兼容开关与非法级别告警、界面文案走 stdout / 诊断日志走 stderr 分流、文件级别跟随、挂盘失败降级、切换工作目录、文件处理器自动配置与重建、任务上下文与异步任务隔离 |
-| `tests/unit/llm/test_prompts.py` | 内置提示词非空、按 key 覆盖与复原、空白串不覆盖、未知键报错、人名候选池 17 个且不重复、名单只进 user 消息、自定义提示词占位符兼容 |
+| `tests/unit/llm/test_prompts.py` | 内置提示词非空、按 key 覆盖与复原、空白串不覆盖、未知键报错、固定 `STORY_VOCAB_PROMPT` 不可配置、人名候选池 17 个且不重复、名单只进 user 消息、自定义提示词占位符兼容 |
 
 ### 5.2 `tests/unit/`：私有测试（白盒）
 
@@ -104,7 +104,8 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 | `tests/unit/flows/test_rank_private.py` | `_parse_score` 归一化到 1–10 与无法解析报错 |
 | `tests/unit/flows/test_writing_picker_private.py` | `_parse_tag` 接受/规范化合法值与拒绝非法值 |
 | `tests/unit/flows/test_dictation_blanks_private.py` | `_blank_length` 忽略空白与最小长度 |
-| `tests/unit/flows/test_dictation_zh_private.py` | `_build_mapping` 顺序映射与缺译文报错、`_bold_entries` 按段落取上下文、`_add_zh_blanks` 逐处语境替换 |
+| `tests/unit/flows/test_dictation_zh_private.py` | `_build_mapping` 顺序映射与缺译文报错、`_bold_entries` 按段落取上下文、`_add_zh_blanks` 逐处语境替换、`_load_vocab_zh` 按出现顺序读取同名词汇清单并拒绝缺失/畸形/不匹配文件 |
+| `tests/unit/flows/test_story_private.py` | `_parse_vocab` 只保留 en/zh 并拒绝空字段；多处问题（缺译文、英文不符、多余项、缺项、非对象项）一次汇总抛出 |
 | `tests/unit/infra/test_config_private.py` | `_normalize_base_url` 拒绝非法值与补末尾斜杠 |
 | `tests/unit/infra/test_log_private.py` | 调整 `_MAX_BYTES` / `_BACKUP_COUNT` 验证轮转与备份份数上限 |
 | `tests/unit/infra/test_paths_private.py` | 模拟 `_WORKSPACE` 未配置时 `is_in_workspace` 判定 |
@@ -128,11 +129,11 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 | 测试文件 | 覆盖内容 |
 | --- | --- |
 | `tests/integration/flows/test_ocr_flow.py` | 空图片目录不发请求；每张图片写同名 json；已存在跳过不调模型；同名不同后缀追加序号；单张失败不拖累其它 |
-| `tests/integration/flows/test_story_flow.py` | 写故事汇总全部图片词条文件、高分取词与按概率抽词跨文件；每篇只把随机抽到的 6 个人名交给模型 |
-| `tests/integration/flows/test_dictation_flows.py` | `dictation` 生成 `_dictation.md` 不覆盖原文件；`dictation_zh` 同段重复短语只请求一次、按段落翻译落盘并转 PDF；缺文件/无加粗报错 |
+| `tests/integration/flows/test_story_flow.py` | 写故事汇总全部图片词条文件、高分取词与按概率抽词跨文件；每篇只把随机抽到的 6 个人名交给模型；第二轮追问词汇清单并落盘 `.vocab.json`、缺项/多项/顺序错/改写/空译文追问重发、多处问题在同一条纠正消息中一次说全、耗尽后保留故事 md 不写 json、无加粗写空清单 |
+| `tests/integration/flows/test_dictation_flows.py` | `dictation` 生成 `_dictation.md` 不覆盖原文件；`dictation_zh` 同段重复短语只请求一次、按段落翻译落盘并转 PDF；同名 `.vocab.json` 匹配时逐处复用不调模型、缺失或不匹配时回退翻译；缺文件/无加粗报错 |
 | `tests/integration/flows/test_writing_picker_flow.py` | 按页打标签写回 json、只发 en/zh、丢弃词条记 unimportant、两列 md/PDF 落盘与重跑不重复请求 |
 | `tests/integration/flows/test_logging_flow.py` | `story_to_pdf`、`ocr`、`rank`、`dictation_zh` 的任务上下文前缀写入日志文件，PDF 失败记录异常 |
-| `tests/integration/flows/test_model_chain.py` | 用 `tests/fixtures` 真实模型返回驱动 OCR 拆词、打分、写故事、默写与中文默写（含两类坏回复的重发追问与容错） |
+| `tests/integration/flows/test_model_chain.py` | 用 `tests/fixtures` 真实模型返回驱动 OCR 拆词、打分、写故事与逐次词汇清单落盘、默写与中文默写（含两类坏回复的重发追问与容错） |
 
 ### 5.5 `tests/integration/app/`：入口与配置装配
 

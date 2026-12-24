@@ -70,3 +70,59 @@ def test_dictation_zh_rejects_md_without_bold(tmp_path):
 def test_dictation_zh_raises_when_source_missing(tmp_path):
     with pytest.raises(FileNotFoundError):
         asyncio.run(dictation.dictation_zh(str(tmp_path / "missing.md")))
+
+
+def test_dictation_zh_reuses_vocab_json_without_model_call(
+        monkeypatch, workspace, tmp_path):
+    source = tmp_path / "story.md"
+    content = "We will **run** for president.\n\nShe helped **run** a newspaper."
+    source.write_text(content, encoding="utf-8")
+    Path(paths.vocab_json_path(str(source))).write_text(json.dumps({"items": [
+        {"en": "run", "zh": "竞选"},
+        {"en": "run", "zh": "经营"},
+    ]}, ensure_ascii=False), encoding="utf-8")
+
+    async def fail_retry(*args, **kwargs):
+        raise AssertionError("已有匹配的词汇清单，不应再调用模型翻译")
+
+    monkeypatch.setattr(dictation, "ask_json_with_retry", fail_retry)
+    monkeypatch.setattr(dictation, "md_to_pdf",
+                        lambda path: os.path.join(paths.pdf_dir(),
+                                                  Path(path).stem + ".pdf"))
+
+    md_path, _ = asyncio.run(dictation.dictation_zh(str(source)))
+
+    out = Path(md_path).read_text(encoding="utf-8")
+    assert "We will **竞选** 1.____  for president." in out
+    assert "She helped **经营** 2.____  a newspaper." in out
+
+
+def test_dictation_zh_falls_back_when_vocab_json_mismatched(
+        monkeypatch, workspace, tmp_path):
+    source = tmp_path / "story.md"
+    content = "We will **run** for president.\n\nShe helped **run** a newspaper."
+    source.write_text(content, encoding="utf-8")
+    Path(paths.vocab_json_path(str(source))).write_text(json.dumps({"items": [
+        {"en": "run", "zh": "错误的译文"},
+    ]}, ensure_ascii=False), encoding="utf-8")
+    payloads: list[list[dict[str, str]]] = []
+
+    async def fake_retry(messages, expected, what, fields, max_attempts,
+                         parse=None, expected_en=None, reasoning_effort="low"):
+        payload = json.loads(messages[1]["content"])
+        payloads.append(payload)
+        return {(item["en"], item["context"]): "跑" for item in payload}
+
+    monkeypatch.setattr(dictation, "ask_json_with_retry", fake_retry)
+    monkeypatch.setattr(dictation, "md_to_pdf",
+                        lambda path: os.path.join(paths.pdf_dir(),
+                                                  Path(path).stem + ".pdf"))
+
+    md_path, _ = asyncio.run(dictation.dictation_zh(str(source)))
+
+    # 清单条数与加粗处数对不上，整体回退逐段翻译
+    assert len(payloads) == 1 and len(payloads[0]) == 2
+    out = Path(md_path).read_text(encoding="utf-8")
+    assert "We will **跑** 1.____  for president." in out
+    assert "She helped **跑** 2.____  a newspaper." in out
+    assert "错误的译文" not in out

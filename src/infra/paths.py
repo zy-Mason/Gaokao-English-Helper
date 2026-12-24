@@ -6,7 +6,8 @@ import os
 __all__ = [
     "data_dir", "ensure_in_workspace", "images_dir", "is_in_workspace",
     "item_json_path", "json_dir", "log_dir", "md_dir", "output_dir", "pdf_dir",
-    "prepare_workspace", "set_workspace", "validate_workspace", "workspace_dir",
+    "prepare_workspace", "set_workspace", "validate_workspace",
+    "vocab_json_path", "workspace_dir",
 ]
 
 # 工作目录：main 启动时交互设置，images/data/output 都归到它下面
@@ -90,6 +91,11 @@ def md_dir() -> str:
 def pdf_dir() -> str:
     """output 下的 pdf 目录，所有转换出的 PDF 都放在这里。"""
     return os.path.join(output_dir(), "pdf")
+
+
+def vocab_json_path(md_path: str) -> str:
+    """故事 md 对应的词汇清单 json 路径：同目录同主名加 .vocab.json 后缀。"""
+    return os.path.splitext(md_path)[0] + ".vocab.json"
 
 
 def prepare_workspace(path: str) -> str:

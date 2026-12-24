@@ -33,7 +33,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 
 - **C1.1** 只能依赖同层或更低层；高层被低层 import 即违规。
 - **C1.2** `llm` 与 `infra` 互不依赖：`llm` 不发业务 JSON、`infra` 不调模型。两者的默认配置值是**两份人工同步的常量**（`llm/client.py` 与 `infra/config.py`），改一处必须改另一处。
-- **C1.3** `flows` 同层横向依赖必须登记在 `tests/integration/contracts/test_verify_layers.py` 的 `FLOWS_WHITELIST`，并在注释里写明理由。现有五条：`flows.story → flows.rank`、`flows.rank` / `flows.ocr` / `flows.dictation` / `flows.writing_picker` → `flows.json_retry`。**没登记就是违规**，不要靠“就这一次”绕过去。
+- **C1.3** `flows` 同层横向依赖必须登记在 `tests/integration/contracts/test_verify_layers.py` 的 `FLOWS_WHITELIST`，并在注释里写明理由。现有七条：`flows.story → flows.rank`、`flows.story → flows.dictation`、`flows.story` / `flows.rank` / `flows.ocr` / `flows.dictation` / `flows.writing_picker` → `flows.json_retry`。**没登记就是违规**，不要靠“就这一次”绕过去。
 - **C1.4** 包内导入一律相对导入（同层 `.schema`、跨包 `..core.schema`）；不写 `sys.path` 补丁，不写 `core.*` 这种顶层名字。
 - **C1.5** `src/dev/` 不参与分层检查（脚本性质），但也别把业务逻辑写进去——验证完的逻辑要落到 `flows/` 或 `infra/`。
 - **C1.6** “顺手 import 一下”不是理由：确需越层，先改分层设计（调层号或加白名单）并写清理由，再改代码。

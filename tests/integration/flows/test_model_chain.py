@@ -24,6 +24,26 @@ FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 REPLIES = FIXTURES / "model_replies"
 RANK_OK = (REPLIES / "rank_ok.json").read_text(encoding="utf-8")
 STORY_TEXT = (FIXTURES / "story.md").read_text(encoding="utf-8")
+# 与 STORY_TEXT 的 12 处加粗逐处对应（run 三次分别按语境译竞选/经营/刊登）
+STORY_VOCAB = [
+    ("two schools of thought", "两种观点"),
+    ("run", "竞选"),
+    ("be sandwiched between", "被夹在……之间"),
+    ("run", "经营"),
+    ("say", "发言权"),
+    ("school myself in patience", "训练自己的耐心"),
+    ("Save your breath", "不必白费口舌"),
+    ("feel the blood rush to my face", "感到血涌上脸"),
+    ("go without saying", "不言而喻"),
+    ("That said", "话虽如此"),
+    ("save the day", "挽救局面"),
+    ("run", "刊登"),
+]
+
+
+def _vocab_reply() -> str:
+    return json.dumps({"items": [{"en": en, "zh": zh} for en, zh in STORY_VOCAB]},
+                      ensure_ascii=False)
 
 
 def _reply(name: str) -> str:
@@ -116,12 +136,15 @@ def test_make_stories_writes_real_story_reply(monkeypatch, workspace):
     save_items(load_items(str(FIXTURES / "words_scored.json")),
                paths.item_json_path("images/words.jpg"))
     _fake_model(monkeypatch, story, lambda messages: STORY_TEXT)
+    _fake_model(monkeypatch, json_retry, lambda messages: _vocab_reply())
 
     mdpaths = asyncio.run(story.make_stories(word_num=12, count=1))
 
     assert len(mdpaths) == 1
     assert Path(mdpaths[0]).parent == Path(paths.md_dir())
     assert Path(mdpaths[0]).read_text(encoding="utf-8") == STORY_TEXT
+    vocab = json.loads(Path(paths.vocab_json_path(mdpaths[0])).read_text(encoding="utf-8"))
+    assert vocab == {"items": [{"en": en, "zh": zh} for en, zh in STORY_VOCAB]}
 
 
 def test_make_stories_keeps_success_when_other_story_fails(monkeypatch, workspace):
@@ -136,6 +159,7 @@ def test_make_stories_keeps_success_when_other_story_fails(monkeypatch, workspac
         return SimpleNamespace(content=STORY_TEXT)
 
     monkeypatch.setattr(story, "ask_ai_notool", fake)
+    _fake_model(monkeypatch, json_retry, lambda messages: _vocab_reply())
     mdpaths = asyncio.run(story.make_stories(word_num=8, count=2))
 
     assert len(calls) == 2

@@ -8,6 +8,7 @@ from src.llm.prompts import (
     PROMPT_DEFAULTS,
     STORY_NAMES,
     STORY_NAMES_PLACEHOLDER,
+    STORY_VOCAB_PROMPT,
     build_story_messages,
     configure_prompts,
     get_prompt,
@@ -49,6 +50,13 @@ def test_builtin_prompts_are_non_empty_strings():
     for name in PROMPT_DEFAULTS:
         value = get_prompt(name)
         assert isinstance(value, str) and value.strip()
+
+
+def test_story_vocab_prompt_is_fixed_and_not_configurable():
+    assert isinstance(STORY_VOCAB_PROMPT, str) and STORY_VOCAB_PROMPT.strip()
+    assert "story_vocab" not in PROMPT_DEFAULTS
+    with pytest.raises(ValueError):
+        configure_prompts({"story_vocab": "自定义词汇清单"})
 
 
 def test_story_names_pool_covers_all_candidates_once():

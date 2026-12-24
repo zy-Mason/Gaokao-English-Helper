@@ -1,22 +1,27 @@
 # Copyright (C) 2026 Mason 朱懿
-"""批量生成英语小故事：选词 → 调模型写作 → 落盘 md → 转 PDF。"""
+"""批量生成英语小故事：选词 → 调模型写作并生成词汇清单 → 落盘 md/json → 转 PDF。"""
 import asyncio
+import json
 import logging
 import os
 import random
 import time
 from datetime import datetime
+from typing import Any
 
 from ..core.render import render
-from ..core.schema import EN_KEY, ITEMS_KEY, WordItem
+from ..core.schema import EN_KEY, ITEMS_KEY, ZH_KEY, WordItem
 from ..core.select import select_items
 from ..infra.io import get_file_object, unique_path
 from ..infra.log import task_context, ui_log
-from ..infra.paths import md_dir
+from ..infra.paths import md_dir, vocab_json_path
 from ..infra.pdf import md_to_pdf
 from ..llm.client import ask_ai_notool
-from ..llm.prompts import STORY_NAME_SAMPLE, STORY_NAMES, build_story_messages
+from ..llm.prompts import (STORY_NAME_SAMPLE, STORY_NAMES, STORY_VOCAB_PROMPT,
+                           build_story_messages)
 
+from .dictation import BOLD_PATTERN, MAX_ATTEMPTS
+from .json_retry import ask_json_with_retry
 from .rank import rank_library
 
 __all__ = ["STORY_CONCURRENCY", "draft_story", "make_stories", "story_to_pdf"]
@@ -27,12 +32,66 @@ _LOGGER = logging.getLogger(__name__)
 STORY_CONCURRENCY = 5
 
 
+def _collect_vocab_problems(items: list[Any], bold_words: list[str]) -> list[str]:
+    """一次收集词汇清单与正文加粗的全部出入，供模型在同一轮里全部改对。"""
+    problems: list[str] = []
+    total = len(bold_words)
+    if len(items) != total:
+        problems.append(
+            f"你返回了 {len(items)} 项，与故事正文的 {total} 处加粗不一致，"
+            "请按加粗出现顺序逐处列出全部条数")
+    for index, item in enumerate(items, 1):
+        if index > total:
+            problems.append(f"第 {index} 项是多余的，应删除")
+            continue
+        if not isinstance(item, dict):
+            problems.append(f"第 {index} 项不是对象，应为包含 en 与 zh 的对象")
+            continue
+        want = bold_words[index - 1].strip()
+        en = str(item.get(EN_KEY) or "").strip()
+        zh = str(item.get(ZH_KEY) or "").strip()
+        if not en:
+            problems.append(f"第 {index} 项缺少英文，应为 {want!r}")
+        elif en.casefold() != want.casefold():
+            problems.append(f"第 {index} 项英文与正文加粗不一致：应为 {want!r}，实际为 {en!r}")
+        if not zh:
+            problems.append(f"第 {index} 项缺少中文译文")
+    if len(items) < total:
+        missing = "、".join(
+            f"第 {index} 项 {word.strip()!r}"
+            for index, word in enumerate(bold_words[len(items):], len(items) + 1))
+        problems.append(f"还缺少：{missing}")
+    return problems
+
+
+def _parse_vocab(items: list[Any], bold_words: list[str]) -> list[dict[str, str]]:
+    """校验词汇清单，全部问题一次汇总抛出；合格时返回只保留 en 与 zh 的列表。"""
+    problems = _collect_vocab_problems(items, bold_words)
+    if problems:
+        raise ValueError("；".join(problems))
+    return [{EN_KEY: str(item.get(EN_KEY) or "").strip(),
+             ZH_KEY: str(item.get(ZH_KEY) or "").strip()} for item in items]
+
+
+async def _request_vocab(messages: list[dict[str, Any]], story: str,
+                         bold_words: list[str]) -> list[dict[str, str]]:
+    """在同一对话里追问词汇清单 JSON，返回逐次加粗校验通过的 en/zh 列表。"""
+    messages.append({"role": "assistant", "content": story})
+    messages.append({"role": "user", "content": STORY_VOCAB_PROMPT})
+
+    def parse(items: list[Any]) -> list[dict[str, str]]:
+        return _parse_vocab(items, bold_words)
+
+    return await ask_json_with_retry(
+        messages, None, "词汇清单", "en、zh", MAX_ATTEMPTS, parse=parse)
+
+
 async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
-    """把选好的词条交给模型写成故事，落盘为 md，返回 md 路径。
+    """把选好的词条交给模型写成故事并整理词汇清单，落盘 md/json，返回 md 路径。
 
     :param top_items: 已按分数排好序并截取的词条列表，形如 [{"en":"grassy","zh":"长满草的","score":9.5}]
     :param tag: 文件名后缀，并发生成多个故事时用序号区分，如 "_1"、"_2"
-    :return: 生成的 md 文件路径
+    :return: 生成的 md 文件路径；同目录同主名的 .vocab.json 保存逐处加粗的词汇清单
     """
     started = time.perf_counter()
     _LOGGER.debug("开始写故事：词条 %d 个，tag=%s", len(top_items), tag or "-")
@@ -44,13 +103,29 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
     messages = build_story_messages(names, text)
     ui_log("正在让模型写故事……")
     answer = await ask_ai_notool(messages, reasoning_effort="max")
+    story = answer.content or ""
     # 文件名带时间戳和序号；同名时由 unique_path 追加序号，不覆盖旧故事
     mdpath = unique_path(
         os.path.join(md_dir(), f"story_{datetime.now():%Y%m%d_%H%M%S}{tag}.md"))
     with get_file_object(mdpath, "w") as datafile:
-        datafile.write(answer.content or "")
+        datafile.write(story)
     ui_log("Markdown 已保存：%s（耗时 %.2f 秒）", mdpath,
            time.perf_counter() - started)
+
+    # 故事先落盘，再在同一对话里追问逐处加粗的词汇清单；清单不合格只影响该篇，不删已保存的故事
+    bold_words = BOLD_PATTERN.findall(story)
+    vocappath = vocab_json_path(mdpath)
+    if bold_words:
+        ui_log("共 %d 处加粗，正在让模型输出词汇清单……", len(bold_words))
+        vocab_items = await _request_vocab(messages, story, bold_words)
+        with get_file_object(vocappath, "w") as datafile:
+            json.dump({ITEMS_KEY: vocab_items}, datafile,
+                      ensure_ascii=False, indent=4)
+        ui_log("词汇清单已保存：%s（%d 条）", vocappath, len(vocab_items))
+    else:
+        _LOGGER.warning("故事里没有加粗词汇，跳过词汇清单请求：%s", mdpath)
+        with get_file_object(vocappath, "w") as datafile:
+            json.dump({ITEMS_KEY: []}, datafile, ensure_ascii=False, indent=4)
     return mdpath
 
 

@@ -1,15 +1,19 @@
 # Copyright (C) 2026 Mason 朱懿
 """写故事流程：跨文件汇总选词，以及每篇只把随机抽到的 6 个人名交给模型。"""
 import asyncio
+import json
 import os
 import re
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from src.core import schema, store
-from src.flows import story
+from src.flows import json_retry, story
 from src.infra import paths
-from src.llm.prompts import STORY_NAME_SAMPLE, STORY_NAMES, STORY_NAMES_PLACEHOLDER
+from src.llm.prompts import (STORY_NAME_SAMPLE, STORY_NAMES,
+                             STORY_NAMES_PLACEHOLDER, STORY_VOCAB_PROMPT)
 
 pytestmark = pytest.mark.integration
 
@@ -85,3 +89,125 @@ def test_draft_story_picks_six_names_from_pool(workspace, monkeypatch):
         if name not in chosen:
             assert name not in user
         assert not re.search(rf"\b{re.escape(name)}\b", system)
+
+
+def _fake_turns(monkeypatch, story_text: str, vocab_replies: list[str]):
+    """替换两轮模型调用：第一轮返回故事，第二轮依次返回给定的词汇清单回复。"""
+    story_calls: list[list[dict[str, str]]] = []
+    vocab_calls: list[list[dict[str, str]]] = []
+
+    async def fake_story(messages, *args, **kwargs):
+        story_calls.append([dict(message) for message in messages])
+        return SimpleNamespace(content=story_text)
+
+    async def fake_vocab(messages, *args, **kwargs):
+        vocab_calls.append([dict(message) for message in messages])
+        return SimpleNamespace(content=vocab_replies[min(len(vocab_calls), len(vocab_replies)) - 1])
+
+    monkeypatch.setattr(story, "ask_ai_notool", fake_story)
+    monkeypatch.setattr(json_retry, "ask_ai_notool", fake_vocab)
+    return story_calls, vocab_calls
+
+
+def test_draft_story_requests_vocab_in_next_turn_and_writes_json(workspace, monkeypatch):
+    story_text = "He will **run** for president.\n\nShe helped **run** a paper."
+    vocab_reply = json.dumps({"items": [
+        {"en": "run", "zh": "竞选"},
+        {"en": "run", "zh": "经营"},
+    ]}, ensure_ascii=False)
+    story_calls, vocab_calls = _fake_turns(monkeypatch, story_text, [vocab_reply])
+
+    mdpath = asyncio.run(story.draft_story([schema.new_item("run", "经营")]))
+
+    assert Path(mdpath).read_text(encoding="utf-8") == story_text
+    vocab_path = paths.vocab_json_path(mdpath)
+    assert json.loads(Path(vocab_path).read_text(encoding="utf-8")) == {"items": [
+        {"en": "run", "zh": "竞选"},
+        {"en": "run", "zh": "经营"},
+    ]}
+    assert len(story_calls) == 1 and len(vocab_calls) == 1
+    assert len(story_calls[0]) == 2  # 第一轮只有 story_maker 的 system 与 user 词条消息
+    first_turn = vocab_calls[0]
+    assert first_turn[:2] == story_calls[0]
+    assert first_turn[-2] == {"role": "assistant", "content": story_text}
+    assert first_turn[-1] == {"role": "user", "content": STORY_VOCAB_PROMPT}
+
+
+@pytest.mark.parametrize("bad_items", [
+    [{"en": "run", "zh": "竞选"}],  # 少一项
+    [{"en": "run", "zh": "竞选"}, {"en": "save the day", "zh": "挽救局面"},
+     {"en": "extra", "zh": "多余"}],  # 多一项
+    [{"en": "save the day", "zh": "挽救局面"}, {"en": "run", "zh": "竞选"}],  # 顺序错
+    [{"en": "run", "zh": "竞选"}, {"en": "save the day", "zh": "  "}],  # 缺译文
+    [{"en": "run", "zh": "竞选"}, {"en": "save the world", "zh": "挽救世界"}],  # 英文被改写
+])
+def test_draft_story_retries_until_vocab_matches_bold_sequence(workspace, monkeypatch, bad_items):
+    story_text = "He will **run** for the team and **save the day**."
+    good_reply = json.dumps({"items": [
+        {"en": "run", "zh": "竞选"},
+        {"en": "save the day", "zh": "挽救局面"},
+    ]}, ensure_ascii=False)
+    bad_reply = json.dumps({"items": bad_items}, ensure_ascii=False)
+    _, vocab_calls = _fake_turns(monkeypatch, story_text, [bad_reply, good_reply])
+
+    mdpath = asyncio.run(story.draft_story([schema.new_item("run", "经营")]))
+
+    assert len(vocab_calls) == 2
+    # 重发时把上一次回答和纠正要求接回同一对话
+    assert vocab_calls[1][-2] == {"role": "assistant", "content": bad_reply}
+    assert vocab_calls[1][-1]["role"] == "user"
+    saved = json.loads(Path(paths.vocab_json_path(mdpath)).read_text(encoding="utf-8"))
+    assert [item["zh"] for item in saved["items"]] == ["竞选", "挽救局面"]
+
+
+def test_draft_story_reports_all_vocab_problems_in_one_retry(workspace, monkeypatch):
+    """清单有多处问题时，在同一条纠正消息里全部说明，模型可一次改完。"""
+    story_text = "He will **run** for the team and **save the day**."
+    bad_reply = json.dumps({"items": [
+        {"en": "run", "zh": ""},
+        {"en": "save the world", "zh": " "},
+        {"en": "extra", "zh": "多余"},
+    ]}, ensure_ascii=False)
+    good_reply = json.dumps({"items": [
+        {"en": "run", "zh": "竞选"},
+        {"en": "save the day", "zh": "挽救局面"},
+    ]}, ensure_ascii=False)
+    _, vocab_calls = _fake_turns(monkeypatch, story_text, [bad_reply, good_reply])
+
+    mdpath = asyncio.run(story.draft_story([schema.new_item("run", "经营")]))
+
+    assert len(vocab_calls) == 2
+    correction = vocab_calls[1][-1]["content"]
+    assert "你返回了 3 项" in correction
+    assert "第 1 项缺少中文译文" in correction
+    assert "第 2 项英文与正文加粗不一致" in correction
+    assert "第 2 项缺少中文译文" in correction
+    assert "第 3 项是多余的" in correction
+    saved = json.loads(Path(paths.vocab_json_path(mdpath)).read_text(encoding="utf-8"))
+    assert [item["zh"] for item in saved["items"]] == ["竞选", "挽救局面"]
+
+
+def test_draft_story_keeps_story_when_vocab_retry_exhausted(workspace, monkeypatch):
+    story_text = "He will **run** for president."
+    bad_reply = json.dumps({"items": []}, ensure_ascii=False)
+    _, vocab_calls = _fake_turns(monkeypatch, story_text, [bad_reply])
+
+    with pytest.raises(ValueError):
+        asyncio.run(story.draft_story([schema.new_item("run", "经营")]))
+
+    assert len(vocab_calls) == 3
+    md_files = list(Path(paths.md_dir()).glob("*.md"))
+    assert len(md_files) == 1
+    assert md_files[0].read_text(encoding="utf-8") == story_text
+    assert list(Path(paths.md_dir()).glob("*.vocab.json")) == []
+
+
+def test_draft_story_skips_vocab_request_when_no_bold(workspace, monkeypatch):
+    story_calls, vocab_calls = _fake_turns(monkeypatch, "# story without bold", [])
+
+    mdpath = asyncio.run(story.draft_story([schema.new_item("run", "经营")]))
+
+    assert len(story_calls) == 1 and vocab_calls == []
+    assert json.loads(Path(paths.vocab_json_path(mdpath)).read_text(
+        encoding="utf-8")) == {"items": []}
+    assert Path(mdpath).read_text(encoding="utf-8") == "# story without bold"

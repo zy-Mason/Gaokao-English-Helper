@@ -93,3 +93,9 @@ def test_item_json_path_uses_image_stem_in_json_dir(workspace):
 def test_item_json_path_accepts_explicit_out_dir(workspace, tmp_path):
     assert paths.item_json_path("images/a.PNG", str(tmp_path)) == os.path.join(
         str(tmp_path), "a.json")
+
+
+def test_vocab_json_path_uses_md_stem_in_same_dir():
+    md_path = os.path.join("output", "md", "story_20261224_143700.md")
+    assert paths.vocab_json_path(md_path) == os.path.join(
+        "output", "md", "story_20261224_143700.vocab.json")

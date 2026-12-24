@@ -17,6 +17,8 @@ INTERNAL_PACKAGES = {"infra", "core", "llm", "flows"}
 # flows 层允许的同层横向依赖（其余横向依赖视为违规）
 FLOWS_WHITELIST = {
     ("flows.story", "flows.rank"),        # 写故事前自动补打分
+    ("flows.story", "flows.dictation"),   # 复用加粗正则扫描故事里的加粗词汇
+    ("flows.story", "flows.json_retry"),  # 词汇清单 JSON 校验与追问重发
     ("flows.rank", "flows.json_retry"),   # 共用 JSON 容错
     ("flows.ocr", "flows.json_retry"),
     ("flows.dictation", "flows.json_retry"),
