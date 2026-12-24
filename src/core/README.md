@@ -17,7 +17,7 @@
 | `schema.py` | 词条数据结构与 JSON 契约的唯一定义点 | `ITEMS_KEY`、`EN_KEY`、`ZH_KEY`、`SCORE_KEY`、`TAG_KEY`、`TAG_VALUES`、`WordItem`、`new_item`、`has_score`、`has_tag`、`normalize_tag`、`loads_object` |
 | `store.py` | 词条库读写：每张图片对应一个同名词条文件，支持单文件读写、目录汇总与分数/标签清除 | `load_items`、`save_items`、`load_library`、`flatten_library`、`clear_scores`、`clear_tags` |
 | `select.py` | 按分数抽取词条：只处理内存中的列表，无 IO、无网络 | `pick_by_score`、`select_items` |
-| `render.py` | 把词条 JSON 渲染成给模型看的扁平文本（写故事的 user 消息） | `render` |
+| `render.py` | 词条渲染：给模型看的扁平文本、写作表达与故事词汇清单共用的 Markdown 表格，以及故事末尾词汇表区块的追加与剥离 | `markdown_table`、`append_story_vocab_section`、`strip_story_vocab_section`、`render` |
 
 ## 逐模块要点
 
@@ -45,6 +45,9 @@
 ### `render.py`
 
 - `render({"items": [...]})` → 每行 `英文 中文 分数`，作为写故事请求的 user 消息。
+- `markdown_table(items)` 生成四列表格（`中文 | English | 中文 | English`，每行两条、左中文右对齐英文），单元格压成单行并转义 `|` 与 HTML 特殊字符；写作表达整理与故事词汇清单共用，保证版式一致。
+- `append_story_vocab_section(text, items)` 在故事末尾追加 `## 词汇清单（N 条）` 与上述表格；`items` 逐处列出不去重，词汇表不使用加粗；`items` 为空时原样返回。
+- `strip_story_vocab_section(text)` 供默写版移除故事末尾追加的词汇表；只有末尾确实匹配生成的标题、表头、对齐行与四列数据行时才剥离，避免误删正文。
 
 改 `WordItem` 字段或键名时，按[开发者手册 · 数据契约](../../docs/DEVELOPER.md#3-数据契约)的同步清单逐处修改。
 

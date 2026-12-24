@@ -142,7 +142,11 @@ def test_make_stories_writes_real_story_reply(monkeypatch, workspace):
 
     assert len(mdpaths) == 1
     assert Path(mdpaths[0]).parent == Path(paths.md_dir())
-    assert Path(mdpaths[0]).read_text(encoding="utf-8") == STORY_TEXT
+    text = Path(mdpaths[0]).read_text(encoding="utf-8")
+    assert text.startswith(STORY_TEXT.rstrip("\n") + "\n\n## 词汇清单（12 条）")
+    # 表格逐处列出全部 12 条（同一 run 出现三次、译文各不相同，仍各占一行）
+    assert text.count("| run |") == 3
+    assert "| 被夹在……之间 | be sandwiched between | 经营 | run |" in text
     vocab = json.loads(Path(paths.vocab_json_path(mdpaths[0])).read_text(encoding="utf-8"))
     assert vocab == {"items": [{"en": en, "zh": zh} for en, zh in STORY_VOCAB]}
 

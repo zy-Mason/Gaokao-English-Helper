@@ -9,7 +9,7 @@ import time
 from datetime import datetime
 from typing import Any
 
-from ..core.render import render
+from ..core.render import append_story_vocab_section, render
 from ..core.schema import EN_KEY, ITEMS_KEY, ZH_KEY, WordItem
 from ..core.select import select_items
 from ..infra.io import get_file_object, unique_path
@@ -91,7 +91,7 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
 
     :param top_items: 已按分数排好序并截取的词条列表，形如 [{"en":"grassy","zh":"长满草的","score":9.5}]
     :param tag: 文件名后缀，并发生成多个故事时用序号区分，如 "_1"、"_2"
-    :return: 生成的 md 文件路径；同目录同主名的 .vocab.json 保存逐处加粗的词汇清单
+    :return: 生成的 md 文件路径；末尾附词汇清单表格，同目录同主名 .vocab.json 保存逐处加粗的词汇清单
     """
     started = time.perf_counter()
     _LOGGER.debug("开始写故事：词条 %d 个，tag=%s", len(top_items), tag or "-")
@@ -121,7 +121,11 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
         with get_file_object(vocappath, "w") as datafile:
             json.dump({ITEMS_KEY: vocab_items}, datafile,
                       ensure_ascii=False, indent=4)
+        # 词汇表紧跟故事正文，版式与写作表达整理一致；表格不使用加粗，不影响默写扫描
+        with get_file_object(mdpath, "w") as datafile:
+            datafile.write(append_story_vocab_section(story, vocab_items))
         ui_log("词汇清单已保存：%s（%d 条）", vocappath, len(vocab_items))
+        ui_log("词汇表已追加到故事末尾：%s", mdpath)
     else:
         _LOGGER.warning("故事里没有加粗词汇，跳过词汇清单请求：%s", mdpath)
         with get_file_object(vocappath, "w") as datafile:

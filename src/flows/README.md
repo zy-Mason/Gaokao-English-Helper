@@ -46,7 +46,7 @@
 ### `story.py`
 
 - `draft_story(top_items, tag="")` 用 `render` 拼输入、从 `STORY_NAMES` 随机抽 `STORY_NAME_SAMPLE` 个名字交给 `build_story_messages` 放进 user 消息（每次只给 6 个，整份名单不进提示词，system 保持固定）、调模型（`reasoning_effort="max"`）；落盘到 `output/md`，文件名 `story_%Y%m%d_%H%M%S{tag}` 再经 `unique_path` 防覆盖。
-- 故事落盘后在同一消息历史追加 `assistant` 故事与 `user` 固定提示词 `STORY_VOCAB_PROMPT`，再调模型输出词汇清单 JSON（私有 `_request_vocab` 走 `ask_json_with_retry`，`parse` 由 `_parse_vocab(items, bold_words)` 做完整校验）：要求逐处一一对应，条数不符、缺项/多项、顺序错、改写、空译文、空英文都判不合格；`_collect_vocab_problems` 会一次收集全部问题并合为一条 `ValueError`，让模型在同一轮纠正消息里看到所有问题并一次改完，在同一对话追问重发最多 3 次；仍不合格则该篇抛错，但已保存的故事 md 保留、不写 `.vocab.json`、不进 PDF 转换。通过后把 `{"items": [{"en", "zh"}]}` 写到同目录同主名的 `.vocab.json`（路径由 `infra.paths.vocab_json_path` 派生）；故事里没有加粗时跳过第二轮，写空 `items` 清单。
+- 故事落盘后在同一消息历史追加 `assistant` 故事与 `user` 固定提示词 `STORY_VOCAB_PROMPT`，再调模型输出词汇清单 JSON（私有 `_request_vocab` 走 `ask_json_with_retry`，`parse` 由 `_parse_vocab(items, bold_words)` 做完整校验）：要求逐处一一对应，条数不符、缺项/多项、顺序错、改写、空译文、空英文都判不合格；`_collect_vocab_problems` 会一次收集全部问题并合为一条 `ValueError`，让模型在同一轮纠正消息里看到所有问题并一次改完，在同一对话追问重发最多 3 次；仍不合格则该篇抛错，但已保存的故事 md 保留（不含词汇表）、不写 `.vocab.json`、不进 PDF 转换。通过后把 `{"items": [{"en", "zh"}]}` 写到同目录同主名的 `.vocab.json`（路径由 `infra.paths.vocab_json_path` 派生），并用 `core.render.append_story_vocab_section` 把逐处词汇表（`## 词汇清单（N 条）` + 与写作表达相同的四列表格，不去重、不加粗）追加到故事 md 末尾；故事里没有加粗时跳过第二轮，写空 `items` 清单且不追加表格。
 - `make_stories(word_num, pool_num=None, ...)` 先 `rank_library()` 拿运行时汇总的全量词条并补齐分数，每篇在这个全局列表上**独立选词**（跨文件，不受单张图片限制），受 `STORY_CONCURRENCY` 限制，`gather(return_exceptions=True)` 让单篇失败不影响其他。
 - `story_to_pdf(...)` 用 `asyncio.to_thread` 并发转 PDF。
 
@@ -54,15 +54,15 @@
 
 - `BOLD_PATTERN = \*\*(.+?)\*\*` 非贪婪匹配加粗片段。
 - 私有 `_blank_length` 按可见字符数（不计空白）× `UNDERLINE_RATIO` 计算横线长度，最少 `MIN_UNDERLINE`；`add_blanks(text)` 在原加粗后追加“序号.横线”。
-- `dictation(md_path)` 在 `output/md` 生成 `_dictation.md`。
+- `dictation(md_path)` 先用 `core.render.strip_story_vocab_section` 移除故事末尾可能附带的词汇表，再在 `output/md` 生成 `_dictation.md`（默写版不保留答案表）。
 - 私有 `_context_of` 取加粗片段所在段落作为语境（空行分段）；`_bold_entries` 按出现顺序给出 `(英文, 语境)`；私有 `_load_vocab_zh` 优先读取故事同名的 `.vocab.json`（按加粗出现序列逐项核对条数、`en` 与 `zh`，忽略首尾空白与大小写），读到匹配清单就直接复用译文、不调模型；清单缺失/损坏/对不上时回退翻译：同段落内同短语去重后交给 `_translate`，请求项是 `{"en", "context"}`，走 `ask_json_with_retry` 并带 `expected_en` 校验，拿到 `{(英文, 语境): 中文}`；私有 `_add_zh_blanks(text, translations)` 按出现位置把每条加粗替换成对应顺序的中文译文后补横线——同一个英文在不同段落里各用各自语境的译文（避免 `run` 一律译成“经营”）。
-- `dictation_zh(md_path)` 在 `output/md` 写 `_dictation_zh.md` 并转 PDF（PDF 落在 `output/pdf`），返回 `(md, pdf)`。
+- `dictation_zh(md_path)` 同样先移除故事末尾的词汇表，再在 `output/md` 写 `_dictation_zh.md` 并转 PDF（PDF 落在 `output/pdf`），返回 `(md, pdf)`。
 
 ### `writing_picker.py`
 
 - `tag_page(items)` 把一页词条（仅 `en/zh`，不含分数与已有标签）交给 `writing_picker` 提示词，走 `ask_json_with_retry` 且不要求条数/顺序一一对应（`expected=None`、不传 `expected_en`，`reasoning_effort="max"`）；模型只输出有用词条的 `en/tag`（不输出 `zh`）、允许丢弃词条，`parse` 校验 `en` 在输入范围内（忽略首尾空白与大小写）、同一 `en` 标签不冲突、`tag` 经 `normalize_tag` 规范化后只能是 `practical`/`continuation`/`both`（`unimportant` 仅由本地丢弃生成，不接受模型显式返回），非空输入返回空 `items` 会触发追问，未返回的词条在本地记为 `unimportant`，`en/zh` 始终用本地词条。
 - `tag_library()` 按页收集未打标签的词条（每页一组、每批只请求一次，不做多轮重复请求），信号量控并发、`gather(return_exceptions=True)` 跳过失败页；写回前校验返回标签数与待打标签数一致，异常或长度不符的页面跳过且不写盘；成功后把标签写回各自 json（`tag` 字段）并保存，已有合法标签的跳过，重跑不重复付费。
-- `build_markdown(items)` 生成一份 md：应用文与读后续写各一个四列表格（等价于两列，每列中英文左/右对齐）；`both` 同时进入两个章节不单独成节，`unimportant` 不展示；同章节内相同 `(en, zh)` 去重，标签读取经 `normalize_tag` 归一化，单元格转义 `|`、换行与 HTML 特殊字符；无内容时返回空串。
+- `build_markdown(items)` 生成一份 md：应用文与读后续写各一个四列表格（调用 `core.render.markdown_table`，与故事词汇清单共用同一版式）；`both` 同时进入两个章节不单独成节，`unimportant` 不展示；同章节内相同 `(en, zh)` 去重，标签读取经 `normalize_tag` 归一化；无内容时返回空串。
 - `writing_to_pdf()` 串起打标签、落盘 `output/md/writing_时间戳.md`（`unique_path` 防覆盖）并调用 `md_to_pdf` 传入 `infra.pdf.WRITING_STYLE_SHEET` 两列表格样式转 PDF；无可整理内容或词条库为空时返回 `None` 不落盘。
 
 ## 边界与不做的事

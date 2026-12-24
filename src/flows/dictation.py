@@ -9,6 +9,7 @@ import re
 import time
 from typing import Any
 
+from ..core.render import strip_story_vocab_section
 from ..core.schema import EN_KEY, ITEMS_KEY, ZH_KEY, loads_object
 from ..infra.io import get_file_object
 from ..infra.log import task_context, ui_log
@@ -61,6 +62,8 @@ def add_blanks(text: str) -> str:
 def dictation(md_path: str) -> str:
     """给 md 里每个加粗英文后面加默写横线，落盘到 output/md，返回新 md 路径。
 
+    故事末尾若附有词汇清单表格，会先移除再生成默写版。
+
     :param md_path: 原始 md 路径，通常是 draft_story 生成的故事
     :return: 默写版 md 路径（原文件名加 _dictation 后缀，位于 output/md）
     """
@@ -70,6 +73,8 @@ def dictation(md_path: str) -> str:
 
     with get_file_object(md_path, "r") as datafile:
         text = datafile.read()
+    # 默写题不保留故事末尾的词汇表，避免直接露出答案
+    text = strip_story_vocab_section(text)
 
     name, ext = os.path.splitext(os.path.basename(md_path))
     new_mdpath = os.path.join(md_dir(), f"{name}_dictation{ext}")
@@ -176,8 +181,9 @@ def _load_vocab_zh(md_path: str,
 async def dictation_zh(md_path: str) -> tuple[str, str]:
     """把 md 里每个加粗英文翻译成中文并补默写横线，落盘 output/md 与 output/pdf。
 
-    优先复用故事同名的 .vocab.json 里逐处加粗的中文译文；清单缺失、损坏或与
-    当前加粗序列对不上时，整体回退到模型翻译。
+    故事末尾若附有词汇清单表格，会先移除再生成默写版；优先复用故事同名的
+    .vocab.json 里逐处加粗的中文译文；清单缺失、损坏或与当前加粗序列对不上时，
+    整体回退到模型翻译。
 
     :param md_path: 原始 md 路径，通常是 draft_story 生成的故事
     :return: (中文默写版 md 路径, pdf 路径)，文件名加 _dictation_zh 后缀
@@ -188,6 +194,8 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
 
     with get_file_object(md_path, "r") as datafile:
         text = datafile.read()
+    # 先移除故事末尾的词汇表，再按正文加粗生成默写版，避免默写题附带答案
+    text = strip_story_vocab_section(text)
     occurrences = _bold_entries(text)
     if not occurrences:
         _LOGGER.warning("md 里没有加粗英文，无法生成默写版：%s", md_path)

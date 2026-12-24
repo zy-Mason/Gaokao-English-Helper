@@ -100,6 +100,7 @@ def test_md_to_pdf_auto_applies_writing_style_for_writing_sheet(monkeypatch, wor
     pdf.md_to_pdf(str(story))
 
     assert pdf.WRITING_STYLE_SHEET in styles[writing.name]
+    assert pdf.TABLE_STYLE_SHEET in styles[story.name]
     assert pdf.WRITING_STYLE_SHEET not in styles[story.name]
 
 
@@ -124,6 +125,7 @@ def test_md_dir_to_pdf_keeps_writing_style_for_writing_sheet(monkeypatch, worksp
     assert [Path(path).name for path in converted] == ["story_1.pdf", "writing_20261219_120000.pdf"]
     assert skipped == []
     assert pdf.WRITING_STYLE_SHEET in styles[writing.name]
+    assert pdf.TABLE_STYLE_SHEET in styles[story.name]
     assert pdf.WRITING_STYLE_SHEET not in styles[story.name]
 
 

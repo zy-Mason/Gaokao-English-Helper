@@ -1,15 +1,14 @@
 # Copyright (C) 2026 Mason 朱懿
 """写作表达整理：按页给未打标签的词条打标签并落盘，再按标签生成两列对照 md 与 PDF。"""
 import asyncio
-import html
 import json
 import logging
 import os
-import re
 import time
 from datetime import datetime
 from typing import Any
 
+from ..core.render import markdown_table
 from ..core.schema import (EN_KEY, TAG_KEY, ZH_KEY, WordItem, has_tag,
                            normalize_tag)
 from ..core.store import flatten_library, load_library, save_items
@@ -163,30 +162,6 @@ async def tag_library() -> list[WordItem]:
     return flatten_library(groups)
 
 
-def _cell(value: Any) -> str:
-    """把单元格文本转义成不会破坏 Markdown 表格与原始 HTML 的单行文本。"""
-    text = re.sub(r"\s+", " ", str(value or "")).strip()
-    text = html.escape(text, quote=False)
-    return text.replace("|", "\\|")
-
-
-def _table_lines(entries: list[WordItem]) -> list[str]:
-    """生成四列表格：左两列是一列（中文左对齐、英文右对齐），右两列是同结构的另一列。"""
-    lines = [
-        "| 中文 | English | 中文 | English |",
-        "| :--- | ---: | :--- | ---: |",
-    ]
-    for index in range(0, len(entries), 2):
-        cells = [_cell(entries[index][ZH_KEY]), _cell(entries[index][EN_KEY])]
-        if index + 1 < len(entries):
-            cells.extend([_cell(entries[index + 1][ZH_KEY]),
-                          _cell(entries[index + 1][EN_KEY])])
-        else:
-            cells.extend(["", ""])
-        lines.append("| " + " | ".join(cells) + " |")
-    return lines
-
-
 def build_markdown(items: list[WordItem]) -> str:
     """把已打标签的词条整理成一份 md：应用文与读后续写各一个四列表格。
 
@@ -208,8 +183,8 @@ def build_markdown(items: list[WordItem]) -> str:
             entries.append(item)
         if not entries:
             continue
-        lines = [f"## {title}（{len(entries)} 条）", ""]
-        lines.extend(_table_lines(entries))
+        lines = [f"## {title}（{len(entries)} 条）", "",
+                 markdown_table(entries)]
         sections.append("\n".join(lines))
     if not sections:
         return ""

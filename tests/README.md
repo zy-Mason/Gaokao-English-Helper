@@ -80,7 +80,7 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 | 测试文件 | 覆盖内容 |
 | --- | --- |
 | `tests/unit/core/test_schema.py` | 键名常量、`new_item` 初始值、`has_score` / `has_tag`、`normalize_tag`、`loads_object` |
-| `tests/unit/core/test_render.py` | 渲染行格式 |
+| `tests/unit/core/test_render.py` | 渲染行格式、词汇表四列表格与转义、故事末尾词汇表追加/剥离及非表格文本保护 |
 | `tests/unit/core/test_select.py` | 高分取 N、按分数概率抽样与全 0 分退化 |
 | `tests/unit/core/test_store.py` | `load_items` / `save_items` 往返、`load_library` 跳过坏文件、`flatten_library`、`clear_scores` / `clear_tags` |
 | `tests/unit/flows/test_rank.py` | 跨文件汇总打分与写回、全局分组、已打分跳过、空目录 |
@@ -89,7 +89,7 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 | `tests/unit/flows/test_writing_picker.py` | 按页打标签的请求、重试与写回；两列 md 分组、转义、去重与 md/PDF 落盘 |
 | `tests/unit/infra/test_paths.py` | `unique_path`、工作目录沙箱与校验、建目录、`item_json_path` / `vocab_json_path` |
 | `tests/unit/infra/test_io.py` | `get_file_object`、图片查找与复制、json 查找、`find_latest_md` 边界 |
-| `tests/unit/infra/test_pdf.py` | `md_to_pdf` 输出与样式、批量转换与跳过已存在、合并排序/跳过历史合并/不覆盖 |
+| `tests/unit/infra/test_pdf.py` | `md_to_pdf` 输出与样式（writing 完整样式、story 仅表格样式）、批量转换与跳过已存在、合并排序/跳过历史合并/不覆盖 |
 | `tests/unit/infra/test_config.py` | 模板生成与拒绝覆盖、配置解析与报错、空值合并与向上查找、Key 判定、引导文案 |
 | `tests/unit/infra/test_cli.py` | 数字归一化、正整数与 yes/no 校验、篇数二次确认 |
 | `tests/unit/infra/test_preflight.py` | 依赖检查、传递依赖、失败退出 |
@@ -128,11 +128,11 @@ python -m mypy                           # 类型检查，配置在 mypy.ini，�
 | 测试文件 | 覆盖内容 |
 | --- | --- |
 | `tests/integration/flows/test_ocr_flow.py` | 空目录不发请求、同名 json 跳过、同名不同后缀追加序号、单张失败不拖累其它 |
-| `tests/integration/flows/test_story_flow.py` | 跨文件取词与抽词；人名只交 6 个；词汇清单落盘、不匹配追问重发、多处问题一次说全、耗尽保留 md、无加粗写空清单 |
-| `tests/integration/flows/test_dictation_flows.py` | `dictation` 落盘不覆盖；`dictation_zh` 复用 `.vocab.json` 或回退翻译；缺文件/无加粗报错 |
+| `tests/integration/flows/test_story_flow.py` | 跨文件取词与抽词；人名只交 6 个；词汇清单落盘并追加词汇表到故事末尾、不匹配追问重发、多处问题一次说全、耗尽保留故事原样、无加粗不追加表格 |
+| `tests/integration/flows/test_dictation_flows.py` | `dictation` 落盘不覆盖并移除故事词汇表；`dictation_zh` 移除词汇表后复用 `.vocab.json` 或回退翻译；缺文件/无加粗报错 |
 | `tests/integration/flows/test_writing_picker_flow.py` | 按页写回标签、只发 en/zh、丢弃词条记 unimportant、两列 md/PDF 落盘与重跑不重复请求 |
 | `tests/integration/flows/test_logging_flow.py` | 各流程任务上下文前缀写入日志文件，PDF 失败记录异常 |
-| `tests/integration/flows/test_model_chain.py` | 用 `tests/fixtures` 真实模型返回驱动 OCR、打分、写故事与词汇清单、默写与中文默写（含坏回复重发） |
+| `tests/integration/flows/test_model_chain.py` | 用 `tests/fixtures` 真实模型返回驱动 OCR、打分、写故事与词汇清单（含故事末尾词汇表）、默写与中文默写（含坏回复重发） |
 
 ### 5.5 `tests/integration/app/`：入口与配置装配
 

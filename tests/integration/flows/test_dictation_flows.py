@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from src.core import render
 from src.flows import dictation
 from src.infra import paths
 
@@ -28,6 +29,22 @@ def test_dictation_writes_new_md_with_blanks(workspace, tmp_path):
 def test_dictation_raises_when_source_missing(tmp_path):
     with pytest.raises(FileNotFoundError):
         dictation.dictation(str(tmp_path / "missing.md"))
+
+
+def test_dictation_removes_appended_vocab_section(workspace, tmp_path):
+    body = "Before **look forward to** after."
+    table = render.append_story_vocab_section(
+        body, [{"en": "look forward to", "zh": "期待"}])
+    source = tmp_path / "story.md"
+    source.write_text(table, encoding="utf-8")
+
+    result = dictation.dictation(str(source))
+
+    content = Path(result).read_text(encoding="utf-8")
+    assert "1." in content and "__" in content
+    assert "词汇清单" not in content and "| 中文 |" not in content
+    # 原故事（含词汇表）保持不变
+    assert source.read_text(encoding="utf-8") == table
 
 
 def test_dictation_zh_deduplicates_phrases_and_writes_translated_md(
@@ -76,7 +93,10 @@ def test_dictation_zh_reuses_vocab_json_without_model_call(
         monkeypatch, workspace, tmp_path):
     source = tmp_path / "story.md"
     content = "We will **run** for president.\n\nShe helped **run** a newspaper."
-    source.write_text(content, encoding="utf-8")
+    source.write_text(render.append_story_vocab_section(content, [
+        {"en": "run", "zh": "竞选"},
+        {"en": "run", "zh": "经营"},
+    ]), encoding="utf-8")
     Path(paths.vocab_json_path(str(source))).write_text(json.dumps({"items": [
         {"en": "run", "zh": "竞选"},
         {"en": "run", "zh": "经营"},
@@ -95,6 +115,8 @@ def test_dictation_zh_reuses_vocab_json_without_model_call(
     out = Path(md_path).read_text(encoding="utf-8")
     assert "We will **竞选** 1.____  for president." in out
     assert "She helped **经营** 2.____  a newspaper." in out
+    # 词汇表只存在于故事正文末尾，中文默写版不保留
+    assert "词汇清单" not in out and "| 中文 |" not in out
 
 
 def test_dictation_zh_falls_back_when_vocab_json_mismatched(

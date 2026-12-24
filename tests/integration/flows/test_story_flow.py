@@ -119,7 +119,14 @@ def test_draft_story_requests_vocab_in_next_turn_and_writes_json(workspace, monk
 
     mdpath = asyncio.run(story.draft_story([schema.new_item("run", "经营")]))
 
-    assert Path(mdpath).read_text(encoding="utf-8") == story_text
+    valid_path = Path(mdpath)
+    section = (
+        "\n\n## 词汇清单（2 条）\n\n"
+        "| 中文 | English | 中文 | English |\n"
+        "| :--- | ---: | :--- | ---: |\n"
+        "| 竞选 | run | 经营 | run |\n"
+    )
+    assert valid_path.read_text(encoding="utf-8") == story_text + section
     vocab_path = paths.vocab_json_path(mdpath)
     assert json.loads(Path(vocab_path).read_text(encoding="utf-8")) == {"items": [
         {"en": "run", "zh": "竞选"},
