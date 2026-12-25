@@ -16,9 +16,9 @@ python -m src.dev.ai        # 手动调试脚本
 
 | 位置 | 一句话职责 | 细节 |
 | --- | --- | --- |
-| `src/__init__.py` | 包根标记，本模块不导出名称 | 本文 · 包根约定 |
-| `main_cli.py` | 命令行入口：菜单交互，把输入校验后交给 flows 层的流程，单流程出错只提示不退出 | 源码与测试 |
-| `main_web.py` | Web 入口：用 NiceGUI 把 flows 层的流程包装成网页界面，与 `main_cli.py` 共用同一套业务代码 | 源码与测试 |
+| `src/__init__.py` | 包根标记，本模块不导出名称 | [本文 · 包根约定](#包根约定) |
+| `main_cli.py` | 命令行入口：菜单交互，把输入校验后交给 flows 层的流程，单流程出错只提示不退出 | [模块 docstring](main_cli.py) |
+| `main_web.py` | Web 入口：用 NiceGUI 把 flows 层的流程包装成网页界面，与 `main_cli.py` 共用同一套业务代码 | [模块 docstring](main_web.py) |
 | `infra/` | 第 0 层：工作目录、文件读写、PDF、命令行输入、配置与启动预检 | [infra/README.md](infra/README.md) |
 | `llm/` | 第 0 层：模型客户端与提示词文本，零内部依赖 | [llm/README.md](llm/README.md) |
 | `core/` | 第 1 层：数据契约、词条库、选词、渲染 | [core/README.md](core/README.md) |

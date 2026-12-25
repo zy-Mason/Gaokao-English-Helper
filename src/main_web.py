@@ -679,5 +679,7 @@ def index() -> None:
 if __name__ in {"__main__", "__mp_main__"}:
     configure_logging()
     _attach_web_log_handler()
+    # reload=False：入口进程持有全局日志处理器、工作目录与 AsyncOpenAI 单例，
+    # 热重载会把它们放进子进程，状态与连接池都会失效
     ui.run(title="高考英语单词助手", host="127.0.0.1", port=8080,
            language="zh-CN", reload=False, show=True)

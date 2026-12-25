@@ -27,4 +27,4 @@ pytest tests/live                        # 在线测试，需真实 API Key，�
 
 ## 修改本文件
 
-保持短小：只加每次会话都需要的命令、阅读顺序与入口链接，不复述规则细节。改完运行 `pytest tests/integration/contracts/test_verify_docs.py` 确认链接与反引号引用仍然有效。
+保持短小：只加每次会话都需要的命令、阅读顺序与入口链接，不复述规则细节；新增规则前先确认它在归属文档里已有位置。改完运行 `pytest tests/integration/contracts/test_verify_docs.py` 确认链接与反引号引用仍然有效。

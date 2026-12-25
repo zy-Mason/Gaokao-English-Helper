@@ -125,6 +125,7 @@ def test_hygiene_gate_detects_private_access(tmp_path: Path) -> None:
     assert any("导入私有名称" in item for item in violations)
     assert any("访问私有成员" in item for item in violations)
 
+
 def test_unit_dirs_mirror_src_packages() -> None:
     """tests/unit 下必须按 src 的五个包建子目录，且测试文件不能散在 unit 根下。"""
     packages = {path.name for path in SRC.iterdir()

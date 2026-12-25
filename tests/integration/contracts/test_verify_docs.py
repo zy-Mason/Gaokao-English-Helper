@@ -252,6 +252,7 @@ def test_every_module_has_docstring() -> None:
     assert _modules(SRC), "没有扫描到任何源码模块"
     assert missing == [], "以下模块缺少模块 docstring：\n" + "\n".join(missing)
 
+
 def test_docs_index_lists_every_document() -> None:
     """docs/ 顶层文档登记在 docs/README.md；decision 文档登记在 decision/README.md。"""
     index = (DOCS / "README.md").read_text(encoding="utf-8")

@@ -75,7 +75,7 @@ CI 运行方式与分支保护见 [门禁清单 · CI 自动执行](VERIFY.md#ci
 
 ## 5. 测试目录与发现
 
-测试文件按第 1 节目录规则放置，文件名 `test_*.py`（白盒测试 `*_private.py`）；完整清单以目录为准，用 `pytest --collect-only -q` 查看，不再维护逐文件登记表。
+测试文件按第 1 节目录规则放置，文件名 `test_*.py`（白盒测试 `*_private.py`）；完整清单以目录为准：`git ls-files "tests/**/test_*.py"` 可列出全部测试文件（含 `tests/live`），`pytest --collect-only -q` 只列本次收集到的用例（默认不含 `tests/live`），不再维护逐文件登记表。
 
 ## 6. 新增与修改测试
 
