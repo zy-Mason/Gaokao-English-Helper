@@ -1,6 +1,6 @@
 # 测试指南（tests/README）
 
-> 返回：[开发者手册 · 自动化测试](../docs/DEVELOPER.md#62-自动化测试默认不需要-api-key)｜相关规范：[项目规范 · C4 测试、覆盖率与类型检查](../docs/CONVENTIONS.md#c4-测试覆盖率与类型检查)｜[src 总览](../src/README.md)
+> 返回：[开发者手册 · 自动化测试](../docs/DEVELOPER.md#62-自动化测试默认不需要-api-key)｜相关规范：[项目规范 · C2 测试规范](../docs/CONVENTIONS.md#c2-测试规范)｜[src 总览](../src/README.md)
 
 本文件是测试约定与分层规则的权威入口：分层判定、公开/私有测试划分、夹具与全局状态、断言原则、新增用例要求都以这里为准（门禁与 CI 见 [VERIFY.md](VERIFY.md)）。
 
@@ -82,4 +82,4 @@ CI 运行方式与分支保护见 [门禁清单 · CI 自动执行](VERIFY.md#ci
 - 新功能必须带测试；修 bug 先补一条能复现失败的用例，再修代码；放哪个目录按第 1 节判定。
 - 新增测试文件直接放进对应子目录（第 1 节）；公开测试不得碰 `src` 私有成员（第 2 节）。
 - 测试只断言行为与契约：改提示词或日志文案不必改整句断言；确实改了行为契约时同步断言并在提交信息里说明。
-- 提交前执行 `pytest`、`pytest --cov` 与 `python -m mypy`（命令见第 1 节；覆盖率口径见 [项目规范 C4](../docs/CONVENTIONS.md#c4-测试覆盖率与类型检查)）。
+- 提交前执行 `pytest`、`pytest --cov` 与 `python -m mypy`（命令见第 1 节；覆盖率口径见 [项目规范 C2](../docs/CONVENTIONS.md#c2-测试规范)）。

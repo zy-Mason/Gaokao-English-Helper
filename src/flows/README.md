@@ -2,7 +2,7 @@
 
 > 导航：[src 总览](../README.md)｜[项目规范](../../docs/CONVENTIONS.md)｜[开发者手册](../../docs/DEVELOPER.md)
 
-分层位置：**第 2 层**，可依赖 `core` / `infra` / `llm`，被两个入口调用；本包不 import 入口模块（`main_cli` / `main_web`）；同层横向依赖必须列入 `FLOWS_WHITELIST`，规则见[项目规范 C1.3](../../docs/CONVENTIONS.md#c1-单向依赖不得反向)。
+分层位置：**第 2 层**，可依赖 `core` / `infra` / `llm`，被两个入口调用；本包不 import 入口模块（`main_cli` / `main_web`）；同层横向依赖必须列入 `FLOWS_WHITELIST`，规则见[项目规范 C1.3](../../docs/CONVENTIONS.md#c1-依赖规范)。
 
 ## 模块清单
 

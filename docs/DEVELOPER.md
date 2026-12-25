@@ -11,10 +11,10 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 ```
 
 - `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
-- `flows` 之间的横向依赖必须显式列入白名单并写明理由，规则见 [项目规范 C1.3](CONVENTIONS.md#c1-单向依赖不得反向)。
+- `flows` 之间的横向依赖必须显式列入白名单并写明理由，规则见 [项目规范 C1.3](CONVENTIONS.md#c1-依赖规范)。
 - `core` 不碰文件系统，`select` / `render` / `schema` 是纯逻辑；所有路径都由调用方传入或从 `infra.paths` 取。
 
-依赖方向、相对导入与 `__all__` 的硬约束和判定方式见[项目规范 C1/C2](CONVENTIONS.md)；入口的两段式依赖预检见 [src/README.md](../src/README.md)；统一日志的分流、轮转与任务上下文见 [log.py](../src/infra/log.py) 的模块 docstring。
+依赖方向、相对导入与 `__all__` 的硬约束和判定方式见[项目规范 C1](CONVENTIONS.md)；入口的两段式依赖预检见 [src/README.md](../src/README.md)；统一日志的分流、轮转与任务上下文见 [log.py](../src/infra/log.py) 的模块 docstring。
 
 ## 2. 模块职责
 
@@ -29,7 +29,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 | `src/flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版 → 写作表达整理的编排与 JSON 容错 | [src/flows/README.md](../src/flows/README.md) |
 | `src/dev/` | 手动调试脚本，真实调用模型，不进离线测试 | [src/dev/README.md](../src/dev/README.md) |
 
-每个模块的职责一句话写在模块 docstring 里；包 README 只保留包定位、模块清单与边界，不再维护逐模块实现摘要。文档对齐与引用校验的硬约束见[项目规范 C3](CONVENTIONS.md#c3-文档与代码对齐)。
+每个模块的职责一句话写在模块 docstring 里；包 README 只保留包定位、模块清单与边界，不再维护逐模块实现摘要。文档对齐与引用校验的硬约束见[项目规范 C3](CONVENTIONS.md#c3-文档规范)。
 
 ## 3. 数据契约
 
@@ -117,7 +117,7 @@ git branch -d fix-xxx
 **新增一个菜单流程**
 
 1. 在 `flows/` 对应文件（或新文件）实现入口，输入校验用 `infra/cli.py`，路径用 `infra/paths.py` 派生；
-2. 按 [C8](CONVENTIONS.md#c8-菜单选项同步) 同步 `main_cli.py` 的 `MENU`、`CHOICES` 与 `run_choice` 分支；
+2. 同步 `main_cli.py` 的 `MENU`、`CHOICES` 与 `run_choice` 分支；
 3. `run_choice` 的分支只做“取输入 + 调用入口”，异常交给 `interact` 统一兜底；
 4. 若产生新文件，md 落在 `output/md/`、pdf 落在 `output/pdf/`，且遵守沙箱校验；
 5. 跑 `pytest`。

@@ -23,7 +23,7 @@ pytest tests/live                        # 在线测试，需真实 API Key，�
 
 ## 提交前
 
-按 [CONVENTIONS · C5](docs/CONVENTIONS.md#c5-提交前自检) 逐条自检，至少确认 `pytest` 全绿、`python -m mypy` 零报错。CI 与分支保护见 [tests/VERIFY.md · CI 自动执行](tests/VERIFY.md#ci-自动执行)，推送步骤见 [DEVELOPER · 推送与分支保护](docs/DEVELOPER.md#63-推送与分支保护)。
+按 [CONVENTIONS · W1](docs/CONVENTIONS.md#w1-提交前自检) 逐条自检，至少确认 `pytest` 全绿、`python -m mypy` 零报错。CI 与分支保护见 [tests/VERIFY.md · CI 自动执行](tests/VERIFY.md#ci-自动执行)，推送步骤见 [DEVELOPER · 推送与分支保护](docs/DEVELOPER.md#63-推送与分支保护)。
 
 ## 修改本文件
 

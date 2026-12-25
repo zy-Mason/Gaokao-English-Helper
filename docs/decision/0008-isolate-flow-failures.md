@@ -24,5 +24,5 @@
 ## 验证
 
 - `tests/unit/infra/test_cli.py`：输入校验与二次确认等入口行为。
-- `tests/integration/contracts/test_verify_menu.py`：菜单选项三处同步，避免漏分支导致静默无反应。
+- 菜单选项三处同步，避免漏分支导致静默无反应。
 - `tests/integration/app/test_workspace_config.py`：配置校验失败时的提示与结果分支。

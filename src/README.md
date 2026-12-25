@@ -25,9 +25,9 @@ python -m src.dev.ai        # 手动调试脚本
 | `flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版 → 写作表达整理的编排与 JSON 容错 | [flows/README.md](flows/README.md) |
 | `dev/` | 手动调试脚本：真实调用模型看输出，不进离线测试 | [dev/README.md](dev/README.md) |
 
-分层与依赖方向见[开发者手册 · 架构总览](../docs/DEVELOPER.md#1-架构总览)，硬约束与判定方式见[项目规范 · C1](../docs/CONVENTIONS.md#c1-单向依赖不得反向)。
+分层与依赖方向见[开发者手册 · 架构总览](../docs/DEVELOPER.md#1-架构总览)，硬约束与判定方式见[项目规范 · C1](../docs/CONVENTIONS.md#c1-依赖规范)。
 
 ## 包根约定
 
 - **入口两段式检查**：`main_cli.py` / `main_web.py` 只在作为 `__main__` 运行时、且在任何会导入第三方依赖的业务 import 之前调用 `infra.preflight.run_dependency_check("cli" | "web")`，只检查第三方依赖（依赖缺失时也能给出可读提示）；被测试导入时不触发。Key 与配置依赖工作目录，在选定工作目录后由 `infra.config.check_workspace_config` 完成，通过后入口调用 `llm.client.configure` 与 `llm.prompts.configure_prompts` 应用生效配置。
-- **相对导入与 `__all__`**：硬约束与判定方式见 [项目规范 C1](../docs/CONVENTIONS.md#c1-单向依赖不得反向) 与 [C2](../docs/CONVENTIONS.md#c2-公开接口与下划线私有)。
+- **相对导入与 `__all__`**：硬约束与判定方式见 [项目规范 C1.4](../docs/CONVENTIONS.md#c1-依赖规范) 与 [C1.5–C1.8](../docs/CONVENTIONS.md#c1-依赖规范)。
