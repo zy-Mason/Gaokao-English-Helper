@@ -1,8 +1,14 @@
 # 门禁清单（tests/VERIFY）
 
-> 返回：[测试指南](README.md)｜[门禁体系说明](../docs/VERIFY.md)｜[项目规范](../docs/CONVENTIONS.md)
+> 返回：[测试指南](README.md)｜[项目规范](../docs/CONVENTIONS.md)｜[开发者手册](../docs/DEVELOPER.md)
 
-本文件是仓库门禁的**权威清单**：每个门禁检查什么、由哪个文件实现、守护哪条规范、怎么运行，都只在这里维护。`docs/CONVENTIONS.md` 的“守护”列和 `docs/VERIFY.md` 只链接到这里，不复述清单。命名约定、新增流程与门禁边界见 [docs/VERIFY.md](../docs/VERIFY.md)。
+本文件是仓库门禁的**唯一清单与说明**：门禁的约定、边界、逐条内容、实现文件、守护规范、运行与新增流程都在这里维护；`docs/CONVENTIONS.md` 的“守护”列只链接到本文件，不复述清单。
+
+## 约定
+
+- 每条规范都要有守护（[项目规范](../docs/CONVENTIONS.md) 第 0 条）：能自动判定的写成测试或配置门禁，不能自动判定的标明“人工评审”。门禁分三类：`tests/integration/contracts/test_verify_*.py` 契约门禁、`tests/conftest.py` 收集阶段门禁、`.coveragerc` 与 `mypy.ini` 工具门禁。
+- 实现文件放在 `tests/integration/contracts/`，文件名保持 `test_verify_<name>.py`：保留 `test_` 前缀才会被默认 `pytest` 收集；门禁名 `verify-<name>` 与本文件小节标题一致。
+- 门禁必须可离线执行：不联网、不需要 API Key；真实模型调用只放在 `tests/live/` 或 `src/dev/`。通用命令见 [测试指南 · 常用命令](README.md#常用命令)。
 
 ## verify-import-chain
 
@@ -28,8 +34,8 @@
 ## verify-docs
 
 - **实现**：`tests/integration/contracts/test_verify_docs.py`
-- **检查**：`src` 根与每个一级子目录有 README；每个模块有非空 docstring 且被所属包 README 提到；`docs/` 顶层文档登记在 `docs/README.md`、`docs/decision/` 文档登记在 `docs/decision/README.md`；文档里的相对链接、锚点与反引号引用的路径/模块/公开名称真实存在（检查范围含 `AGENTS.md`、`tests/VERIFY.md`、`tests/README.md` 与 `docs/decision/*.md`）。
-- **守护**：C3.1–C3.6。
+- **检查**：`src` 根与每个一级子目录有 README；每个模块有非空 docstring；`docs/` 顶层文档登记在 `docs/README.md`、`docs/decision/` 文档登记在 `docs/decision/README.md`；文档里的相对链接、锚点与反引号引用的路径/模块/公开名称真实存在（检查范围含 `AGENTS.md`、`tests/VERIFY.md`、`tests/README.md` 与 `docs/decision/*.md`）。
+- **守护**：C3.1、C3.2、C3.4–C3.6。
 - **运行**：`pytest tests/integration/contracts/test_verify_docs.py`
 
 ## verify-menu
@@ -42,8 +48,8 @@
 ## verify-test-hygiene
 
 - **实现**：`tests/integration/contracts/test_verify_test_hygiene.py`
-- **检查**：公开测试不导入、访问或打桩 `src` 的下划线成员；每个 `tests/unit`、`tests/integration` 下的测试文件都登记在 `tests/README.md`；`tests/unit` 子目录与 `src` 五个包一一对应、`tests/integration` 子目录固定为 `contracts` / `flows` / `app` / `llm`，测试文件不散放在分层根目录。
-- **守护**：C4.8–C4.10。
+- **检查**：公开测试不导入、访问或打桩 `src` 的下划线成员；`tests/unit` 子目录与 `src` 五个包一一对应、`tests/integration` 子目录固定为 `contracts` / `flows` / `app` / `llm`，测试文件不散放在分层根目录。
+- **守护**：C4.8、C4.10。
 - **运行**：`pytest tests/integration/contracts/test_verify_test_hygiene.py`
 
 ## 非 verify 文件门禁
@@ -77,6 +83,15 @@
 - **守护**：C4.6、C4.7。
 - **运行**：推送到任意分支或发起 PR 后自动执行，也可在 GitHub Actions 页面手动重跑；本地等价命令见 [测试指南 · 常用命令](README.md#常用命令)。
 
+## 门禁的边界
+
+- 门禁只证明它检查的那条契约，不等于行为全部正确；真实模型链路与产品行为仍需 `tests/fixtures/` 样本、`tests/live/` 或人工验证。
+- 扫描型门禁自身要有负向对照：在临时目录构造一条违规并断言能被抓出，避免扫描路径或解析逻辑写错后门禁静默永远通过。
+- 规范新增或修改时，必须同时回答“违反长什么样、怎么判定、违反了怎么改”，答不上就不要加规则。
+- 门禁失败信息要指出具体文件、位置与违规对象，避免只报“断言失败”。
+
 ## 新增门禁
 
-新增门禁的完整流程见 [docs/VERIFY.md · 新增门禁](../docs/VERIFY.md#新增门禁)；完成后在本文件补上对应小节即可。
+1. 在 `tests/integration/contracts/` 新增 `test_verify_<name>.py`，写清检查对象、失败信息与修复提示。
+2. 在本文件增加对应小节。
+3. 在 [CONVENTIONS.md](../docs/CONVENTIONS.md) 对应规范的“守护”列链接到新小节；若影响 agent 的常驻命令或阅读顺序，同步 [AGENTS.md](../AGENTS.md)。

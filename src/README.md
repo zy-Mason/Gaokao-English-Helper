@@ -16,9 +16,9 @@ python -m src.dev.ai        # 手动调试脚本
 
 | 位置 | 一句话职责 | 细节 |
 | --- | --- | --- |
-| `src/__init__.py` | 包根标记，本模块不导出名称 | 本文 · §3 包根约定 |
-| `main_cli.py` | 命令行入口：菜单交互，把输入校验后交给 flows 层的流程，单流程出错只提示不退出 | 本文 · §1 |
-| `main_web.py` | Web 入口：用 NiceGUI 把 flows 层的流程包装成网页界面，与 `main_cli.py` 共用同一套业务代码 | 本文 · §2 |
+| `src/__init__.py` | 包根标记，本模块不导出名称 | 本文 · 包根约定 |
+| `main_cli.py` | 命令行入口：菜单交互，把输入校验后交给 flows 层的流程，单流程出错只提示不退出 | 源码与测试 |
+| `main_web.py` | Web 入口：用 NiceGUI 把 flows 层的流程包装成网页界面，与 `main_cli.py` 共用同一套业务代码 | 源码与测试 |
 | `infra/` | 第 0 层：工作目录、文件读写、PDF、命令行输入、配置与启动预检 | [infra/README.md](infra/README.md) |
 | `llm/` | 第 0 层：模型客户端与提示词文本，零内部依赖 | [llm/README.md](llm/README.md) |
 | `core/` | 第 1 层：数据契约、词条库、选词、渲染 | [core/README.md](core/README.md) |
@@ -27,53 +27,7 @@ python -m src.dev.ai        # 手动调试脚本
 
 分层与依赖方向见[开发者手册 · 架构总览](../docs/DEVELOPER.md#1-架构总览)，硬约束与判定方式见[项目规范 · C1](../docs/CONVENTIONS.md#c1-单向依赖不得反向)。
 
-## 1. `main_cli.py`（命令行入口）
-
-模块 docstring：命令行入口：菜单交互，把输入校验后交给 flows 层的流程，单流程出错只提示不退出。
-
-| 名称 | 职责 |
-| --- | --- |
-| `MENU` / `CHOICES` | 菜单文案与合法编号，**三处必须同步**（`MENU`、`CHOICES`、`run_choice`，见 [C8](../docs/CONVENTIONS.md#c8-菜单选项同步)） |
-| `read_choice` | NFKC 归一化输入（全角 `９` → `9`） |
-| `ask_md_path` | 询问 md 路径，回车则用 `find_latest_md()` 的默认值，并做工作目录沙箱校验 |
-| `create_config_template` | 选项 13：调用 `infra.config.create_template(workspace_dir())` 并在工作目录根写模板，提示路径或拒绝原因；上层已有配置时仍生成并提示新模板优先生效 |
-| `run_full_pipeline` | 完整流程：识别无产出则提前结束 → 打分 → 询问取词数与故事数 → 生成并转 PDF |
-| `run_choice` | 单个选项的分发；每个分支只做“取输入 + 调用一个 flow 入口” |
-| `ask_workspace` | 校验并设置工作目录，同时创建 `images/`、`data/`、`output/md/`、`output/pdf/`；缺 `images/` 时由私有 `_ask_image_source` 询问来源目录并复制图片，成功前不切换工作目录，复制失败提示并重问来源目录，不留下半截文件 |
-| `interact` | 先确认工作目录 → `check_workspace_config` 校验配置与 Key → 失败提示原因与 `guide_text` 并 `SystemExit(1)`；通过后由私有 `_apply_settings` 应用到 llm 客户端与提示词，之后每个流程执行完都回到菜单，单流程异常只提示并继续 |
-| `_apply_settings`（私有） | 把 `Settings` 拆给 `llm.client.configure` 与 `llm.prompts.configure_prompts`；私有名称，别的外部模块不得导入 |
-
-`__main__` 中只有一个 `asyncio.run(interact())`：整个进程共用一个事件循环，`AsyncOpenAI` 客户端的连接池才能跨流程复用。
-
-## 2. `main_web.py`（网页入口）
-
-和 `main_cli.py` 共用同一套 flows，不重复实现业务；公开接口为 `LOG_MAX_LINES`、`WebUI`、`index`。
-
-| 位置 | 职责 |
-| --- | --- |
-| `_WebLogHandler`（私有） | 挂到项目根 logger 的 handler：固定 DEBUG 级别，`src.ui` 界面文案只显示正文（异常附堆栈），其余诊断日志用统一格式，写入网页环形缓冲；不再从 `stdout` 截流或去重 |
-| `_attach_web_log_handler`（私有） | 把 `_WebLogHandler` 挂到 `src` logger，重复调用不叠加；入口启动时调用 |
-| `WebUI._build` | 页面骨架：工作目录 → 词条库（含整理写作表达） → 写故事 → 默写版与 PDF → 运行日志 |
-| `WebUI.start_flow` / `_execute` | `asyncio.create_task` 跑流程：点击立即返回、页面不卡；进程内 `_RUNNING` 保证同时只跑一个流程，异常只记日志不中断服务 |
-| `WebUI._notify` | 包一层 `ui.notify`，页面已关闭（无 slot 上下文）时抛的 `RuntimeError` 直接吞掉 |
-| `WebUI.refresh_status` | 刷新工作目录、词条统计与最新故事；跑在页面构建路径上，只经 `load_library` 读词条库、不抛异常，避免整页 500 |
-| `WebUI._flush_log` | `ui.timer(0.5)` 按序号把新日志推给页面，多个标签页各自维护进度，并同步进程级 `_RUNNING` 状态 |
-| `WebUI.on_set_workspace` / `_validate_candidate` | 校验异步执行：`validate_workspace` → 缺 `images/` 时校验来源目录 → `check_workspace_config` 联网校验 Key；全部通过且 `_RUNNING` 为空时，在后台线程复制来源图片（失败只提示，不切换目录、不留半截目录）→ `prepare_workspace` 设置工作目录并应用配置；校验与复制期间 `_validating` 为真并禁用工作目录与模板按钮，等待网络与复制后各检查一次 `_RUNNING`，防止期间有流程启动 |
-| `WebUI._show_config_error` | 校验失败弹出 `ui.dialog`：显示错误原因与 `guide_text`，按钮为“取消”和异步“重新校验”（用同一候选目录重新读取磁盘配置并校验，失败则刷新弹窗内容，通过后按成功分支应用） |
-| `WebUI.on_create_template` | 当前工作目录按钮：写入 `geh_settings.json` 模板，已存在时通知拒绝原因，上层已有配置时仍生成并提示新模板优先生效 |
-| `WebUI._confirm_story_count` | 篇数不超过 `STORY_CONCURRENCY` 直接执行；超过时弹 `ui.dialog` 确认 |
-| `WebUI.on_merge_pdf` | 「合并全部 md 并转 PDF」按钮：在线程里调用 `infra.pdf.md_dir_to_single_pdf`，没有可合并文件时提示 |
-| 按钮回调 | 只做“读输入 + `_positive_int` / `_resolve_md` 校验 + 调用 flow 入口”；`_resolve_md` 依次校验沙箱、`.md` 扩展名与文件存在 |
-
-`ui.run` 固定 `reload=False`：入口里持有全局日志、工作目录与 `AsyncOpenAI` 单例，热重载会把它们放进子进程而失效。工作目录仍是进程级状态，Web 服务同时只服务一个工作目录。
-
-运行中（`_RUNNING` 非空）`on_set_workspace` 直接拒绝切换；空闲时切换只刷新当前页，其它已打开标签页的路径显示要等它下一次刷新才更新。校验失败不会切换工作目录，弹窗中修改配置文件后点“重新校验”即可原地重试。
-
-关掉浏览器标签页不会中断正在跑的流程：`_execute` 的收尾先复位 `_RUNNING` 与日志，UI 更新失败被吞掉，下一个流程照样能启动。
-
-## 3. 包根约定
+## 包根约定
 
 - **入口两段式检查**：`main_cli.py` / `main_web.py` 只在作为 `__main__` 运行时、且在任何会导入第三方依赖的业务 import 之前调用 `infra.preflight.run_dependency_check("cli" | "web")`，只检查第三方依赖（依赖缺失时也能给出可读提示）；被测试导入时不触发。Key 与配置依赖工作目录，在选定工作目录后由 `infra.config.check_workspace_config` 完成，通过后入口调用 `llm.client.configure` 与 `llm.prompts.configure_prompts` 应用生效配置。
 - **相对导入与 `__all__`**：硬约束与判定方式见 [项目规范 C1](../docs/CONVENTIONS.md#c1-单向依赖不得反向) 与 [C2](../docs/CONVENTIONS.md#c2-公开接口与下划线私有)。
-
-本包测试见 [测试指南 · 测试文件清单](../tests/README.md#5-测试文件清单)。

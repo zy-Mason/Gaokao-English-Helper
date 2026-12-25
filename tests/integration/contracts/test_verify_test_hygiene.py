@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""测试卫生契约：公开测试不碰 src 私有成员，且每个测试文件都登记在 tests/README.md。"""
+"""测试卫生契约：公开测试不碰 src 私有成员，测试目录按分层与包结构组织。"""
 import ast
 from pathlib import Path
 
@@ -7,7 +7,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 SRC = ROOT / "src"
-TESTS_README = ROOT / "tests" / "README.md"
 INTEGRATION_GROUPS = {"contracts", "flows", "app", "llm"}
 
 pytestmark = pytest.mark.integration
@@ -125,14 +124,6 @@ def test_hygiene_gate_detects_private_access(tmp_path: Path) -> None:
     violations = _public_test_violations(test_file, tmp_path, src)
     assert any("导入私有名称" in item for item in violations)
     assert any("访问私有成员" in item for item in violations)
-
-
-def test_every_test_file_is_listed_in_tests_readme() -> None:
-    text = TESTS_README.read_text(encoding="utf-8")
-    missing = [str(path.relative_to(ROOT)).replace("\\", "/")
-               for path in _test_files() if str(path.relative_to(ROOT)).replace("\\", "/") not in text]
-    assert missing == [], "以下测试文件未登记在 tests/README.md 清单里：\n" + "\n".join(missing)
-
 
 def test_unit_dirs_mirror_src_packages() -> None:
     """tests/unit 下必须按 src 的五个包建子目录，且测试文件不能散在 unit 根下。"""

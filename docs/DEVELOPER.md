@@ -11,14 +11,14 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 ```
 
 - `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
-- `flows` 之间的横向依赖必须显式列入白名单并写明理由，清单见 [项目规范 C1.3](CONVENTIONS.md#c1-单向依赖不得反向)。
+- `flows` 之间的横向依赖必须显式列入白名单并写明理由，规则见 [项目规范 C1.3](CONVENTIONS.md#c1-单向依赖不得反向)。
 - `core` 不碰文件系统，`select` / `render` / `schema` 是纯逻辑；所有路径都由调用方传入或从 `infra.paths` 取。
 
-依赖方向、相对导入与 `__all__` 的硬约束和判定方式见[项目规范 C1/C2](CONVENTIONS.md)；入口的两段式依赖预检见 [src/README.md](../src/README.md)；统一日志的分流、轮转与任务上下文见 [infra/README.md](../src/infra/README.md)。
+依赖方向、相对导入与 `__all__` 的硬约束和判定方式见[项目规范 C1/C2](CONVENTIONS.md)；入口的两段式依赖预检见 [src/README.md](../src/README.md)；统一日志的分流、轮转与任务上下文见 [log.py](../src/infra/log.py) 的模块 docstring。
 
 ## 2. 模块职责
 
-本节只留地图，**逐模块的公开接口、实现要点与边界都在各包 README 里**（同一份信息只放一处，避免两处维护）：
+本节只留地图：包 README 提供包定位、模块清单与边界，公开接口与实现细节以模块 docstring 与 `__all__` 为准（同一份信息只放一处，避免两处维护）：
 
 | 位置 | 职责 | 细节 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 | `src/flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版 → 写作表达整理的编排与 JSON 容错 | [src/flows/README.md](../src/flows/README.md) |
 | `src/dev/` | 手动调试脚本，真实调用模型，不进离线测试 | [src/dev/README.md](../src/dev/README.md) |
 
-每个模块的职责一句话写在模块 docstring 里，包 README 的“模块一览”与它同源。这是[项目规范 C3](CONVENTIONS.md#c3-文档与代码对齐)的强制要求：`tests/integration/contracts/test_verify_docs.py` 会校验“每个包有 README”“每个模块都被所属 README 提到”“文档引用的名称真实存在”。
+每个模块的职责一句话写在模块 docstring 里；包 README 只保留包定位、模块清单与边界，不再维护逐模块实现摘要。文档对齐与引用校验的硬约束见[项目规范 C3](CONVENTIONS.md#c3-文档与代码对齐)。
 
 ## 3. 数据契约
 
@@ -78,25 +78,17 @@ class WordItem(TypedDict):
 
 ### 6.1 环境
 
-```powershell
-pip install -r src/requirements.txt
-pip install -r src/requirements-dev.txt   # 可选：跑测试、覆盖率与类型检查需要 pytest、pytest-cov、mypy
-$env:DEEPSEEK_API_KEY = "sk-xxxx"
-python -m src.main_cli      # 命令行入口
-python -m src.main_web      # 网页入口，浏览器会自动打开 http://127.0.0.1:8080
-```
-
-macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `export DEEPSEEK_API_KEY="sk-xxxx"`，命令用 `python3`（`pip` 不可用时用 `python3 -m pip`）。下文命令均以 Windows 为例。
+安装、启动、API Key 与网页入口见[用户手册 · 安装与启动](USER.md#3-安装与启动)；开发额外安装 `pip install -r src/requirements-dev.txt`（pytest、pytest-cov、mypy）。
 
 所有命令都在**仓库根目录**执行，且必须用 `-m` 模块方式：`src` 是包根、内部全是相对导入，把入口当脚本直接跑（`python src/main_cli.py`）时 `__package__` 为空，入口会直接提示改用模块方式。同理调试脚本也走 `python -m src.dev.ai`。
 
 ### 6.2 自动化测试（默认不需要 API Key）
 
-测试分层、公开/私有测试约定、夹具、逐文件覆盖清单与常用命令见 [tests/README.md](../tests/README.md)；逐条门禁见 [tests/VERIFY.md](../tests/VERIFY.md)。离线测试不联网、不需要 Key；`tests/live` 默认不进入 `pytest` 收集，必须显式指定。任意分支 push 与每个 PR 由 GitHub Actions 自动运行 `python -m pytest --cov` 与 `python -m mypy`，只安装 `src/requirements-dev.txt`、不跑 `tests/live`；`main` 分支保护要求检查“离线测试与类型检查”通过（对管理员同样生效、不要求 PR、不限制推送），取舍见 [决策 0014](decision/0014-continuous-integration.md) 与 [决策 0015](decision/0015-main-branch-protection.md)。
+测试分层、公开/私有测试约定、夹具与常用命令见 [tests/README.md](../tests/README.md)；逐条门禁、CI 与分支保护见 [tests/VERIFY.md](../tests/VERIFY.md)。离线测试不联网、不需要 Key；`tests/live` 默认不进入 `pytest` 收集，必须显式指定。
 
 ### 6.3 推送与分支保护
 
-`main` 要求 GitHub Actions 的检查“离线测试与类型检查”通过（对管理员同样生效，不要求 PR、不限制推送，禁止强推与删除；规则与取舍见 [tests/VERIFY.md · CI 自动执行](../tests/VERIFY.md#ci-自动执行) 与 [决策 0015](decision/0015-main-branch-protection.md)）。必需检查按提交 SHA 校验，推送前该提交必须已有成功结果，所以刚在本地新建的提交不能直接 `git push origin main`；日常流程是先推功能分支跑 CI，再把同一个提交快进到 `main`：
+`main` 设有必需状态检查“离线测试与类型检查”（配置与取舍见 [tests/VERIFY.md · CI 自动执行](../tests/VERIFY.md#ci-自动执行) 与 [决策 0015](decision/0015-main-branch-protection.md)）。必需检查按提交 SHA 校验，推送前该提交必须已有成功结果，所以刚在本地新建的提交不能直接 `git push origin main`；日常流程是先推功能分支跑 CI，再把同一个提交快进到 `main`：
 
 ```bash
 git switch -c fix-xxx
@@ -135,6 +127,7 @@ git branch -d fix-xxx
 - 提示词写在 `llm/prompts.py`，JSON 契约与 `core/schema.py` 对齐；
 - 纯文本输出用 `ask_ai_notool`（`llm/client.py`）；需要结构化结果用 `flows/json_retry.py` 的 `ask_json_with_retry`（提供 `parse` 回调，让条数与字段校验统一）；
 - 批量并发用 `Semaphore` 控并发，用 `gather(..., return_exceptions=True)` 收集结果，别在业务里手写重试循环；传输故障交给 SDK（`max_retries=2`），内容不合格交给 `ask_json_with_retry`。
+- 新增可配置提示词：在 `llm/prompts.py` 加文本常量并登记 `PROMPT_DEFAULTS`，在 `infra/config.py` 的 `PROMPT_KEYS` 加同名键（两处不一致启动即抛 `ValueError`），并同步 `docs/USER.md` 的键说明；配置契约见 §3.1。
 
 **调整打分口径**
 
@@ -150,7 +143,7 @@ git branch -d fix-xxx
 
 **调整故事人名名单**
 
-改 `src/llm/prompts.py` 里的 `STORY_NAMES` 候选池即可；名单如何随机抽样、注入 user 消息与自定义占位符兼容见 [llm/README.md](../src/llm/README.md)，取舍见 [决策 0011](decision/0011-stable-story-system-prompt.md)。
+改 `src/llm/prompts.py` 里的 `STORY_NAMES` 候选池即可；抽样、注入 user 消息与占位符兼容见 [prompts.py](../src/llm/prompts.py) 的 `build_story_messages`，取舍见 [决策 0011](decision/0011-stable-story-system-prompt.md)。
 
 **新增工作目录子目录**
 

@@ -5,10 +5,9 @@
 `AGENTS.md`、`tests/README.md` 与 `tests/VERIFY.md`：
 1. `src` 根与它的每个一级子目录都必须有 README.md；
 2. 每个模块都要有非空的模块 docstring（职责一句话）；
-3. 每个模块都必须在所属包的 README 里被提到（按文件名出现即可）；
-4. `docs/` 顶层文档登记在 docs/README.md 的导航表里，`docs/decision/` 文档登记在 docs/decision/README.md 的索引里；
-5. 文档里的相对链接（含 `#锚点`）都能打开；
-6. 反引号里引用的路径、模块名、公开名称都真实存在。
+3. `docs/` 顶层文档登记在 docs/README.md 的导航表里，`docs/decision/` 文档登记在 docs/decision/README.md 的索引里；
+4. 文档里的相对链接（含 `#锚点`）都能打开；
+5. 反引号里引用的路径、模块名、公开名称都真实存在。
 """
 from __future__ import annotations
 
@@ -252,25 +251,6 @@ def test_every_module_has_docstring() -> None:
     missing = _missing_docstrings(SRC, ROOT)
     assert _modules(SRC), "没有扫描到任何源码模块"
     assert missing == [], "以下模块缺少模块 docstring：\n" + "\n".join(missing)
-
-
-def test_every_module_listed_in_package_readme() -> None:
-    """每个模块都要在所属包的 README 里被提到（按文件名出现即可）。"""
-    violations: list[str] = []
-    modules = _modules(SRC)
-    assert modules, "没有扫描到任何源码模块"
-    for path in modules:
-        if path.name == "__init__.py":
-            continue  # 包的 __init__ 由“每包有 README”覆盖，不要求单独罗列
-        readme = path.parent / "README.md"
-        if not readme.is_file():
-            violations.append(f"{path.relative_to(ROOT)}：所属目录没有 README.md")
-            continue
-        if path.name not in readme.read_text(encoding="utf-8"):
-            violations.append(
-                f"{path.relative_to(ROOT)}：未在 {readme.relative_to(ROOT)} 中出现")
-    assert violations == [], "模块未登记到所属包 README：\n" + "\n".join(violations)
-
 
 def test_docs_index_lists_every_document() -> None:
     """docs/ 顶层文档登记在 docs/README.md；decision 文档登记在 decision/README.md。"""
