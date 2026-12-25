@@ -1,11 +1,11 @@
 # Copyright (C) 2026 Mason 朱懿
-# 持续集成：push 到 main 与所有 PR 时运行离线测试、覆盖率门禁与类型检查。
+# 持续集成：push 到任意分支与所有 PR 时运行离线测试、覆盖率门禁与类型检查。
 # 门禁规则仍由 .coveragerc、mypy.ini 与测试维护，这里只负责执行。
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
 permissions:

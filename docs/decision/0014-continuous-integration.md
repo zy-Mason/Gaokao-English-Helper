@@ -18,7 +18,7 @@
 
 ## 决定
 
-- 新增 `.github/workflows/ci.yml`：push 到 `main` 与所有 pull request 触发；同一分支新运行会取消尚未完成的旧运行；权限仅 `contents: read`。
+- 新增 `.github/workflows/ci.yml`：任意分支 push 与所有 pull request 触发；同一分支新运行会取消尚未完成的旧运行；权限仅 `contents: read`。
 - 在 `ubuntu-latest` 上使用 Python 3.11，缓存 pip，只安装 `src/requirements-dev.txt`。
 - 依次运行 `python -m pytest --cov`（全部离线测试、契约门禁与覆盖率 `fail_under`）和 `python -m mypy`。
 - 不安装 `src/requirements.txt` 的运行时依赖，不运行 `tests/live`，不上传额外报告产物。

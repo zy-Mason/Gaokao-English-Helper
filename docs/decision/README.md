@@ -37,3 +37,4 @@
 | [0012](0012-story-vocab-checklist.md) | 写故事后追问词汇清单并落盘复用 | 已采纳 |
 | [0013](0013-story-vocab-table.md) | 故事词汇清单以表格附在故事末尾 | 已采纳 |
 | [0014](0014-continuous-integration.md) | 接入 GitHub Actions 持续集成 | 已采纳 |
+| [0015](0015-main-branch-protection.md) | main 分支保护要求 CI 通过 | 已采纳 |

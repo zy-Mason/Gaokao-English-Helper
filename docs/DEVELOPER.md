@@ -92,7 +92,7 @@ macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `
 
 ### 6.2 自动化测试（默认不需要 API Key）
 
-测试分层、公开/私有测试约定、夹具、逐文件覆盖清单与常用命令见 [tests/README.md](../tests/README.md)；逐条门禁见 [tests/VERIFY.md](../tests/VERIFY.md)。离线测试不联网、不需要 Key；`tests/live` 默认不进入 `pytest` 收集，必须显式指定。push 到 `main` 与每个 PR 由 GitHub Actions 自动运行 `python -m pytest --cov` 与 `python -m mypy`，只安装 `src/requirements-dev.txt`、不跑 `tests/live`，取舍见 [决策 0014](decision/0014-continuous-integration.md)。
+测试分层、公开/私有测试约定、夹具、逐文件覆盖清单与常用命令见 [tests/README.md](../tests/README.md)；逐条门禁见 [tests/VERIFY.md](../tests/VERIFY.md)。离线测试不联网、不需要 Key；`tests/live` 默认不进入 `pytest` 收集，必须显式指定。任意分支 push 与每个 PR 由 GitHub Actions 自动运行 `python -m pytest --cov` 与 `python -m mypy`，只安装 `src/requirements-dev.txt`、不跑 `tests/live`；`main` 分支保护要求检查“离线测试与类型检查”通过（对管理员同样生效、不要求 PR、不限制推送），取舍见 [决策 0014](decision/0014-continuous-integration.md) 与 [决策 0015](decision/0015-main-branch-protection.md)。
 
 ### 6.3 手动调试脚本（会真实调用模型）
 

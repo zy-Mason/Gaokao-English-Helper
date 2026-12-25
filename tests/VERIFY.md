@@ -71,10 +71,11 @@
 ## CI 自动执行
 
 - **实现**：`.github/workflows/ci.yml`（GitHub Actions）
-- **触发**：push 到 `main` 与任意 pull request；同一分支的新运行会取消尚未完成的旧运行。
+- **触发**：任意分支 push（含 `main`）与任意 pull request；同一分支的新运行会取消尚未完成的旧运行。
 - **检查**：在 `ubuntu-latest` 上用 Python 3.11，只安装 `src/requirements-dev.txt`，依次执行 `python -m pytest --cov`（全部离线测试与上述契约门禁，覆盖率跌破 `fail_under` 即失败）与 `python -m mypy`；不安装运行时依赖，不运行 `tests/live`。
+- **分支保护**：`main` 要求 GitHub Actions 的检查“离线测试与类型检查”通过（`enforce_admins` 开启、不要求 PR、不限制推送、禁止强推与删除）。提交必须先在其他分支跑出成功检查，再直接快进推送或经 PR 合并到 `main`；没有成功检查的新提交会被拒绝。
 - **守护**：C4.6、C4.7。
-- **运行**：推送或发起 PR 后自动执行，也可在 GitHub Actions 页面手动重跑；本地等价命令见 [测试指南 · 常用命令](README.md#常用命令)。
+- **运行**：推送到任意分支或发起 PR 后自动执行，也可在 GitHub Actions 页面手动重跑；本地等价命令见 [测试指南 · 常用命令](README.md#常用命令)。
 
 ## 新增门禁
 
