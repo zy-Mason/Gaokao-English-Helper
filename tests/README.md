@@ -42,6 +42,8 @@ pytest --cov                             # 覆盖率，跌破 .coveragerc 的 fa
 python -m mypy                           # 类型检查，配置在 mypy.ini，必须 0 报错
 ```
 
+持续集成（GitHub Actions，见 [门禁清单 · CI 自动执行](VERIFY.md#ci-自动执行)）在 Python 3.11 上只安装 `src/requirements-dev.txt`，运行 `python -m pytest --cov` 与 `python -m mypy`；不跑 `tests/live`，也不安装 `src/requirements.txt` 的运行时依赖。
+
 ## 2. 公开测试与私有测试
 
 - **公开测试**（`test_*.py`）：只通过模块 `__all__` 导出的公开名称观察行为，不访问 `src` 模块的下划线成员，不 monkeypatch 私有实现。

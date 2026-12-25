@@ -77,7 +77,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 - **C4.3** 新增功能必须有测试；修 bug 先补复现用例；真实调模型的回归放 `tests/live` 或 `src/dev/`，不进默认测试。
 - **C4.4** 覆盖率口径见 `.coveragerc`（`source = src`，豁免 `dev/*`、`main_cli.py`、`main_web.py`、`infra/pdf.py`：手动脚本、交互/UI 入口与懒加载的 PDF 依赖，豁免不等于可以不测）；不要为凑数字写空壳用例。
 - **C4.5** 覆盖率是棘轮：`.coveragerc` 的 `fail_under` 只能往上抬，覆盖率提升后同步按实测值抬高底线，别让底线长期滞后；当前值以配置为准。
-- **C4.6** 提交前本地执行 `pytest --cov`（CI 尚未接入），跌破 `fail_under` 直接失败。
+- **C4.6** `pytest --cov` 跌破 `fail_under` 直接失败；提交前本地执行，push 到 `main` 与每个 PR 也由 GitHub Actions（`.github/workflows/ci.yml`）自动运行 `python -m pytest --cov` 与 `python -m mypy`，必须通过。
 - **C4.7** `python -m mypy` 必须 0 报错（配置见 `mypy.ini`，目标 Python 3.11）：新函数写全参数与返回注解；`# type: ignore[...]` 必须带错误码与原因；`openai` / `nicegui` / `pdfpecker` 走 `ignore_missing_imports`，装与不装依赖两种环境都要零报错；不要为了过检查去改依赖清单。
 - **C4.8** 公开测试只通过 `__all__` 公开名称断言行为，不得导入、访问或打桩 `src` 下划线成员；白盒测试放 `*_private.py`。
 - **C4.9** 测试文件清单以 [tests/README.md 第 5 节](../tests/README.md#5-测试文件清单)为权威，新增/改名/删除测试文件必须同步。

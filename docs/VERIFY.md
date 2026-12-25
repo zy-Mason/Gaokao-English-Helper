@@ -9,6 +9,7 @@
 - 每条规范都要有守护（[项目规范](CONVENTIONS.md) 第 0 条）：能自动判定的写成测试或配置门禁，不能自动判定的标明“人工评审”。门禁分三类：`tests/integration/contracts/test_verify_*.py` 契约门禁、`tests/conftest.py` 收集阶段门禁、`.coveragerc` 与 `mypy.ini` 工具门禁。
 - 实现文件放在 `tests/integration/contracts/`，文件名保持 `test_verify_<name>.py`：保留 `test_` 前缀才会被默认 `pytest` 收集；门禁名 `verify-<name>` 与 `tests/VERIFY.md` 的小节标题一致。
 - 门禁必须可离线执行：不联网、不需要 API Key；真实模型调用只放在 `tests/live/` 或 `src/dev/`。通用命令见 [测试指南 · 常用命令](../tests/README.md#常用命令)。
+- push 到 `main` 与每个 PR 由 GitHub Actions 自动运行全部门禁：只安装 `src/requirements-dev.txt`，执行 `python -m pytest --cov`（含全部离线测试与契约门禁）与 `python -m mypy`，不运行 `tests/live`。详见 [门禁清单 · CI 自动执行](../tests/VERIFY.md#ci-自动执行)。
 
 ## 新增门禁
 
