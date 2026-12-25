@@ -127,11 +127,14 @@ def test_draft_story_requests_vocab_in_next_turn_and_writes_json(workspace, monk
         "| 竞选 | run | 经营 | run |\n"
     )
     assert valid_path.read_text(encoding="utf-8") == story_text + section
-    vocab_path = paths.vocab_json_path(mdpath)
-    assert json.loads(Path(vocab_path).read_text(encoding="utf-8")) == {"items": [
-        {"en": "run", "zh": "竞选"},
-        {"en": "run", "zh": "经营"},
-    ]}
+    story_path = paths.story_json_path(mdpath)
+    assert json.loads(Path(story_path).read_text(encoding="utf-8")) == {
+        "story": story_text,
+        "items": [
+            {"en": "run", "zh": "竞选"},
+            {"en": "run", "zh": "经营"},
+        ],
+    }
     assert len(story_calls) == 1 and len(vocab_calls) == 1
     assert len(story_calls[0]) == 2  # 第一轮只有 story_maker 的 system 与 user 词条消息
     first_turn = vocab_calls[0]
@@ -163,7 +166,8 @@ def test_draft_story_retries_until_vocab_matches_bold_sequence(workspace, monkey
     # 重发时把上一次回答和纠正要求接回同一对话
     assert vocab_calls[1][-2] == {"role": "assistant", "content": bad_reply}
     assert vocab_calls[1][-1]["role"] == "user"
-    saved = json.loads(Path(paths.vocab_json_path(mdpath)).read_text(encoding="utf-8"))
+    saved = json.loads(Path(paths.story_json_path(mdpath)).read_text(encoding="utf-8"))
+    assert saved["story"] == story_text
     assert [item["zh"] for item in saved["items"]] == ["竞选", "挽救局面"]
 
 
@@ -190,7 +194,8 @@ def test_draft_story_reports_all_vocab_problems_in_one_retry(workspace, monkeypa
     assert "第 2 项英文与正文加粗不一致" in correction
     assert "第 2 项缺少中文译文" in correction
     assert "第 3 项是多余的" in correction
-    saved = json.loads(Path(paths.vocab_json_path(mdpath)).read_text(encoding="utf-8"))
+    saved = json.loads(Path(paths.story_json_path(mdpath)).read_text(encoding="utf-8"))
+    assert saved["story"] == story_text
     assert [item["zh"] for item in saved["items"]] == ["竞选", "挽救局面"]
 
 
@@ -206,7 +211,7 @@ def test_draft_story_keeps_story_when_vocab_retry_exhausted(workspace, monkeypat
     md_files = list(Path(paths.md_dir()).glob("*.md"))
     assert len(md_files) == 1
     assert md_files[0].read_text(encoding="utf-8") == story_text
-    assert list(Path(paths.md_dir()).glob("*.vocab.json")) == []
+    assert list(Path(paths.story_json_dir()).glob("*.json")) == []
 
 
 def test_draft_story_skips_vocab_request_when_no_bold(workspace, monkeypatch):
@@ -215,6 +220,6 @@ def test_draft_story_skips_vocab_request_when_no_bold(workspace, monkeypatch):
     mdpath = asyncio.run(story.draft_story([schema.new_item("run", "经营")]))
 
     assert len(story_calls) == 1 and vocab_calls == []
-    assert json.loads(Path(paths.vocab_json_path(mdpath)).read_text(
-        encoding="utf-8")) == {"items": []}
+    assert json.loads(Path(paths.story_json_path(mdpath)).read_text(
+        encoding="utf-8")) == {"story": "# story without bold", "items": []}
     assert Path(mdpath).read_text(encoding="utf-8") == "# story without bold"

@@ -147,8 +147,11 @@ def test_make_stories_writes_real_story_reply(monkeypatch, workspace):
     # 表格逐处列出全部 12 条（同一 run 出现三次、译文各不相同，仍各占一行）
     assert text.count("| run |") == 3
     assert "| 被夹在……之间 | be sandwiched between | 经营 | run |" in text
-    vocab = json.loads(Path(paths.vocab_json_path(mdpaths[0])).read_text(encoding="utf-8"))
-    assert vocab == {"items": [{"en": en, "zh": zh} for en, zh in STORY_VOCAB]}
+    data = json.loads(Path(paths.story_json_path(mdpaths[0])).read_text(encoding="utf-8"))
+    assert data == {
+        "story": STORY_TEXT,
+        "items": [{"en": en, "zh": zh} for en, zh in STORY_VOCAB],
+    }
 
 
 def test_make_stories_keeps_success_when_other_story_fails(monkeypatch, workspace):
@@ -178,10 +181,13 @@ def test_add_blanks_covers_every_bold_in_real_story():
     assert re.findall(r"(\d+)\._+", out) == [str(i) for i in range(1, 13)]
 
 
-def test_old_dedup_translator_reply_no_longer_passes(monkeypatch, tmp_path):
+def test_old_dedup_translator_reply_no_longer_passes(monkeypatch, workspace, tmp_path):
     """旧版只按英文去重的 10 项答复不再被接受：12 处加粗要连语境一起逐项确认。"""
     source = tmp_path / "story.md"
     source.write_text(STORY_TEXT, encoding="utf-8")
+    Path(paths.story_json_path(str(source))).write_text(
+        json.dumps({"story": STORY_TEXT, "items": []}, ensure_ascii=False),
+        encoding="utf-8")
     calls = []
 
     async def fake(messages, *args, **kwargs):
@@ -195,10 +201,13 @@ def test_old_dedup_translator_reply_no_longer_passes(monkeypatch, tmp_path):
     assert "context" in json.loads(calls[0][1]["content"])[0]
 
 
-def test_dictation_zh_translates_each_occurrence_by_context(monkeypatch, tmp_path):
+def test_dictation_zh_translates_each_occurrence_by_context(monkeypatch, workspace, tmp_path):
     """真实故事里 run 出现三次（竞选 / 经营 / 刊登）、say 指发言权，各自按语境翻译。"""
     source = tmp_path / "story.md"
     source.write_text(STORY_TEXT, encoding="utf-8")
+    Path(paths.story_json_path(str(source))).write_text(
+        json.dumps({"story": STORY_TEXT, "items": []}, ensure_ascii=False),
+        encoding="utf-8")
     fixed = {
         "two schools of thought": "两种观点",
         "be sandwiched between": "被夹在……之间",

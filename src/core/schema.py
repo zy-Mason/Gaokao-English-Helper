@@ -2,7 +2,8 @@
 """词条数据结构与 JSON 契约的唯一定义点。
 
 词条（WordItem）形如 {"en": "英文", "zh": "中文", "score": 8.5 | None, "tag": "practical" | None}，
-词条库文件形如 {"items": [WordItem, ...]}。
+词条库文件形如 {"items": [WordItem, ...]}；故事数据文件形如
+{"story": "纯故事原文", "items": [{"en": "英文", "zh": "中文"}, ...]}。
 键名与模型返回的容错解析集中在这里，本模块不依赖文件系统；
 文件读写见 core/store.py，提示词的 JSON 格式说明见 llm/prompts.py，须与此处人工同步。
 """
@@ -10,12 +11,13 @@ import json
 from typing import Any, Final, Mapping, TypedDict, cast
 
 __all__ = [
-    "EN_KEY", "ITEMS_KEY", "SCORE_KEY", "TAG_KEY", "TAG_VALUES", "ZH_KEY",
-    "WordItem", "has_score", "has_tag", "loads_object", "new_item",
+    "EN_KEY", "ITEMS_KEY", "SCORE_KEY", "STORY_KEY", "TAG_KEY", "TAG_VALUES",
+    "ZH_KEY", "WordItem", "has_score", "has_tag", "loads_object", "new_item",
     "normalize_tag",
 ]
 
 # Final 让 mypy 推断出 Literal 类型，TypedDict 的 .get(KEY) 才合法
+STORY_KEY: Final = "story"
 ITEMS_KEY: Final = "items"
 EN_KEY: Final = "en"
 ZH_KEY: Final = "zh"

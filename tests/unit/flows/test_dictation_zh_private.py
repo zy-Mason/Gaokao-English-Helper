@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""中文默写版白盒：加粗片段带语境翻译映射、按段落取上下文、复用词汇清单与中文替换横线。"""
+"""中文默写版白盒：故事 json 读取、加粗片段带语境翻译映射、按段落取上下文、复用词汇清单与中文替换横线。"""
 import json
 from pathlib import Path
 
@@ -11,8 +11,8 @@ from src.infra import paths
 pytestmark = pytest.mark.unit
 
 
-def _write_vocab(md_path: Path, payload: str) -> None:
-    Path(paths.vocab_json_path(str(md_path))).write_text(payload, encoding="utf-8")
+def _write_story(md_path: Path, payload: str) -> None:
+    Path(paths.story_json_path(str(md_path))).write_text(payload, encoding="utf-8")
 
 
 def test_build_mapping_pairs_phrases_in_order():
@@ -55,34 +55,51 @@ def test_add_zh_blanks_uses_translation_of_each_occurrence():
     assert "She helped **经营** 2.____  a newspaper." in out
 
 
-def test_load_vocab_zh_returns_translations_in_occurrence_order(tmp_path):
+def test_load_story_json_returns_story_and_items(workspace, tmp_path):
     md_path = tmp_path / "story.md"
-    _write_vocab(md_path, json.dumps({"items": [
-        {"en": "RUN", "zh": " 竞选 "},
-        {"en": "run", "zh": "经营"},
-    ]}, ensure_ascii=False))
-    occurrences = [("run", "We will **run** for president."),
-                   ("run", "She helped **run** a newspaper.")]
-    assert dictation._load_vocab_zh(str(md_path), occurrences) == ["竞选", "经营"]
+    payload = {"story": "We will **run** for president.",
+               "items": [{"en": "run", "zh": "竞选"}]}
+    _write_story(md_path, json.dumps(payload, ensure_ascii=False))
+    assert dictation._load_story_json(str(md_path)) == payload
 
 
-def test_load_vocab_zh_returns_none_when_file_missing(tmp_path):
-    md_path = tmp_path / "story.md"
-    occurrences = [("run", "We will **run** for president.")]
-    assert dictation._load_vocab_zh(str(md_path), occurrences) is None
+def test_load_story_json_raises_when_file_missing(workspace, tmp_path):
+    with pytest.raises(FileNotFoundError):
+        dictation._load_story_json(str(tmp_path / "story.md"))
 
 
 @pytest.mark.parametrize("payload", [
     "not json",
-    json.dumps({"items": [{"en": "run", "zh": "竞选"}]}),  # 条数不符
-    json.dumps({"items": [{"en": "Run", "zh": "竞选"}, {"en": "walk", "zh": "走"}]}),
-    json.dumps({"items": [{"en": "run", "zh": "  "}, {"en": "run", "zh": "经营"}]}),
-    json.dumps({"items": ["run", {"en": "run", "zh": "经营"}]}),
-    json.dumps(["run", "walk"]),
+    json.dumps({"story": "We will **run** for president."}),  # 缺 items
+    json.dumps({"items": [{"en": "run", "zh": "竞选"}]}),  # 缺 story
+    json.dumps({"story": "  ", "items": []}),
 ])
-def test_load_vocab_zh_returns_none_when_file_unusable(tmp_path, payload):
+def test_load_story_json_raises_when_unusable(workspace, tmp_path, payload):
     md_path = tmp_path / "story.md"
-    _write_vocab(md_path, payload)
+    _write_story(md_path, payload)
+    with pytest.raises(ValueError):
+        dictation._load_story_json(str(md_path))
+
+
+def test_load_vocab_zh_returns_translations_in_occurrence_order():
+    items = [
+        {"en": "RUN", "zh": " 竞选 "},
+        {"en": "run", "zh": "经营"},
+    ]
     occurrences = [("run", "We will **run** for president."),
                    ("run", "She helped **run** a newspaper.")]
-    assert dictation._load_vocab_zh(str(md_path), occurrences) is None
+    assert dictation._load_vocab_zh(items, occurrences) == ["竞选", "经营"]
+
+
+@pytest.mark.parametrize("items", [
+    [{"en": "run", "zh": "竞选"}],  # 条数不符
+    [{"en": "Run", "zh": "竞选"}, {"en": "walk", "zh": "走"}],
+    [{"en": "run", "zh": "  "}, {"en": "run", "zh": "经营"}],
+    ["run", {"en": "run", "zh": "经营"}],
+    "run walk",
+    None,
+])
+def test_load_vocab_zh_returns_none_when_unusable(items):
+    occurrences = [("run", "We will **run** for president."),
+                   ("run", "She helped **run** a newspaper.")]
+    assert dictation._load_vocab_zh(items, occurrences) is None

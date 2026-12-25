@@ -633,7 +633,7 @@ class WebUI:
             return
 
         async def job() -> None:
-            # dictation 只读写本地 md、很快；PDF 转换慢，放进线程避免卡住事件循环
+            # dictation 只读故事 json、写本地 md，很快；PDF 转换慢，放进线程避免卡住事件循环
             new_mdpath = dictation(mdpath)
             with task_context("PDF 1/1"):
                 await asyncio.to_thread(md_to_pdf, new_mdpath)

@@ -45,6 +45,10 @@ def test_prepare_workspace_creates_all_subdirs(workspace, tmp_path):
     assert paths.workspace_dir() == result
     assert os.path.isdir(paths.images_dir())
     assert os.path.isdir(os.path.join(result, "data"))
+    assert paths.json_dir() == os.path.join(result, "data", "json")
+    assert os.path.isdir(paths.json_dir())
+    assert paths.story_json_dir() == os.path.join(result, "data", "stories")
+    assert os.path.isdir(paths.story_json_dir())
     assert paths.log_dir() == os.path.join(result, "data", "logs")
     assert os.path.isdir(paths.log_dir())
     assert paths.md_dir() == os.path.join(result, "output", "md")
@@ -95,7 +99,12 @@ def test_item_json_path_accepts_explicit_out_dir(workspace, tmp_path):
         str(tmp_path), "a.json")
 
 
-def test_vocab_json_path_uses_md_stem_in_same_dir():
-    md_path = os.path.join("output", "md", "story_20261224_143700.md")
-    assert paths.vocab_json_path(md_path) == os.path.join(
-        "output", "md", "story_20261224_143700.vocab.json")
+def test_story_json_path_uses_md_stem_in_stories_dir(workspace):
+    md_path = os.path.join(paths.md_dir(), "story_20261224_143700.md")
+    assert paths.story_json_path(md_path) == os.path.join(
+        paths.story_json_dir(), "story_20261224_143700.json")
+
+
+def test_story_json_path_accepts_explicit_out_dir(tmp_path):
+    assert paths.story_json_path("output/md/story.md", str(tmp_path)) == os.path.join(
+        str(tmp_path), "story.json")

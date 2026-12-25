@@ -10,11 +10,11 @@ from datetime import datetime
 from typing import Any
 
 from ..core.render import append_story_vocab_section, render
-from ..core.schema import EN_KEY, ITEMS_KEY, ZH_KEY, WordItem
+from ..core.schema import EN_KEY, ITEMS_KEY, STORY_KEY, ZH_KEY, WordItem
 from ..core.select import select_items
 from ..infra.io import get_file_object, unique_path
 from ..infra.log import task_context, ui_log
-from ..infra.paths import md_dir, vocab_json_path
+from ..infra.paths import md_dir, story_json_path
 from ..infra.pdf import md_to_pdf
 from ..llm.client import ask_ai_notool
 from ..llm.prompts import (STORY_NAME_SAMPLE, STORY_NAMES, STORY_VOCAB_PROMPT,
@@ -91,7 +91,7 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
 
     :param top_items: 已按分数排好序并截取的词条列表，形如 [{"en":"grassy","zh":"长满草的","score":9.5}]
     :param tag: 文件名后缀，并发生成多个故事时用序号区分，如 "_1"、"_2"
-    :return: 生成的 md 文件路径；末尾附词汇清单表格，同目录同主名 .vocab.json 保存逐处加粗的词汇清单
+    :return: 生成的 md 文件路径；末尾附词汇清单表格，data/stories 下同主名 json 保存纯故事原文与逐处词汇清单
     """
     started = time.perf_counter()
     _LOGGER.debug("开始写故事：词条 %d 个，tag=%s", len(top_items), tag or "-")
@@ -114,22 +114,23 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
 
     # 故事先落盘，再在同一对话里追问逐处加粗的词汇清单；清单不合格只影响该篇，不删已保存的故事
     bold_words = BOLD_PATTERN.findall(story)
-    vocappath = vocab_json_path(mdpath)
+    storypath = story_json_path(mdpath)
     if bold_words:
         ui_log("共 %d 处加粗，正在让模型输出词汇清单……", len(bold_words))
         vocab_items = await _request_vocab(messages, story, bold_words)
-        with get_file_object(vocappath, "w") as datafile:
-            json.dump({ITEMS_KEY: vocab_items}, datafile,
+        with get_file_object(storypath, "w") as datafile:
+            json.dump({STORY_KEY: story, ITEMS_KEY: vocab_items}, datafile,
                       ensure_ascii=False, indent=4)
         # 词汇表紧跟故事正文，版式与写作表达整理一致；表格不使用加粗，不影响默写扫描
         with get_file_object(mdpath, "w") as datafile:
             datafile.write(append_story_vocab_section(story, vocab_items))
-        ui_log("词汇清单已保存：%s（%d 条）", vocappath, len(vocab_items))
+        ui_log("故事数据已保存：%s（原文与 %d 条词汇清单）", storypath, len(vocab_items))
         ui_log("词汇表已追加到故事末尾：%s", mdpath)
     else:
         _LOGGER.warning("故事里没有加粗词汇，跳过词汇清单请求：%s", mdpath)
-        with get_file_object(vocappath, "w") as datafile:
-            json.dump({ITEMS_KEY: []}, datafile, ensure_ascii=False, indent=4)
+        with get_file_object(storypath, "w") as datafile:
+            json.dump({STORY_KEY: story, ITEMS_KEY: []}, datafile,
+                      ensure_ascii=False, indent=4)
     return mdpath
 
 

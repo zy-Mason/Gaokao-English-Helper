@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""默写版落盘链路：dictation 生成 _dictation.md、dictation_zh 按段落去重翻译后落盘并转 PDF。"""
+"""默写版落盘链路：从故事 json 读取原文，dictation 生成 _dictation.md、dictation_zh 按段落去重翻译后落盘并转 PDF。"""
 import asyncio
 import json
 import os
@@ -14,16 +14,29 @@ from src.infra import paths
 pytestmark = pytest.mark.integration
 
 
+def _write_story(md_path: Path, story: str,
+                 items: list[dict[str, str]] | None = None,
+                 md_text: str | None = None) -> None:
+    """写入故事 md 与同名数据 json；md_text 可单独指定（如末尾混有词汇表的故事）。"""
+    md_path.write_text(story if md_text is None else md_text, encoding="utf-8")
+    Path(paths.story_json_path(str(md_path))).write_text(
+        json.dumps({"story": story, "items": items or []}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
 def test_dictation_writes_new_md_with_blanks(workspace, tmp_path):
     source = tmp_path / "story.md"
-    source.write_text("Before **look forward to** after.", encoding="utf-8")
+    body = "Before **look forward to** after."
+    _write_story(source, body)
+
     result = dictation.dictation(str(source))
     assert Path(result).parent == Path(paths.md_dir())
     assert os.path.basename(result) == "story_dictation.md"
     content = Path(result).read_text(encoding="utf-8")
     assert "1." in content and "__" in content
     # 原故事文件保持不变，默写版另存为新文件
-    assert source.read_text(encoding="utf-8") == "Before **look forward to** after."
+    assert source.read_text(encoding="utf-8") == body
 
 
 def test_dictation_raises_when_source_missing(tmp_path):
@@ -31,12 +44,20 @@ def test_dictation_raises_when_source_missing(tmp_path):
         dictation.dictation(str(tmp_path / "missing.md"))
 
 
-def test_dictation_removes_appended_vocab_section(workspace, tmp_path):
+def test_dictation_raises_when_story_json_missing(workspace, tmp_path):
+    source = tmp_path / "story.md"
+    source.write_text("Before **look forward to** after.", encoding="utf-8")
+    with pytest.raises(FileNotFoundError):
+        dictation.dictation(str(source))
+
+
+def test_dictation_uses_json_story_text_instead_of_md(workspace, tmp_path):
     body = "Before **look forward to** after."
     table = render.append_story_vocab_section(
         body, [{"en": "look forward to", "zh": "期待"}])
     source = tmp_path / "story.md"
-    source.write_text(table, encoding="utf-8")
+    _write_story(source, body, [{"en": "look forward to", "zh": "期待"}],
+                 md_text=table)
 
     result = dictation.dictation(str(source))
 
@@ -51,7 +72,7 @@ def test_dictation_zh_deduplicates_phrases_and_writes_translated_md(
         monkeypatch, workspace, tmp_path):
     source = tmp_path / "story.md"
     content = "I **look forward to** the trip and **look forward to** it."
-    source.write_text(content, encoding="utf-8")
+    _write_story(source, content)
     payloads: list[list[dict[str, str]]] = []
 
     async def fake_retry(messages, expected, what, fields, max_attempts,
@@ -77,9 +98,9 @@ def test_dictation_zh_deduplicates_phrases_and_writes_translated_md(
     assert source.read_text(encoding="utf-8").startswith("I **look forward to**")
 
 
-def test_dictation_zh_rejects_md_without_bold(tmp_path):
+def test_dictation_zh_rejects_story_without_bold(workspace, tmp_path):
     source = tmp_path / "plain.md"
-    source.write_text("no bold here", encoding="utf-8")
+    _write_story(source, "no bold here")
     with pytest.raises(ValueError):
         asyncio.run(dictation.dictation_zh(str(source)))
 
@@ -93,14 +114,12 @@ def test_dictation_zh_reuses_vocab_json_without_model_call(
         monkeypatch, workspace, tmp_path):
     source = tmp_path / "story.md"
     content = "We will **run** for president.\n\nShe helped **run** a newspaper."
-    source.write_text(render.append_story_vocab_section(content, [
+    items = [
         {"en": "run", "zh": "竞选"},
         {"en": "run", "zh": "经营"},
-    ]), encoding="utf-8")
-    Path(paths.vocab_json_path(str(source))).write_text(json.dumps({"items": [
-        {"en": "run", "zh": "竞选"},
-        {"en": "run", "zh": "经营"},
-    ]}, ensure_ascii=False), encoding="utf-8")
+    ]
+    _write_story(source, content, items,
+                 md_text=render.append_story_vocab_section(content, items))
 
     async def fail_retry(*args, **kwargs):
         raise AssertionError("已有匹配的词汇清单，不应再调用模型翻译")
@@ -123,10 +142,7 @@ def test_dictation_zh_falls_back_when_vocab_json_mismatched(
         monkeypatch, workspace, tmp_path):
     source = tmp_path / "story.md"
     content = "We will **run** for president.\n\nShe helped **run** a newspaper."
-    source.write_text(content, encoding="utf-8")
-    Path(paths.vocab_json_path(str(source))).write_text(json.dumps({"items": [
-        {"en": "run", "zh": "错误的译文"},
-    ]}, ensure_ascii=False), encoding="utf-8")
+    _write_story(source, content, [{"en": "run", "zh": "错误的译文"}])
     payloads: list[list[dict[str, str]]] = []
 
     async def fake_retry(messages, expected, what, fields, max_attempts,

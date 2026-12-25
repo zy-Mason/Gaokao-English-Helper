@@ -92,6 +92,9 @@ def test_dictation_zh_pdf_logs_pdf_task_context(workspace, monkeypatch):
     _start_log(workspace, monkeypatch)
     source = Path(paths.md_dir()) / "story.md"
     source.write_text("critics said **hello world**", encoding="utf-8")
+    Path(paths.story_json_path(str(source))).write_text(
+        json.dumps({"story": "critics said **hello world**", "items": []}),
+        encoding="utf-8")
 
     async def fake_retry(messages: list[dict[str, str]], expected: int, what: str,
                          fields: str, max_attempts: int, parse: object = None,

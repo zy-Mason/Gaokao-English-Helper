@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-'''词条渲染：把词条 JSON 渲染成给模型看的扁平文本，以及 Markdown 表格与故事词汇清单区块'''
+'''词条渲染：把词条 JSON 渲染成给模型看的扁平文本，以及 Markdown 表格与故事末尾词汇清单区块'''
 import html
 import re
 from collections.abc import Mapping, Sequence
@@ -9,7 +9,6 @@ from .schema import EN_KEY, ITEMS_KEY, SCORE_KEY, ZH_KEY
 
 __all__ = [
     "append_story_vocab_section", "markdown_table", "render",
-    "strip_story_vocab_section",
 ]
 
 # 故事末尾词汇清单的标题格式，与写作表达章节标题同风格
@@ -38,12 +37,6 @@ def _cell(value: Any) -> str:
     return text.replace("|", "\\|")
 
 
-def _is_table_row(line: str) -> bool:
-    """判断是否是四列表格的一行；转义后的单元格里不会出现未转义的 `` | `` 分隔符。"""
-    return (line.startswith("| ") and line.endswith(" |")
-            and len(line.split(" | ")) == 4)
-
-
 def markdown_table(items: Sequence[Mapping[str, Any]]) -> str:
     """生成四列表格：左两列是一列（中文左对齐、英文右对齐），右两列是同结构的另一列。"""
     lines = [_TABLE_HEAD, _TABLE_ALIGN]
@@ -69,27 +62,3 @@ def append_story_vocab_section(
     if not body:
         return section + "\n"
     return f"{body}\n\n{section}\n"
-
-
-def strip_story_vocab_section(text: str) -> str:
-    """移除故事末尾由 append_story_vocab_section 追加的词汇清单区块。
-
-    只有末尾确实是以“## 词汇清单（N 条）”开头、紧跟同款表头与对齐行的表格时才剥离，
-    避免手动编辑过的故事或正文里恰好出现同名标题时误删正文。
-    """
-    marker = "\n" + "## 词汇清单（"
-    index = text.rfind(marker)
-    if index == -1:
-        if not text.startswith("## 词汇清单（"):
-            return text
-        index = 0
-    tail = text[index:].strip()
-    lines = tail.splitlines()
-    if (len(lines) < 5
-            or not re.fullmatch(r"## 词汇清单（\d+ 条）", lines[0])
-            or lines[1] != ""
-            or lines[2] != _TABLE_HEAD
-            or lines[3] != _TABLE_ALIGN
-            or not all(_is_table_row(line) for line in lines[4:])):
-        return text
-    return text[:index].rstrip("\n")

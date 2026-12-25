@@ -45,7 +45,7 @@ class WordItem(TypedDict):
 
 修改字段时必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 里各提示词的 JSON 结构说明 → `tests/unit/core/test_schema.py` 等纯函数断言。
 
-故事产物除 `output/md` 下的 md 与 `output/pdf` 下的 PDF 外，还会把词汇清单附在故事末尾，并在 md 同目录同主名保存 `.vocab.json`（路径由 `infra.paths.vocab_json_path` 派生）：结构为 `{"items": [{"en": ..., "zh": ...}, ...]}`，按故事中加粗出现顺序逐条对应（同一英文出现多次就重复列出，各自带语境译文）。清单由 `flows.story` 在写故事后追问模型并严格校验（逐处对应、`en` 与加粗一致、`zh` 非空）；通过后用 `core.render.append_story_vocab_section` 在故事 md 末尾追加 `## 词汇清单（N 条）` 与四列表格（与写作表达整理共用 `core.render.markdown_table` 版式，逐处全列不去重、不使用加粗），`.vocab.json` 保持同样的逐处条目供程序读取。`flows.dictation` 生成默写版前先用 `core.render.strip_story_vocab_section` 移除故事末尾的词汇表，中文默写版仍优先复用 `.vocab.json` 的译文，缺失或对不上时回退逐段翻译。
+故事产物除 `output/md` 下的 md 与 `output/pdf` 下的 PDF 外，还会在 `data/stories` 下保存与故事 md 同主名的数据 json（路径由 `infra.paths.story_json_path` 派生）：结构为 `{"story": "纯故事原文", "items": [{"en": ..., "zh": ...}, ...]}`，清单按故事中加粗出现顺序逐条对应（同一英文出现多次就重复列出，各自带语境译文），与词条库 `data/json` 分开以免被 `core.store.load_library` 当成词条汇总。清单由 `flows.story` 在写故事后追问模型并严格校验（逐处对应、`en` 与加粗一致、`zh` 非空）；通过后把 `story` 原文与 `items` 写入数据 json，并用 `core.render.append_story_vocab_section` 在故事 md 末尾追加 `## 词汇清单（N 条）` 与四列表格（与写作表达整理共用 `core.render.markdown_table` 版式，逐处全列不去重、不使用加粗）。`flows.dictation` 的 `dictation` 与 `dictation_zh` 都直接从数据 json 读取 `story` 原文，不再从混有词汇表的 md 中剥离；中文默写版优先复用同一 json 的 `items` 译文，清单对不上时回退逐段翻译，数据 json 缺失时报错提示重新生成故事。
 
 ### 3.1 配置文件契约
 

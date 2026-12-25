@@ -1,13 +1,13 @@
 # Copyright (C) 2026 Mason 朱懿
-"""工作目录状态与目录布局：整个进程共用一个工作目录，images/data/output 都归到它下面，md 与 pdf 分置 output 子目录。"""
+"""工作目录状态与目录布局：整个进程共用一个工作目录，images/data/output 都归到它下面，md 与 pdf 分置 output 子目录，故事数据落在 data/stories。"""
 import logging
 import os
 
 __all__ = [
     "data_dir", "ensure_in_workspace", "images_dir", "is_in_workspace",
     "item_json_path", "json_dir", "log_dir", "md_dir", "output_dir", "pdf_dir",
-    "prepare_workspace", "set_workspace", "validate_workspace",
-    "vocab_json_path", "workspace_dir",
+    "prepare_workspace", "set_workspace", "story_json_dir", "story_json_path",
+    "validate_workspace", "workspace_dir",
 ]
 
 # 工作目录：main 启动时交互设置，images/data/output 都归到它下面
@@ -50,13 +50,18 @@ def images_dir() -> str:
 
 
 def data_dir() -> str:
-    """工作目录下的 data 目录，存放词条库。"""
+    """工作目录下的 data 目录，存放词条库、故事数据与运行日志。"""
     return os.path.join(workspace_dir(), "data")
 
 
 def json_dir() -> str:
     """词条库目录：data/json，每张图片对应一个同名词条文件。"""
     return os.path.join(data_dir(), "json")
+
+
+def story_json_dir() -> str:
+    """故事数据目录：data/stories，每篇故事对应一个同主名 json。"""
+    return os.path.join(data_dir(), "stories")
 
 
 def log_dir(root: str | None = None) -> str:
@@ -93,13 +98,20 @@ def pdf_dir() -> str:
     return os.path.join(output_dir(), "pdf")
 
 
-def vocab_json_path(md_path: str) -> str:
-    """故事 md 对应的词汇清单 json 路径：同目录同主名加 .vocab.json 后缀。"""
-    return os.path.splitext(md_path)[0] + ".vocab.json"
+def story_json_path(md_path: str, out_dir: str | None = None) -> str:
+    """故事 md 对应的数据 json 路径：data/stories/<md 同主名>.json。
+
+    与词条库目录分开，避免故事词汇清单被当成词条汇总进打分与选词。
+    :param md_path: 故事 md 路径，如 output/md/story_20261224_143700.md
+    :param out_dir: 故事数据目录，为空时取当前工作目录的 data/stories
+    """
+    directory = story_json_dir() if out_dir is None else out_dir
+    stem = os.path.splitext(os.path.basename(md_path))[0]
+    return os.path.join(directory, f"{stem}.json")
 
 
 def prepare_workspace(path: str) -> str:
-    """设置工作目录并创建 images、data、data/logs、output/md、output/pdf 子目录，返回绝对路径。
+    """设置工作目录并创建 images、data、data/json、data/stories、data/logs、output/md、output/pdf 子目录，返回绝对路径。
 
     这些子目录都不要求预先存在，启动时统一创建，避免写文件时缺目录；
     images 缺失时的图片来源复制在入口里完成（本层不负责交互与复制）。
@@ -107,11 +119,13 @@ def prepare_workspace(path: str) -> str:
     """
     workspace = set_workspace(path)
     os.makedirs(images_dir(), exist_ok=True)
-    os.makedirs(data_dir(), exist_ok=True)
+    os.makedirs(json_dir(), exist_ok=True)
+    os.makedirs(story_json_dir(), exist_ok=True)
     os.makedirs(log_dir(), exist_ok=True)
     os.makedirs(md_dir(), exist_ok=True)
     os.makedirs(pdf_dir(), exist_ok=True)
-    _LOGGER.info("工作目录已准备：%s（images/data/output/md/output/pdf/logs）", workspace)
+    _LOGGER.info("工作目录已准备：%s（images/data/json/data/stories/data/logs/output/md/output/pdf）",
+                 workspace)
     return workspace
 
 

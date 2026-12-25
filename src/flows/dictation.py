@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""默写版生成：把故事里的加粗短语挖成横线（英文版），或换成中文并补横线（中文版）。"""
+"""默写版生成：从故事 json 读取纯故事原文，把加粗短语挖成横线（英文版），或换成中文并补横线（中文版）。"""
 import asyncio
 import json
 import logging
@@ -9,11 +9,10 @@ import re
 import time
 from typing import Any
 
-from ..core.render import strip_story_vocab_section
-from ..core.schema import EN_KEY, ITEMS_KEY, ZH_KEY, loads_object
+from ..core.schema import EN_KEY, ITEMS_KEY, STORY_KEY, ZH_KEY, loads_object
 from ..infra.io import get_file_object
 from ..infra.log import task_context, ui_log
-from ..infra.paths import md_dir, vocab_json_path
+from ..infra.paths import md_dir, story_json_path
 from ..infra.pdf import md_to_pdf
 from ..llm.prompts import get_prompt
 
@@ -59,22 +58,36 @@ def add_blanks(text: str) -> str:
     return BOLD_PATTERN.sub(replace, text)
 
 
+def _load_story_json(md_path: str) -> dict[str, Any]:
+    """读取故事同主名的数据 json，返回含纯故事原文与词汇清单的对象。
+
+    缺失或格式无效时抛异常，不回退去解析末尾混有词汇表的 md，避免默写题泄露答案。
+    """
+    path = story_json_path(md_path)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"故事数据文件不存在，请重新生成故事：{path}")
+    with get_file_object(path, "r") as datafile:
+        data = loads_object(datafile.read())
+    story = data.get(STORY_KEY)
+    if not isinstance(story, str) or not story.strip():
+        raise ValueError(f"故事数据缺少有效的 {STORY_KEY} 原文：{path}")
+    if not isinstance(data.get(ITEMS_KEY), list):
+        raise ValueError(f"故事数据缺少 {ITEMS_KEY} 列表：{path}")
+    return data
+
+
 def dictation(md_path: str) -> str:
-    """给 md 里每个加粗英文后面加默写横线，落盘到 output/md，返回新 md 路径。
+    """给故事原文里每个加粗英文后面加默写横线，落盘到 output/md，返回新 md 路径。
 
-    故事末尾若附有词汇清单表格，会先移除再生成默写版。
-
-    :param md_path: 原始 md 路径，通常是 draft_story 生成的故事
+    :param md_path: 故事 md 路径，用于派生同名故事数据 json 与默写版文件名
     :return: 默写版 md 路径（原文件名加 _dictation 后缀，位于 output/md）
     """
     started = time.perf_counter()
     if not os.path.isfile(md_path):
         raise FileNotFoundError(f"文件不存在: {md_path}")
 
-    with get_file_object(md_path, "r") as datafile:
-        text = datafile.read()
-    # 默写题不保留故事末尾的词汇表，避免直接露出答案
-    text = strip_story_vocab_section(text)
+    # 直接读 json 里保存的纯故事原文，不解析混有词汇清单表格的 md
+    text = _load_story_json(md_path)[STORY_KEY]
 
     name, ext = os.path.splitext(os.path.basename(md_path))
     new_mdpath = os.path.join(md_dir(), f"{name}_dictation{ext}")
@@ -150,15 +163,10 @@ def _add_zh_blanks(text: str, translations: list[str]) -> str:
     return BOLD_PATTERN.sub(replace, text)
 
 
-def _load_vocab_zh(md_path: str,
+def _load_vocab_zh(items: Any,
                    occurrences: list[tuple[str, str]]) -> list[str] | None:
-    """读取故事同名的 .vocab.json，按加粗出现顺序返回中文译文；失效时返回 None 回退翻译。"""
-    vocab_path = vocab_json_path(md_path)
-    if not os.path.isfile(vocab_path):
-        return None
+    """按加粗出现顺序从故事 json 的 items 返回中文译文；失效时返回 None 回退翻译。"""
     try:
-        with get_file_object(vocab_path, "r") as datafile:
-            items = loads_object(datafile.read()).get(ITEMS_KEY)
         if not isinstance(items, list) or len(items) != len(occurrences):
             raise ValueError("词汇清单条数与正文加粗不一致")
         translations: list[str] = []
@@ -172,39 +180,36 @@ def _load_vocab_zh(md_path: str,
             if not zh:
                 raise ValueError(f"第 {index} 项缺少中文译文")
             translations.append(zh)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        _LOGGER.warning("词汇清单不可用，回退模型翻译：%s（%s）", vocab_path, exc)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        _LOGGER.warning("词汇清单不可用，回退模型翻译：%s", exc)
         return None
     return translations
 
 
 async def dictation_zh(md_path: str) -> tuple[str, str]:
-    """把 md 里每个加粗英文翻译成中文并补默写横线，落盘 output/md 与 output/pdf。
+    """把故事原文里每个加粗英文翻译成中文并补默写横线，落盘 output/md 与 output/pdf。
 
-    故事末尾若附有词汇清单表格，会先移除再生成默写版；优先复用故事同名的
-    .vocab.json 里逐处加粗的中文译文；清单缺失、损坏或与当前加粗序列对不上时，
-    整体回退到模型翻译。
+    从故事同名 json 读取纯故事原文与词汇清单，优先复用清单里逐处加粗的中文译文；
+    清单缺失、损坏或与原文加粗序列对不上时，整体回退到模型翻译。
 
-    :param md_path: 原始 md 路径，通常是 draft_story 生成的故事
+    :param md_path: 故事 md 路径，用于派生同名故事数据 json 与默写版文件名
     :return: (中文默写版 md 路径, pdf 路径)，文件名加 _dictation_zh 后缀
     """
     started = time.perf_counter()
     if not os.path.isfile(md_path):
         raise FileNotFoundError(f"文件不存在: {md_path}")
 
-    with get_file_object(md_path, "r") as datafile:
-        text = datafile.read()
-    # 先移除故事末尾的词汇表，再按正文加粗生成默写版，避免默写题附带答案
-    text = strip_story_vocab_section(text)
+    data = _load_story_json(md_path)
+    text = data[STORY_KEY]
     occurrences = _bold_entries(text)
     if not occurrences:
-        _LOGGER.warning("md 里没有加粗英文，无法生成默写版：%s", md_path)
-        raise ValueError(f"md 里没有加粗英文，无法生成默写版：{md_path}")
+        _LOGGER.warning("故事原文里没有加粗英文，无法生成默写版：%s", md_path)
+        raise ValueError(f"故事原文里没有加粗英文，无法生成默写版：{md_path}")
     unique_count = len(dict.fromkeys(occurrences))
-    vocab_zh = _load_vocab_zh(md_path, occurrences)
+    vocab_zh = _load_vocab_zh(data[ITEMS_KEY], occurrences)
     if vocab_zh is not None:
         ui_log("已复用故事词汇清单的 %d 条中文译文：%s", len(vocab_zh),
-               vocab_json_path(md_path))
+               story_json_path(md_path))
         translations = vocab_zh
     else:
         # 同一个英文在不同语境下可能是不同意思（run 可以指竞选、经营、刊登），

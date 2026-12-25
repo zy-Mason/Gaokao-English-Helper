@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""渲染：写故事输入文本、词汇清单表格与末尾区块的追加和剥离。"""
+"""渲染：写故事输入文本、词汇清单表格与故事末尾词汇表区块的追加。"""
 import pytest
 
 from src.core import render, schema
@@ -52,23 +52,3 @@ def test_append_story_vocab_section_adds_heading_and_all_rows():
 def test_append_story_vocab_section_keeps_text_when_no_items(items):
     story = "# story"
     assert render.append_story_vocab_section(story, items) == story
-
-
-def test_strip_story_vocab_section_restores_story_body():
-    story = "He will **run** for president.\n\nShe helped **run** a paper."
-    items = [{"en": "run", "zh": "竞选"}, {"en": "run", "zh": "经营"}]
-    text = render.append_story_vocab_section(story, items)
-
-    assert render.strip_story_vocab_section(text) == story
-    assert render.strip_story_vocab_section(story) == story
-
-
-@pytest.mark.parametrize("text", [
-    "## 词汇清单（1 条）\n\n普通正文",
-    "正文\n\n## 词汇清单（1 条）\n\n| 中文 | English | 中文 | English |\n"
-    "| :--- | ---: | :--- | ---: |\n| 不是表格行 |",
-    "正文\n\n## 其他标题\n\n| 中文 | English | 中文 | English |\n"
-    "| :--- | ---: | :--- | ---: |\n| 一 | a |  |  |",
-])
-def test_strip_story_vocab_section_leaves_non_vocab_text_alone(text):
-    assert render.strip_story_vocab_section(text) == text
