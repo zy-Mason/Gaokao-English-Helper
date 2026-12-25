@@ -94,7 +94,29 @@ macOS / Linux 下等价写法：把 `$env:DEEPSEEK_API_KEY = "sk-xxxx"` 换成 `
 
 测试分层、公开/私有测试约定、夹具、逐文件覆盖清单与常用命令见 [tests/README.md](../tests/README.md)；逐条门禁见 [tests/VERIFY.md](../tests/VERIFY.md)。离线测试不联网、不需要 Key；`tests/live` 默认不进入 `pytest` 收集，必须显式指定。任意分支 push 与每个 PR 由 GitHub Actions 自动运行 `python -m pytest --cov` 与 `python -m mypy`，只安装 `src/requirements-dev.txt`、不跑 `tests/live`；`main` 分支保护要求检查“离线测试与类型检查”通过（对管理员同样生效、不要求 PR、不限制推送），取舍见 [决策 0014](decision/0014-continuous-integration.md) 与 [决策 0015](decision/0015-main-branch-protection.md)。
 
-### 6.3 手动调试脚本（会真实调用模型）
+### 6.3 推送与分支保护
+
+`main` 要求 GitHub Actions 的检查“离线测试与类型检查”通过（对管理员同样生效，不要求 PR、不限制推送，禁止强推与删除；规则与取舍见 [tests/VERIFY.md · CI 自动执行](../tests/VERIFY.md#ci-自动执行) 与 [决策 0015](decision/0015-main-branch-protection.md)）。必需检查按提交 SHA 校验，推送前该提交必须已有成功结果，所以刚在本地新建的提交不能直接 `git push origin main`；日常流程是先推功能分支跑 CI，再把同一个提交快进到 `main`：
+
+```bash
+git switch -c fix-xxx
+git add .
+git commit -m "..."
+git push -u origin fix-xxx     # 触发 CI，等“离线测试与类型检查”通过
+
+git switch main
+git merge --ff-only fix-xxx
+git push origin main           # 推送的必须是 CI 已通过的同一提交
+
+git push origin --delete fix-xxx
+git branch -d fix-xxx
+```
+
+- 等待期间 `main` 被推进时 `--ff-only` 会失败：把功能分支 rebase 到最新 `main`，重新推送并等 CI，再快进 `main`。
+- 也可以推功能分支后开 PR，CI 通过即可合并（不要求审核）。
+- 推送凭据只通过环境变量或临时 `GIT_ASKPASS` 传入，不写入仓库配置或脚本。
+
+### 6.4 手动调试脚本（会真实调用模型）
 
 `src/dev/` 下的脚本用真实 Key 调模型、只看输出不做断言，用来人工验证 OCR / 拆词等链路；运行方式、脚本清单与约定见 [src/dev/README.md](../src/dev/README.md)。它们不参与默认测试，需要显式运行的在线用例是 `pytest tests/live`。
 

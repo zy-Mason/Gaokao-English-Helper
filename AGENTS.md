@@ -46,7 +46,7 @@ pytest tests/live                        # 在线测试，需真实 API Key，�
 
 ## 提交前
 
-按 [docs/CONVENTIONS.md](docs/CONVENTIONS.md) 的 C5 逐条自检；至少确认 `pytest` 全绿、`python -m mypy` 零报错，改了接口/文档/测试清单的同步已完成。推送后 GitHub Actions 会在任意分支与 PR 上运行 `pytest --cov` 与 `python -m mypy`（见 [tests/VERIFY.md](tests/VERIFY.md#ci-自动执行)），`main` 分支保护要求检查“离线测试与类型检查”通过才能推送或合并，对管理员同样生效。
+按 [docs/CONVENTIONS.md](docs/CONVENTIONS.md) 的 C5 逐条自检；至少确认 `pytest` 全绿、`python -m mypy` 零报错，改了接口/文档/测试清单的同步已完成。推送后 GitHub Actions 会在任意分支与 PR 上运行 `pytest --cov` 与 `python -m mypy`（见 [tests/VERIFY.md](tests/VERIFY.md#ci-自动执行)），`main` 分支保护要求检查“离线测试与类型检查”通过才能推送或合并，对管理员同样生效；日常推送步骤见 [开发者手册 · 推送与分支保护](docs/DEVELOPER.md#63-推送与分支保护)。
 
 ## 修改本文件
 

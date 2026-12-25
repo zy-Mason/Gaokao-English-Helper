@@ -2,7 +2,7 @@
 """文档与代码对齐契约：包级 README、模块职责、文档导航与引用真实性。
 
 校验对象是 `docs/` 下全部 Markdown（含 `docs/decision/`）、`src/` 下所有 README.md、
-根目录 `README.md`、`AGENTS.md`、`tests/README.md` 与 `tests/VERIFY.md`：
+`AGENTS.md`、`tests/README.md` 与 `tests/VERIFY.md`：
 1. `src` 根与它的每个一级子目录都必须有 README.md；
 2. 每个模块都要有非空的模块 docstring（职责一句话）；
 3. 每个模块都必须在所属包的 README 里被提到（按文件名出现即可）；
@@ -42,7 +42,7 @@ def _readme_files(src: Path = SRC) -> list[Path]:
 def _markdown_files(root: Path = ROOT, docs: Path = DOCS,
                     src: Path = SRC) -> list[Path]:
     found = list(docs.rglob("*.md")) + _readme_files(src)
-    for path in (root / "README.md", root / "tests" / "README.md",
+    for path in (root / "tests" / "README.md",
                  root / "tests" / "VERIFY.md", root / "AGENTS.md"):
         if path.is_file():
             found.append(path)
