@@ -25,9 +25,9 @@ from .core.store import clear_scores, clear_tags
 from .flows.dictation import dictation, dictation_zh
 from .flows.ocr import recognize_images
 from .flows.rank import rank_library
-from .flows.story import STORY_CONCURRENCY, story_to_pdf
+from .flows.story import STORY_CONCURRENCY, make_stories, story_to_pdf
 from .flows.writing_picker import writing_to_pdf
-from .infra.cli import ask_positive_int, ask_story_count, ask_word_num, normalize_digits
+from .infra.cli import ask_positive_int, ask_story_count, ask_yes_no, normalize_digits
 from .infra.config import (ConfigError, Settings, check_workspace_config,
                            create_template, guide_text)
 from .infra.io import copy_images, find_images, find_latest_md
@@ -47,21 +47,20 @@ MENU: str = """请选择要执行的流程：
   4. 整理写作表达（按页打标签并落盘，按标签生成两列对照 md 并转 PDF）
   5. 清除全部图片 json 中的标签（重新打标签前使用）
 【写故事】
-  6. 写故事并转 PDF（可并发生成 n 个）
-  7. 按分数概率写故事并转 PDF（前 x 个中抽 y 个，可并发生成 n 个）
-  8. 走完整流程（识别 → 打分 → n 个故事 → PDF）
+  6. 按分数概率写故事并转 PDF（前 x 个中抽 y 个，可并发生成 n 个；x=y 即取分数最高的 y 个）
+  7. 走完整流程（识别 → 打分并整理写作表达 → 并发按分数概率抽词写故事 → 合并全部 md 并转 PDF）
 【默写与 PDF】
-  9. 生成默写版 md（加横线）并转 PDF
-  10. 生成中文默写版（译文+横线）并转 PDF
-  11. 把 output/md 下所有 md 转成 PDF（已有 PDF 的跳过）
-  12. 合并 output/md 下所有 md 为一个文件并转 PDF
+  8. 生成默写版 md（加横线）并转 PDF
+  9. 生成中文默写版（译文+横线）并转 PDF
+  10. 把 output/md 下所有 md 转成 PDF（已有 PDF 的跳过）
+  11. 合并 output/md 下所有 md 为一个文件并转 PDF
 【配置】
-  13. 生成配置文件模板（工作目录下 geh_settings.json）
+  12. 生成配置文件模板（工作目录下 geh_settings.json）
 
   0. 退出"""
 
 # 菜单可选编号，必须与 MENU 保持一致；输入会先归一化，全角的 ９ 也算 9
-CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"}
+CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,16 +92,41 @@ def ask_md_path() -> str | None:
     return default
 
 
-async def run_full_pipeline() -> None:
-    """完整流程：识别图片 → 打分 → 询问词条数与篇数 → 生成故事并转 PDF。
+def _ask_story_params() -> tuple[int, int, int]:
+    """交互读取抽词写故事的全部参数：候选词数 x、抽取词数 y、故事篇数 n。"""
+    pool_num = ask_positive_int(
+        "请输入候选词条数量 x（从分数最高的前 x 个里抽，x=y 即取分数最高的 y 个）：")
+    word_num = ask_positive_int("请输入要抽取的单词数量 y：")
+    count = ask_story_count(STORY_CONCURRENCY)
+    return pool_num, word_num, count
 
-    识别没有产出时提前结束，避免拿空词条库去写故事；
-    写故事与转 PDF 复用 flows.story 的单一入口，不再另写一份。
+
+async def _merge_md_to_pdf() -> None:
+    """把 output/md 下全部 md 合并成一份并转 PDF；合并与转换是同步阻塞调用，放进线程。"""
+    with task_context("合并转 PDF"):
+        result = await asyncio.to_thread(md_dir_to_single_pdf)
+    if result is None:
+        ui_log("%s 下没有可合并的 md 文件", md_dir())
+
+
+async def run_full_pipeline() -> None:
+    """完整流程：识别 → 打分并整理写作表达 → 并发按分数概率抽词写故事 → 合并全部 md 转 PDF。
+
+    参数（x、y、n 与是否逐篇转 PDF）在开始时一次性问完，执行中途不再打断用户；
+    识别没有产出时提前结束，避免拿空词条库去写故事。
     """
+    pool_num, word_num, count = _ask_story_params()
+    per_story_pdf = ask_yes_no(
+        "是否为每篇故事单独转 PDF（最后仍会合并全部 md 再转一份 PDF）？")
     if not await recognize_images():
         return
     await rank_library()
-    await story_to_pdf(ask_word_num(), count=ask_story_count(STORY_CONCURRENCY))
+    await writing_to_pdf()
+    if per_story_pdf:
+        await story_to_pdf(word_num, pool_num, count=count)
+    else:
+        await make_stories(word_num, pool_num, count=count)
+    await _merge_md_to_pdf()
 
 
 def _apply_settings(settings: Settings) -> None:
@@ -139,26 +163,23 @@ async def run_choice(choice: str) -> None:
     elif choice == "5":
         clear_tags(json_dir())
     elif choice == "6":
-        await story_to_pdf(ask_word_num(), count=ask_story_count(STORY_CONCURRENCY))
+        pool_num, word_num, count = _ask_story_params()
+        await story_to_pdf(word_num, pool_num, count=count)
     elif choice == "7":
-        pool_num = ask_positive_int("请输入候选词条数量 x（从分数最高的前 x 个里抽）：")
-        word_num = ask_positive_int("请输入要抽取的单词数量 y：")
-        await story_to_pdf(word_num, pool_num, count=ask_story_count(STORY_CONCURRENCY))
-    elif choice == "8":
         await run_full_pipeline()
-    elif choice == "9":
+    elif choice == "8":
         mdpath = ask_md_path()
         if mdpath:
             new_mdpath = dictation(mdpath)
             # md_to_pdf 是同步阻塞调用，放进线程避免卡住事件循环
             with task_context("PDF 1/1"):
                 await asyncio.to_thread(md_to_pdf, new_mdpath)
-    elif choice == "10":
+    elif choice == "9":
         mdpath = ask_md_path()
         if mdpath:
             # 翻译和转 PDF 都在 dictation_zh 里完成，过程中会记录保存路径
             await dictation_zh(mdpath)
-    elif choice == "11":
+    elif choice == "10":
         # 批量转换是同步阻塞调用，放进线程避免卡住事件循环
         with task_context("批量转 PDF"):
             converted, skipped = await asyncio.to_thread(md_dir_to_pdf)
@@ -166,13 +187,9 @@ async def run_choice(choice: str) -> None:
             ui_log("PDF 已存在，跳过：%s", pdfpath)
         if not converted and not skipped:
             ui_log("%s 下没有 md 文件", md_dir())
+    elif choice == "11":
+        await _merge_md_to_pdf()
     elif choice == "12":
-        # 合并与转换都是同步阻塞调用，放进线程避免卡住事件循环
-        with task_context("合并转 PDF"):
-            result = await asyncio.to_thread(md_dir_to_single_pdf)
-        if result is None:
-            ui_log("%s 下没有可合并的 md 文件", md_dir())
-    elif choice == "13":
         create_config_template()
 
 

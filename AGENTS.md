@@ -4,7 +4,7 @@
 
 ## 项目
 
-高考英语单词助手（Gaokao-English-Helper）：把词汇书照片 OCR 成词条 → 打分 → 让模型写故事 → 生成默写版与写作整理 → 输出 Markdown / PDF。Python 3.11，命令行（`src/main_cli.py`）与 NiceGUI 网页（`src/main_web.py`）共用同一套 `flows` 业务代码。
+高考英语单词助手（Gaokao-English-Helper）：把词汇书照片 OCR 成词条 → 打分 → 让模型写故事 → 生成默写版与写作整理 → 输出 Markdown / PDF。Python 3.11，**CLI 优先**：命令行（`src/main_cli.py`）是主入口，NiceGUI 网页（`src/main_web.py`）为辅，两者共用同一套 `flows` 业务代码。
 
 ## 阅读顺序
 
