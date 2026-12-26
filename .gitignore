@@ -21,3 +21,7 @@ venv/
 Thumbs.db
 /images/
 /.copy_images_*/
+*.jpg
+*.png
+*.jpeg
+*.gif
