@@ -35,7 +35,7 @@
 
 - **实现**：`tests/integration/contracts/test_verify_docs.py`
 - **检查**：`src` 根与每个一级子目录有 README；每个模块有非空 docstring；`docs/` 顶层文档登记在 `docs/README.md`、`docs/decision/` 文档登记在 `docs/decision/README.md`；文档里的相对链接、锚点与反引号引用的路径/模块/公开名称真实存在（检查范围含 `AGENTS.md`、`tests/VERIFY.md`、`tests/README.md` 与 `docs/decision/*.md`）。
-- **守护**：C3.1、C3.2、C3.3–C3.5。
+- **守护**：C3.1、C3.2、C3.3–C3.5（自动）；C3.6、C3.7、C3.8（人工评审，按 [W1](../docs/CONVENTIONS.md#w1-提交前自检) 自检；门禁只检查结构性对齐，不判定文档是否列流水账）。
 - **运行**：`pytest tests/integration/contracts/test_verify_docs.py`
 
 ## verify-test-hygiene

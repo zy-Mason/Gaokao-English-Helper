@@ -10,7 +10,7 @@
 | ----------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [C1](#c1-依赖规范)    | 依赖规范：单向依赖，公开接口与下划线私有     | [verify-layers](../tests/VERIFY.md#verify-layers) + [verify-public-api](../tests/VERIFY.md#verify-public-api)                                                                 |
 | [C2](#c2-测试规范)    | 测试规范：测试分层，覆盖率与类型守住基线     | [verify-test-hygiene](../tests/VERIFY.md#verify-test-hygiene) + [收集阶段校验](../tests/VERIFY.md#收集阶段校验) + [覆盖率门禁](../tests/VERIFY.md#覆盖率门禁) + [类型检查门禁](../tests/VERIFY.md#类型检查门禁) |
-| [C3](#c3-文档规范)    | 文档规范：文档与代码对齐，每包一份 README | [verify-docs](../tests/VERIFY.md#verify-docs)                                                                                                                                 |
+| [C3](#c3-文档规范)    | 文档规范：文档与代码对齐，每包一份 README | [verify-docs](../tests/VERIFY.md#verify-docs) + 人工评审                                                                                                                                 |
 | [C4](#c4-编码规范)    | 编码规范：禁止无说明地吞异常           | 人工评审                                                                                                                                                                          |
 | [W1](#w1-提交前自检)   | 提交前自检：改动一次到位             | 人工评审                                                                                                                                                                          |
 | [W2](#w2-规范自身的修改) | 规范自身有变更流程                | 人工评审                                                                                                                                                                          |
@@ -80,8 +80,9 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 - **C3.5** `docs/` 顶层文档登记在 [docs/README.md](README.md)，决策文档登记在 [docs/decision/README.md](decision/README.md)；文档间相对链接与锚点必须能打开，`docs/README.md` 只链接决策目录入口。
 - **C3.6** 代码与文档同一提交对齐（人工评审，按 W1 自检）：改公开名同步 `__all__` 与 docstring；新增/删除模块同步所属包 README 的模块清单；改分层同步开发者手册与本规范 C1；改数据契约同步开发者手册与提示词说明。包 README 不要求逐函数同步；对应 docstring 或契约说明没改，视为改动未完成。
 - **C3.7** 文档只写当前状态，不写过期进度；设计取舍写进[决策记录](decision/README.md)，写入门槛见该文件。
+- **C3.8** 文档不列流水账：不按模块、功能或变更逐条罗列实现明细，也不复述接口签名与行为细则；模块 docstring 一句话职责，接口细节与功能说明以各模块内的函数/类 docstring、`__all__` 与注释为准。违反长什么样：README、开发者手册或规范里堆出逐功能清单、逐模块实现摘要、变更流水账，或把参数、返回值、分支逻辑抄成第二份说明。怎么判定：人工评审（按 W1 自检；`verify-docs` 只守结构与引用真实性）。怎么改：删掉复述段落，把细节补到对应模块的 docstring、`__all__` 与注释，文档只保留定位、边界与链接。取舍见[决策 0016](decision/0016-docs-no-inventory.md)。
 
-**怎么判**：`pytest tests/integration/contracts/test_verify_docs.py`，报错会给出文件、行号与具体失效引用。
+**怎么判**：`pytest tests/integration/contracts/test_verify_docs.py`，报错会给出文件、行号与具体失效引用；C3.6–C3.8 由 W1 人工评审守护。
 
 ## C4 编码规范
 
@@ -99,7 +100,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 
 1. 三条命令全部通过，没有为覆盖率写空壳用例。
 2. 新增/改名的公开名已进 `__all__`；没有反向依赖或未登记的横向依赖。
-3. 改到的模块 docstring 已同步；新增/删除模块或包定位、边界变化时同步包 README；架构/数据契约/参数改动同步 `docs/DEVELOPER.md`；长期取舍按决策门槛写进 `docs/decision/`。
+3. 改到的模块 docstring 已同步；新增/删除模块或包定位、边界变化时同步包 README；架构/数据契约/参数改动同步 `docs/DEVELOPER.md`；长期取舍按决策门槛写进 `docs/decision/`；文档不列流水账，接口细节以模块 docstring、`__all__` 与注释为准（C3.8）。
 4. 新增文档已登记 `docs/README.md`，决策文档已登记 `docs/decision/README.md`，门禁变动已同步 `tests/VERIFY.md`。
 5. 改数据字段或提示词时，按[开发者手册 · 数据契约](DEVELOPER.md#3-数据契约)列出的四处同步。
 6. 文件首行是 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文；新增/改动的 `except` 块没有无说明的 `pass`/`...`（见 C4）。

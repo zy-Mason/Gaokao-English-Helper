@@ -39,3 +39,4 @@
 | [0013](0013-story-vocab-table.md) | 故事词汇清单以表格附在故事末尾 | 已采纳 |
 | [0014](0014-continuous-integration.md) | 接入 GitHub Actions 持续集成 | 已采纳 |
 | [0015](0015-main-branch-protection.md) | main 分支保护要求 CI 通过 | 已采纳 |
+| [0016](0016-docs-no-inventory.md) | 文档不列流水账，接口细节以代码内文档为准 | 已采纳 |
