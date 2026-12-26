@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""CLI 菜单：合并后的抽词写故事与完整流程的参数交互和执行顺序。"""
+"""CLI 菜单与入口配置应用：合并后的抽词写故事、完整流程参数交互与执行顺序。"""
 import asyncio
 import re
 
@@ -84,6 +84,24 @@ def test_choice_6_x_equals_y_uses_top_items(monkeypatch) -> None:
     asyncio.run(main_cli.run_choice("6"))
 
     assert events == ["input", "input", "input", ("story_to_pdf", 20, 20, 1)]
+
+
+@pytest.mark.parametrize("entry", ["main_cli", "main_web"])
+def test_apply_settings_passes_story_names_to_prompts(monkeypatch, entry) -> None:
+    """CLI 与 Web 入口都把 settings.story_names 应用到故事人名候选池。"""
+    from src import main_web
+    from src.infra.config import Settings
+    from src.llm import prompts
+
+    module = main_cli if entry == "main_cli" else main_web
+    monkeypatch.setattr(module, "configure_client", lambda *args: None)
+    monkeypatch.setattr(module, "configure_prompts", lambda *args: None)
+    settings = Settings(None, "sk-test", "https://example.com/", "model",
+                        story_names=("Alice", "Bob"))
+
+    module._apply_settings(settings)
+
+    assert prompts.get_story_names() == ("Alice", "Bob")
 
 
 def test_full_pipeline_collects_all_params_before_running(monkeypatch) -> None:

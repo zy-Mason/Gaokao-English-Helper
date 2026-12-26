@@ -37,7 +37,7 @@ from .infra.paths import (ensure_in_workspace, json_dir, md_dir, output_dir,
                           workspace_dir)
 from .infra.pdf import md_dir_to_pdf, md_dir_to_single_pdf, md_to_pdf
 from .llm.client import configure as configure_client
-from .llm.prompts import configure_prompts
+from .llm.prompts import configure_prompts, configure_story_names
 
 MENU: str = """请选择要执行的流程：
 【词条库】
@@ -130,9 +130,10 @@ async def run_full_pipeline() -> None:
 
 
 def _apply_settings(settings: Settings) -> None:
-    """把校验通过的配置应用到模型客户端与提示词。"""
+    """把校验通过的配置应用到模型客户端、提示词与故事人名候选池。"""
     configure_client(settings.api_key, settings.base_url, settings.model)
     configure_prompts(settings.prompts)
+    configure_story_names(settings.story_names)
 
 
 def create_config_template() -> None:

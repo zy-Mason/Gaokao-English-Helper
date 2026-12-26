@@ -15,6 +15,7 @@ RAW_SAMPLE = {
     "base_url": "https://example.com/api",
     "model": "",
     "prompts": {"story_maker": "自定义故事", "ranker": "", "jsoner": "   "},
+    "story_names": ["  Alice ", "Bob", "Alice"],
 }
 
 
@@ -43,6 +44,7 @@ def test_template_fields_match_contract(tmp_path):
     assert data["api_key"] == ""
     assert sorted(data["prompts"]) == sorted(config.PROMPT_KEYS)
     assert all(value == "" for value in data["prompts"].values())
+    assert data["story_names"] == []
 
 
 def test_create_template_refuses_overwrite(tmp_path):
@@ -63,6 +65,12 @@ def test_resolve_settings_fallbacks_and_prompt_override(tmp_path, monkeypatch):
     assert settings.base_url == "https://example.com/api/"
     assert settings.model == config.DEFAULT_MODEL
     assert settings.prompts == {"story_maker": "自定义故事"}
+    assert settings.story_names == ("Alice", "Bob")
+
+
+def test_resolve_settings_empty_story_names_falls_back_to_builtin():
+    settings = config.resolve_settings("cfg.json", {"story_names": []})
+    assert settings.story_names == ()
 
 
 def test_file_api_key_beats_env(tmp_path, monkeypatch):
@@ -120,6 +128,9 @@ def test_load_config_reports_missing_file(tmp_path):
     ('{"prompts": []}', "字段 prompts 必须是对象"),
     ('{"prompts": {"unknown": ""}}', "prompts 存在未知字段"),
     ('{"prompts": {"ocrer": 1}}', "prompts.ocrer 必须是字符串"),
+    ('{"story_names": "Lucy"}', "字段 story_names 必须是非空字符串数组"),
+    ('{"story_names": ["Lucy", "  "]}', "字段 story_names 必须是非空字符串数组"),
+    ('{"story_names": [1]}', "字段 story_names 必须是非空字符串数组"),
 ])
 def test_load_config_rejects_malformed_content(tmp_path, content, fragment):
     path = tmp_path / "bad.json"

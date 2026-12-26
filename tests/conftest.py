@@ -120,11 +120,12 @@ def workspace(tmp_path: Path) -> Iterator[str]:
 
 @pytest.fixture(autouse=True)
 def _restore_prompts() -> Iterator[None]:
-    """每个用例结束后把提示词恢复为内置文本，避免覆盖残留串联到下一个用例。"""
+    """每个用例结束后把提示词与故事人名候选池恢复为内置值，避免覆盖残留串联。"""
     yield
-    from src.llm.prompts import configure_prompts
+    from src.llm.prompts import configure_prompts, configure_story_names
 
     configure_prompts({})
+    configure_story_names(())
 
 
 @pytest.fixture(autouse=True)

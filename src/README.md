@@ -29,5 +29,5 @@ python -m src.dev.ai        # 手动调试脚本
 
 ## 包根约定
 
-- **入口两段式检查**：`main_cli.py` / `main_web.py` 只在作为 `__main__` 运行时、且在任何会导入第三方依赖的业务 import 之前调用 `infra.preflight.run_dependency_check("cli" | "web")`，只检查第三方依赖（依赖缺失时也能给出可读提示）；被测试导入时不触发。Key 与配置依赖工作目录，在选定工作目录后由 `infra.config.check_workspace_config` 完成，通过后入口调用 `llm.client.configure` 与 `llm.prompts.configure_prompts` 应用生效配置。
+- **入口两段式检查**：`main_cli.py` / `main_web.py` 只在作为 `__main__` 运行时、且在任何会导入第三方依赖的业务 import 之前调用 `infra.preflight.run_dependency_check("cli" | "web")`，只检查第三方依赖（依赖缺失时也能给出可读提示）；被测试导入时不触发。Key 与配置依赖工作目录，在选定工作目录后由 `infra.config.check_workspace_config` 完成，通过后入口调用 `llm.client.configure`、`llm.prompts.configure_prompts` 与 `llm.prompts.configure_story_names` 应用生效配置。
 - **相对导入与 `__all__`**：硬约束与判定方式见 [项目规范 C1.4](../docs/CONVENTIONS.md#c1-依赖规范) 与 [C1.5–C1.8](../docs/CONVENTIONS.md#c1-依赖规范)。

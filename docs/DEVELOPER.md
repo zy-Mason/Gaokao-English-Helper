@@ -49,7 +49,7 @@ class WordItem(TypedDict):
 
 ### 3.1 配置文件契约
 
-`geh_settings.json` 允许的字段只有 `api_key`、`base_url`、`model`、`prompts`，不写 `version`。`prompts` 只允许 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 六个键；任意层级的未知字段、类型错误都会在读取时抛 `ConfigError`。空字符串语义：`api_key` 空串时读取 `DEEPSEEK_API_KEY`；`base_url`、`model` 空串使用内置值；`prompts` 某键为空串或纯空白时不覆盖该项，非空值按原文使用。模板由 `infra.config.build_template()` 统一生成，字段顺序固定为 `api_key`、`base_url`、`model`、`prompts`。
+`geh_settings.json` 允许的字段只有 `api_key`、`base_url`、`model`、`prompts`、`story_names`，不写 `version`。`prompts` 只允许 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 六个键；`story_names` 是非空字符串数组，完全替换故事人名候选池；任意层级的未知字段、类型错误都会在读取时抛 `ConfigError`。空字符串语义：`api_key` 空串时读取 `DEEPSEEK_API_KEY`；`base_url`、`model` 空串使用内置值；`prompts` 某键为空串或纯空白时不覆盖该项，非空值按原文使用；`story_names` 为空数组时回退内置候选池。模板由 `infra.config.build_template()` 统一生成，字段顺序固定为 `api_key`、`base_url`、`model`、`prompts`、`story_names`。
 
 ## 4. 设计决策
 
@@ -143,7 +143,7 @@ git branch -d fix-xxx
 
 **调整故事人名名单**
 
-改 `src/llm/prompts.py` 里的 `STORY_NAMES` 候选池即可；抽样、注入 user 消息与占位符兼容见 [prompts.py](../src/llm/prompts.py) 的 `build_story_messages`，取舍见 [决策 0011](decision/0011-stable-story-system-prompt.md)。
+用户可在 `geh_settings.json` 的 `story_names` 完全替换候选池（入口调用 `configure_story_names` 应用，空数组回退内置 `STORY_NAMES`）；抽样、注入 user 消息与占位符兼容见 [prompts.py](../src/llm/prompts.py) 的 `build_story_messages`，取舍见 [决策 0011](decision/0011-stable-story-system-prompt.md) 与 [决策 0017](decision/0017-story-names-override.md)。
 
 **新增工作目录子目录**
 

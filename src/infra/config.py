@@ -2,8 +2,9 @@
 """配置文件（geh_settings.json）的查找、校验、模板生成与 API Key 有效性检查。
 
 从工作目录开始逐级向上查找，命中第一个文件即停止；字段固定为 api_key、base_url、
-model、prompts。空字符串语义：api_key 回退到环境变量 DEEPSEEK_API_KEY，base_url /
-model / prompts 使用内置值；prompts 按 key 独立覆盖。本模块只依赖标准库，不 import
+model、prompts、story_names，不写 version。空字符串语义：api_key 回退到环境变量
+DEEPSEEK_API_KEY，base_url / model / prompts 使用内置值；prompts 按 key 独立覆盖，
+story_names 为空数组时回退内置人名候选池。本模块只依赖标准库，不 import
 任何内部模块，入口在设置工作目录后调用并负责把结果应用到 llm 层。
 """
 import json
@@ -34,7 +35,7 @@ DEFAULT_MODEL = "deepseek-flash"
 PROMPT_KEYS: tuple[str, ...] = (
     "ocrer", "jsoner", "ranker", "translator", "story_maker","writing_picker")
 TOP_LEVEL_KEYS: frozenset[str] = frozenset(
-    {"api_key", "base_url", "model", "prompts"})
+    {"api_key", "base_url", "model", "prompts", "story_names"})
 API_KEY_TIMEOUT = 10.0
 
 
@@ -44,12 +45,16 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True)
 class Settings:
-    """解析后的生效配置；path 为实际命中的配置文件路径，未命中时为 None。"""
+    """解析后的生效配置；path 为实际命中的配置文件路径，未命中时为 None。
+
+    story_names 为故事人名候选池的完全替换列表；空元组表示回退内置候选池。
+    """
     path: str | None
     api_key: str
     base_url: str
     model: str
     prompts: dict[str, str] = field(default_factory=dict)
+    story_names: tuple[str, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
@@ -118,6 +123,12 @@ def load_config(path: str) -> dict[str, Any]:
         for key, value in prompts.items():
             if not isinstance(value, str):
                 raise ConfigError(f"{path}：prompts.{key} 必须是字符串")
+    if "story_names" in data:
+        names = data["story_names"]
+        if not isinstance(names, list) or not all(
+                isinstance(name, str) and name.strip() for name in names):
+            raise ConfigError(
+                f"{path}：字段 story_names 必须是非空字符串数组")
     return data
 
 
@@ -161,17 +172,26 @@ def resolve_settings(path: str | None, raw: dict[str, Any]) -> Settings:
             raise ConfigError(f"{label}：字段 model 不能包含空白字符")
     raw_prompts = raw.get("prompts", {})
     overrides = {key: value for key, value in raw_prompts.items() if value.strip()}
+    seen: set[str] = set()
+    story_names: list[str] = []
+    for name in raw.get("story_names") or []:
+        cleaned = name.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            story_names.append(cleaned)
     return Settings(path=path, api_key=api_key, base_url=base_url,
-                    model=model, prompts=overrides)
+                    model=model, prompts=overrides,
+                    story_names=tuple(story_names))
 
 
 def build_template() -> dict[str, Any]:
-    """返回配置文件模板：base_url 与 model 填内置值，其余字段为空字符串。"""
+    """返回配置文件模板：base_url 与 model 填内置值，其余字段为空字符串或空数组。"""
     return {
         "api_key": "",
         "base_url": DEFAULT_BASE_URL,
         "model": DEFAULT_MODEL,
         "prompts": {key: "" for key in PROMPT_KEYS},
+        "story_names": [],
     }
 
 

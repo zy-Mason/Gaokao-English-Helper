@@ -17,8 +17,8 @@ from ..infra.log import task_context, ui_log
 from ..infra.paths import md_dir, story_json_path
 from ..infra.pdf import md_to_pdf
 from ..llm.client import ask_ai_notool
-from ..llm.prompts import (STORY_NAME_SAMPLE, STORY_NAMES, STORY_VOCAB_PROMPT,
-                           build_story_messages)
+from ..llm.prompts import (STORY_NAME_SAMPLE, STORY_VOCAB_PROMPT,
+                           build_story_messages, get_story_names)
 
 from .dictation import BOLD_PATTERN, MAX_ATTEMPTS
 from .json_retry import ask_json_with_retry
@@ -98,7 +98,8 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
     # 渲染成扁平文本，交给模型写故事
     text = render({ITEMS_KEY: top_items})
     # 每次只随机抽 STORY_NAME_SAMPLE 个人名喂给模型，不把整份名单塞进去
-    names = random.sample(STORY_NAMES, STORY_NAME_SAMPLE)
+    pool = get_story_names()
+    names = random.sample(pool, min(STORY_NAME_SAMPLE, len(pool)))
     _LOGGER.debug("本次故事随机人名：%s", "、".join(names))
     messages = build_story_messages(names, text)
     ui_log("正在让模型写故事……")

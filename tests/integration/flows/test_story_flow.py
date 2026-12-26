@@ -13,7 +13,8 @@ from src.core import schema, store
 from src.flows import json_retry, story
 from src.infra import paths
 from src.llm.prompts import (STORY_NAME_SAMPLE, STORY_NAMES,
-                             STORY_NAMES_PLACEHOLDER, STORY_VOCAB_PROMPT)
+                             STORY_NAMES_PLACEHOLDER, STORY_VOCAB_PROMPT,
+                             configure_story_names)
 
 pytestmark = pytest.mark.integration
 
@@ -89,6 +90,34 @@ def test_draft_story_picks_six_names_from_pool(workspace, monkeypatch):
         if name not in chosen:
             assert name not in user
         assert not re.search(rf"\b{re.escape(name)}\b", system)
+
+
+def test_draft_story_uses_configured_story_names(workspace, monkeypatch):
+    """settings 覆盖人名候选池后，抽样范围与 user 消息都只使用覆盖名单。"""
+    configure_story_names(["Alice", "Bob"])
+    captured: list[dict[str, str]] = []
+    sample_calls: list[tuple[tuple[str, ...], int]] = []
+
+    def fake_sample(population, k):
+        sample_calls.append((tuple(population), k))
+        return list(population[:k])
+
+    class _Answer:
+        content = "# story"
+
+    async def fake_ask(messages, reasoning_effort="high"):
+        captured.extend(messages)
+        return _Answer()
+
+    monkeypatch.setattr(story.random, "sample", fake_sample)
+    monkeypatch.setattr(story, "ask_ai_notool", fake_ask)
+
+    asyncio.run(story.draft_story([schema.new_item("high", "高")]))
+
+    assert sample_calls == [(("Alice", "Bob"), 2)]
+    assert "Alice, Bob" in captured[1]["content"]
+    for name in STORY_NAMES:
+        assert name not in captured[1]["content"]
 
 
 def _fake_turns(monkeypatch, story_text: str, vocab_replies: list[str]):

@@ -46,7 +46,7 @@ from .infra.paths import (ensure_in_workspace, json_dir, md_dir,
                           validate_workspace, workspace_dir)
 from .infra.pdf import md_dir_to_single_pdf, md_to_pdf
 from .llm.client import configure as configure_client
-from .llm.prompts import configure_prompts
+from .llm.prompts import configure_prompts, configure_story_names
 
 __all__ = ["LOG_MAX_LINES", "WebUI", "index"]
 
@@ -122,9 +122,10 @@ def _positive_int(field: ui.number, label: str) -> int | None:
 
 
 def _apply_settings(settings: Settings) -> None:
-    """把校验通过的配置应用到模型客户端与提示词。"""
+    """把校验通过的配置应用到模型客户端、提示词与故事人名候选池。"""
     configure_client(settings.api_key, settings.base_url, settings.model)
     configure_prompts(settings.prompts)
+    configure_story_names(settings.story_names)
 
 
 class WebUI:

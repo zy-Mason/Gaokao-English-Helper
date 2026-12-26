@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Mason 朱懿
-"""提示词注册表：六个可配置内置提示词、写故事后的固定词汇清单提示词，以及按 key 独立覆盖的配置入口。"""
+"""提示词注册表：六个可配置内置提示词、写故事后的固定词汇清单提示词、故事人名候选池，
+以及按名称独立覆盖的配置入口。"""
 # 提示词文本中的 JSON 格式契约（items/en/zh/score/tag）以 core/schema.py 为唯一定义点，
 # 修改数据结构时请人工同步这里的提示词说明。
 
@@ -8,7 +9,8 @@ from typing import Any
 
 __all__ = [
     "PROMPT_DEFAULTS", "STORY_NAMES", "STORY_NAME_SAMPLE", "STORY_NAMES_PLACEHOLDER",
-    "STORY_VOCAB_PROMPT", "build_story_messages", "configure_prompts", "get_prompt",
+    "STORY_VOCAB_PROMPT", "build_story_messages", "configure_prompts",
+    "configure_story_names", "get_prompt", "get_story_names",
     "jsoner", "ocrer", "ranker", "story_maker", "translator", "writing_picker"
 ]
 
@@ -255,6 +257,7 @@ PROMPT_DEFAULTS: dict[str, str] = {
 
 }
 _ACTIVE_PROMPTS: dict[str, str] = dict(PROMPT_DEFAULTS)
+_ACTIVE_STORY_NAMES: tuple[str, ...] = STORY_NAMES
 
 
 def configure_prompts(overrides: dict[str, str]) -> None:
@@ -273,6 +276,27 @@ def configure_prompts(overrides: dict[str, str]) -> None:
 def get_prompt(name: str) -> str:
     """返回当前生效的提示词文本；未知名称抛 KeyError。"""
     return _ACTIVE_PROMPTS[name]
+
+
+def configure_story_names(names: Sequence[str]) -> None:
+    """完全替换故事人名候选池；空序列回退内置 STORY_NAMES。
+
+    去首尾空白并去重保序，不修改内置常量；每次调用重新计算，避免上一次配置残留。
+    """
+    global _ACTIVE_STORY_NAMES
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        value = name.strip()
+        if value and value not in seen:
+            seen.add(value)
+            cleaned.append(value)
+    _ACTIVE_STORY_NAMES = tuple(cleaned) if cleaned else STORY_NAMES
+
+
+def get_story_names() -> tuple[str, ...]:
+    """返回当前生效的故事人名候选池。"""
+    return _ACTIVE_STORY_NAMES
 
 
 def build_story_messages(names: Sequence[str], text: str) -> list[dict[str, Any]]:

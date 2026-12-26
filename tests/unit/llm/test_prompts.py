@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""提示词配置：按 key 独立覆盖，空白不覆盖；全局状态由 conftest 自动复原。"""
+"""提示词配置：按 key 独立覆盖，空白不覆盖；故事人名候选池完全替换；全局状态由 conftest 自动复原。"""
 import re
 
 import pytest
@@ -11,7 +11,9 @@ from src.llm.prompts import (
     STORY_VOCAB_PROMPT,
     build_story_messages,
     configure_prompts,
+    configure_story_names,
     get_prompt,
+    get_story_names,
 )
 
 pytestmark = pytest.mark.unit
@@ -63,6 +65,25 @@ def test_story_names_pool_covers_all_candidates_once():
     assert len(STORY_NAMES) == len(set(STORY_NAMES)) == 17
     for name in ("Mark", "Steven", "Sunny", "Juli", "Bryce", "Jenny", "Nick"):
         assert name in STORY_NAMES
+
+
+def test_configure_story_names_replaces_pool_without_mutating_builtin():
+    original = STORY_NAMES
+    configure_story_names(["  Alice ", "Bob", "Alice"])
+    assert get_story_names() == ("Alice", "Bob")
+    assert STORY_NAMES == original
+
+
+def test_configure_story_names_empty_falls_back_to_builtin():
+    configure_story_names(["Alice"])
+    configure_story_names([])
+    assert get_story_names() == STORY_NAMES
+
+
+def test_configure_story_names_replaces_previous_config():
+    configure_story_names(["Alice"])
+    configure_story_names(["Bob"])
+    assert get_story_names() == ("Bob",)
 
 
 def test_story_prompt_keeps_names_out_of_system_text():
