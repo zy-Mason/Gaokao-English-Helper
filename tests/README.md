@@ -14,7 +14,7 @@
 | `tests/integration/` | `integration` | 跨模块协作链路与仓库级契约：真实落盘、导入链、依赖分层、`__all__`、文档对齐、函数 docstring 规范、菜单同步、测试卫生契约 | `pytest -m integration` |
 | `tests/live/` | `live` | 真实配置访问模型服务，会消耗额度；不进 `testpaths`，未显式指定时收集阶段直接跳过 | `pytest tests/live` |
 
-- 离线测试（unit + integration）**不联网、不需要 API Key**，缺 `openai` / `nicegui` 时由 `tests/conftest.py` 注入 stub。
+- 离线测试（unit + integration）**不联网、不需要 API Key**，缺 `openai` 时由 `tests/conftest.py` 注入 stub。
 - `pytest.ini` 开启 `--strict-markers`；每个用例必须只带与所在目录一致的 marker。
 - 真实模型输出的回归样本放在 `tests/fixtures/`，由 `tests/integration/flows/test_model_chain.py` 驱动，样本说明见 [tests/fixtures/README.md](fixtures/README.md)。
 
@@ -27,7 +27,7 @@
 | `tests/unit/` | `core/` `flows/` `infra/` `llm/` `dev/` | 与 `src` 的五个包一一对应：一个模块的单元测试放进它所属包的子目录 |
 | `tests/integration/` | `contracts/` | 全仓库契约：导入链、依赖分层、`__all__`、文档对齐、函数 docstring 规范、菜单同步、测试卫生 |
 | `tests/integration/` | `flows/` | 业务流程链路：OCR、故事、默写、写作整理、日志上下文、真实样本回归 |
-| `tests/integration/` | `app/` | 入口与配置装配：工作目录配置校验、命令行与 Web 的工作目录设置、Web 日志 |
+| `tests/integration/` | `app/` | 入口与配置装配：工作目录配置校验与命令行工作目录设置、入口冒烟 |
 | `tests/integration/` | `llm/` | 模型客户端白盒日志 |
 
 ### 常用命令
@@ -53,14 +53,14 @@ CI 运行方式与分支保护见 [门禁清单 · CI 自动执行](VERIFY.md#ci
 
 ## 3. 夹具与全局状态
 
-`tests/conftest.py` 在导入阶段注入 `openai` / `nicegui` stub 并一次性导入全部业务模块与两个入口，提供以下隔离：
+`tests/conftest.py` 在导入阶段注入 `openai` stub 并一次性导入全部业务模块与入口，提供以下隔离：
 
 | 名称 | 作用域 | 说明 |
 | --- | --- | --- |
 | `modules` | session | 已导入的业务模块集合；请求它表示「全模块导入完成」，供导入链测试断言 `pdfpecker` 未被提前加载 |
 | `workspace` | function | 在 `tmp_path` 下建好 `images/`、`data/`、`output/md/`、`output/pdf/` 并设为全局工作目录，用例结束后还原 |
 | `_restore_prompts` | function（autouse） | 每个用例结束后把提示词恢复为内置文本，避免覆盖残留 |
-| `_reset_logging` | function（autouse） | 每个用例结束后还原全局 logging 处理器、级别与 `main_web` 日志缓存 |
+| `_reset_logging` | function（autouse） | 每个用例结束后还原全局 logging 处理器与级别，关闭已挂载的文件日志处理器 |
 | `live_settings` | session（仅 `tests/live`） | 读取真实配置并应用到 `llm.client`，缺 Key 或配置非法时直接失败并给出配置路径 |
 
 环境变量类隔离（如 `GEH_LOG_LEVEL`、`DEEPSEEK_API_KEY`）一律用 pytest 的 `monkeypatch` 按用例处理。

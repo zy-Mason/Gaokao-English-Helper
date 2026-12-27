@@ -4,7 +4,6 @@ source = src
 omit =
     */dev/*
     */main_cli.py
-    */main_web.py
     */infra/pdf.py
 
 [report]

@@ -15,7 +15,7 @@
 
 ## 决定
 
-`geh_settings.json` 新增顶层 `story_names`（非空字符串数组），非空时完全替换内置 `STORY_NAMES` 候选池，去首尾空白、去重保序；空数组或缺失回退内置。`llm/prompts.py` 持有生效名单并提供 `configure_story_names` / `get_story_names`，CLI 与 Web 入口在 `_apply_settings` 中同步应用；`flows/story.py` 从生效名单抽样，最多取 `STORY_NAME_SAMPLE` 个。
+`geh_settings.json` 新增顶层 `story_names`（非空字符串数组），非空时完全替换内置 `STORY_NAMES` 候选池，去首尾空白、去重保序；空数组或缺失回退内置。`llm/prompts.py` 持有生效名单并提供 `configure_story_names` / `get_story_names`，CLI 入口在 `_apply_settings` 中同步应用；`flows/story.py` 从生效名单抽样，最多取 `STORY_NAME_SAMPLE` 个。
 
 ## 后果
 
@@ -28,4 +28,4 @@
 - `tests/unit/infra/test_config.py`：模板字段、空数组回退、去空白去重与畸形内容拒绝。
 - `tests/unit/llm/test_prompts.py`：完全替换、空序列回退内置、不修改内置常量、重复调用无残留。
 - `tests/integration/flows/test_story_flow.py`：`draft_story` 的抽样范围与 user 消息只使用覆盖名单，少于 6 个时不报错。
-- `tests/integration/app/test_cli_menu.py`：CLI 与 Web 入口均把 `settings.story_names` 应用到提示词模块。
+- `tests/integration/app/test_cli_menu.py`：CLI 入口把 `settings.story_names` 应用到提示词模块。

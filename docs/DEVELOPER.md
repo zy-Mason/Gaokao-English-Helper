@@ -7,7 +7,7 @@
 命令行走完一条"图片 → 词条 → 分数 → 故事 → PDF"的链路，代码按职责分为四层加一个入口，**依赖方向严格自下而上单向**，只能依赖同级或更低层：
 
 ```
-infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
+infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli(3)
 ```
 
 - `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
@@ -22,7 +22,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 
 | 位置 | 职责 | 细节 |
 | --- | --- | --- |
-| `src/`（包根 + `main_cli.py` / `main_web.py` 两个入口） | 相对导入的根；菜单式命令行与 NiceGUI 网页入口，只做输入校验与流程分发 | [src/README.md](../src/README.md) |
+| `src/`（包根 + `main_cli.py` 入口） | 相对导入的根；菜单式命令行入口，只做输入校验与流程分发 | [src/README.md](../src/README.md) |
 | `src/infra/` | 第 0 层：工作目录状态、文件读写、PDF、命令行输入、配置、启动预检与统一日志 | [src/infra/README.md](../src/infra/README.md) |
 | `src/llm/` | 第 0 层：模型客户端与提示词文本，零内部依赖 | [src/llm/README.md](../src/llm/README.md) |
 | `src/core/` | 第 1 层：数据契约、词条库、选词、渲染 | [src/core/README.md](../src/core/README.md) |
@@ -66,7 +66,7 @@ class WordItem(TypedDict):
 | `MAX_ATTEMPTS`                      | `flows/rank.py` / `flows/ocr.py` / `flows/dictation.py` / `flows/writing_picker.py`（`flows/story.py` 复用 `dictation` 的） | 3                         | 模型返回内容不合格时同一对话追问的最大尝试次数（含首次）                   |
 | `PICK_CONCURRENCY`                  | `flows/writing_picker.py`                              | 10                        | 同时进行的写作标签按页请求数；每页未打标签词条一组只请求一次            |
 | `max_retries`                       | `llm/client.py`                                         | 2                         | 传输类故障由 SDK 重试的次数（总尝试 3 次），含退避并遵循 `Retry-After` |
-| `STORY_CONCURRENCY`                 | `flows/story.py`                                        | 5                         | 同时生成的故事数上限；篇数超过它时 CLI / Web 入口先要求二次确认          |
+| `STORY_CONCURRENCY`                 | `flows/story.py`                                        | 5                         | 同时生成的故事数上限；篇数超过它时 CLI 入口先要求二次确认          |
 | `UNDERLINE_RATIO` / `MIN_UNDERLINE` | `flows/dictation.py`                                    | 0.5 / 4                   | 横线长度比例与最短长度                                    |
 | `max_tokens` / `model`              | `llm/client.py`                                         | 100000 / `deepseek-flash` | 模型输出上限与模型名（模型名可由配置覆盖）                     |
 
@@ -78,7 +78,7 @@ class WordItem(TypedDict):
 
 ### 6.1 环境
 
-安装、启动、API Key 与网页入口见[用户手册 · 安装与启动](USER.md#3-安装与启动)；开发额外安装 `pip install -r src/requirements-dev.txt`（pytest、pytest-cov、mypy）。
+安装、启动与 API Key 见[用户手册 · 安装与启动](USER.md#3-安装与启动)；开发额外安装 `pip install -r src/requirements-dev.txt`（pytest、pytest-cov、mypy）。
 
 所有命令都在**仓库根目录**执行，且必须用 `-m` 模块方式：`src` 是包根、内部全是相对导入，把入口当脚本直接跑（`python src/main_cli.py`）时 `__package__` 为空，入口会直接提示改用模块方式。同理调试脚本也走 `python -m src.dev.ai`。
 
@@ -156,7 +156,7 @@ git branch -d fix-xxx
 ## 9. 已知边界
 
 - **同名 json 已存在则跳过**：想重新识别某张图片需手动删除 `data/json` 下对应的 json；不同图片之间仍不做词条去重。
-- **全局单工作目录**：`_WORKSPACE` 是进程级状态，一个进程同时只能处理一个工作目录；Web 端运行中会拒绝切换（`on_set_workspace` 检查 `_RUNNING`），`main_cli.py` 只在开头设置一次，换目录需重启。
+- **全局单工作目录**：`_WORKSPACE` 是进程级状态，一个进程同时只能处理一个工作目录；`main_cli.py` 只在开头设置一次，换目录需重启。
 - **运行时全量汇总**：打分与写故事每次都在内存里汇总 `data/json` 下全部词条文件，词条量大时汇总与选词是 O(全量) 的内存操作；打分只写回有变化的文件。
 - **多轮打分成本**：`ROUNDS=3` 意味着约 3 倍请求量，词条多时耗时与费用明显。
 - **模型链路以手动验证为主**：离线测试（`tests/` 的 `unit` / `integration`）只覆盖纯函数、基础设施与隔离后的解析/容错逻辑；`tests/live/` 目前只有 Key 校验冒烟，真实 OCR / 打分 / 写故事 / 翻译 / 写作表达整理回归仍需人工运行 `tests/live` 扩展用例或 `src/dev/` 下的脚本。

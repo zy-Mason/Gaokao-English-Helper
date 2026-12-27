@@ -9,7 +9,7 @@
 
 ## 选项与取舍
 
-- **强制目录含 `images/`**：校验简单；但首次使用门槛高，用户要先手动建目录、拷图片，命令行与 Web 都要额外指导。
+- **强制目录含 `images/`**：校验简单；但首次使用门槛高，用户要先手动建目录、拷图片，命令行入口还要额外指导。
 - **不强制 images（选择）**：`validate_workspace` 只校验目录存在、且已有 `images` 时必须是文件夹，缺 `images` 时由入口询问图片来源并复制进工作目录。代价是入口多了询问与复制失败重试的分支，且复制失败不能影响工作目录状态。
 
 ## 决定
@@ -25,5 +25,4 @@
 ## 验证
 
 - `tests/integration/app/test_workspace_setup.py`：命令行工作目录设置、缺 `images` 询问来源、非法来源/复制失败重输且不切换。
-- `tests/integration/app/test_workspace_setup_private.py`：Web 复制失败与成功时的 busy 状态、通知与目录切换。
 - `tests/unit/infra/test_paths.py`、`tests/unit/infra/test_io.py`：`validate_workspace`、`prepare_workspace`、`copy_images` 边界。

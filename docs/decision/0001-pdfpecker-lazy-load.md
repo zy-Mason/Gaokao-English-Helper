@@ -23,5 +23,5 @@
 
 ## 验证
 
-- `tests/integration/contracts/test_verify_import_chain.py`：导入全部业务模块与两个入口后断言 `"pdfpecker" not in sys.modules`。
+- `tests/integration/contracts/test_verify_import_chain.py`：导入全部业务模块与入口后断言 `"pdfpecker" not in sys.modules`。
 - `tests/unit/infra/test_pdf.py`：注入假 `pdfpecker` 模块验证转换调用与落盘。

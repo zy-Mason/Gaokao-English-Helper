@@ -13,7 +13,7 @@
 ## verify-import-chain
 
 - **实现**：`tests/integration/contracts/test_verify_import_chain.py`
-- **检查**：四个业务包（`infra`、`core`、`llm`、`flows`）与两个入口（`main_cli`、`main_web`）都能导入；导入全部模块后 `pdfpecker` 不在 `sys.modules` 中（懒加载契约）。
+- **检查**：四个业务包（`infra`、`core`、`llm`、`flows`）与入口（`main_cli`）都能导入；导入全部模块后 `pdfpecker` 不在 `sys.modules` 中（懒加载契约）。
 - **守护**：C1 依赖规范（分层与导入链）；决策 [0001](../docs/decision/0001-pdfpecker-lazy-load.md)（pdfpecker 懒加载）。
 - **运行**：`pytest tests/integration/contracts/test_verify_import_chain.py`
 
@@ -65,7 +65,7 @@
 ### 覆盖率门禁
 
 - **实现**：`.coveragerc` + `pytest-cov`
-- **检查**：`source = src`，忽略 `dev/*`、`main_cli.py`、`main_web.py`、`infra/pdf.py`，覆盖率不得低于 `fail_under = 94`。
+- **检查**：`source = src`，忽略 `dev/*`、`main_cli.py`、`infra/pdf.py`，覆盖率不得低于 `fail_under = 94`。
 - **守护**：C2.4–C2.6。
 
 ### 类型检查门禁

@@ -10,8 +10,7 @@ SRC = Path(__file__).resolve().parents[3] / "src"
 pytestmark = pytest.mark.integration
 
 # 分层：数字越小越底层；llm 零内部依赖，与 infra 同属最底层的适配器
-LAYERS = {"infra": 0, "llm": 0, "core": 1, "flows": 2,
-          "main_cli": 3, "main_web": 3}
+LAYERS = {"infra": 0, "llm": 0, "core": 1, "flows": 2, "main_cli": 3}
 # 参与分层检查的内部包；其余首段视为标准库/第三方
 INTERNAL_PACKAGES = {"infra", "core", "llm", "flows"}
 # flows 层允许的同层横向依赖（其余横向依赖视为违规）

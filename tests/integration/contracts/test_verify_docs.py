@@ -154,7 +154,7 @@ def _check_dotted_ref(token: str, root: Path = ROOT, src: Path = SRC) -> str | N
     if not match:
         return None
     parts = token.removeprefix("src.").split(".")
-    if parts[0] not in INTERNAL_PACKAGES and parts[0] not in {"main_cli", "main_web"}:
+    if parts[0] not in INTERNAL_PACKAGES and parts[0] != "main_cli":
         # 可能是裸模块名（如 samples.SAMPLE_OCR_TEXT），只在名字唯一时校验
         hits = [p for p in _modules(src) if p.stem == parts[0]]
         if len(hits) != 1:

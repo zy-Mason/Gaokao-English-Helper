@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import os
-import time
 
 __all__ = [
     "CHOICES", "MENU", "ask_workspace",
@@ -19,7 +18,7 @@ if __package__ in {None, ""}:
 # 原始 ImportError；只在作为入口运行时执行，被测试导入时不触发
 if __name__ == "__main__":
     from .infra.preflight import run_dependency_check
-    run_dependency_check("cli")
+    run_dependency_check()
 
 from .core.store import clear_scores, clear_tags
 from .flows.dictation import dictation_all, dictation_zh_all
@@ -31,7 +30,8 @@ from .infra.cli import ask_positive_int, ask_story_count, ask_yes_no, normalize_
 from .infra.config import (ConfigError, Settings, check_workspace_config,
                            create_template, guide_text)
 from .infra.io import copy_images, find_images
-from .infra.log import attach_file_handler, configure_logging, task_context, ui_log
+from .infra.log import (attach_file_handler, configure_logging, elapsed, task_context,
+                        ui_log)
 from .infra.paths import (json_dir, md_dir, output_dir, pdf_dir,
                           prepare_workspace, validate_workspace, workspace_dir)
 from .infra.pdf import md_dir_to_pdf, md_dir_to_single_pdf
@@ -142,7 +142,8 @@ def create_config_template() -> None:
             无返回值，模板已存在时仅记录警告并提示原因。
     """
     try:
-        template_path, upper = create_template(workspace_dir())
+        with elapsed("生成配置模板"):
+            template_path, upper = create_template(workspace_dir())
     except ConfigError as exc:
         ui_log("%s", exc, level=logging.WARNING)
         return
@@ -261,14 +262,16 @@ def ask_workspace() -> str:
                 source = _ask_image_source()
                 try:
                     # 先复制到 root/images，成功后再 prepare_workspace 切换全局工作目录
-                    copy_images(source, os.path.join(root, "images"))
+                    with elapsed("复制图片"):
+                        copy_images(source, os.path.join(root, "images"))
                 except OSError as exc:
                     ui_log("复制图片失败：%s，请重新选择图片来源目录", exc,
                            level=logging.WARNING)
                     continue
                 break
         try:
-            workspace = prepare_workspace(root)
+            with elapsed("准备工作目录"):
+                workspace = prepare_workspace(root)
         except OSError as exc:
             ui_log("无法准备工作目录：%s", exc, level=logging.ERROR, exc_info=True)
             continue
@@ -291,7 +294,8 @@ async def interact() -> None:
     workspace = ask_workspace()
     attach_file_handler(workspace)
     ui_log("正在校验 API Key…")
-    result = check_workspace_config(workspace)
+    with elapsed("配置校验"):
+        result = check_workspace_config(workspace)
     if not result.ok:
         ui_log("配置校验未通过：%s", result.error, level=logging.ERROR)
         ui_log("%s", guide_text(result))
@@ -313,16 +317,13 @@ async def interact() -> None:
             ui_log("无效的选项，请重新输入")
             continue
         title = _menu_title(choice)
-        started = time.perf_counter()
         with task_context(f"选项{choice}"):
             _LOGGER.info("开始执行菜单选项：%s（%s）", choice, title)
-            try:
-                await run_choice(choice)
-            except Exception as exc:  # 单个流程失败不退出，回到菜单重新选择
-                ui_log("执行出错：%s", exc, level=logging.ERROR, exc_info=True)
-            else:
-                _LOGGER.info("菜单选项 %s（%s）执行完成，耗时 %.2f 秒",
-                             choice, title, time.perf_counter() - started)
+            with elapsed(f"菜单选项 {choice}（{title}）"):
+                try:
+                    await run_choice(choice)
+                except Exception as exc:  # 单个流程失败不退出，回到菜单重新选择
+                    ui_log("执行出错：%s", exc, level=logging.ERROR, exc_info=True)
 
 
 if __name__ == "__main__":

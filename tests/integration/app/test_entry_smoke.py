@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""真实入口冒烟：用子进程按文档命令启动 CLI / Web，验证 `__main__` 分支与依赖预检。
+"""真实入口冒烟：用子进程按文档命令启动 CLI，验证 `__main__` 分支与依赖预检。
 
 单元测试都是导入模块后直接调用函数，会绕过 `__package__` 守卫、`if __name__ == "__main__"`
 里的依赖预检与启动顺序；这里用临时目录放最小第三方 stub，在子进程里真正跑一遍入口。
@@ -21,7 +21,7 @@ pytestmark = pytest.mark.integration
 
 
 def _write_stubs(root: Path) -> Path:
-    """在临时目录写入 openai / pdfpecker / nicegui 的最小 stub，并返回该目录。"""
+    """在临时目录写入 openai / pdfpecker 的最小 stub，并返回该目录。"""
     stubs = root / "stubs"
     openai_types = stubs / "openai" / "types"
     openai_types.mkdir(parents=True)
@@ -38,21 +38,6 @@ def _write_stubs(root: Path) -> Path:
         encoding="utf-8",
     )
     (stubs / "pdfpecker.py").write_text("", encoding="utf-8")
-    (stubs / "nicegui.py").write_text(
-        "class _UI:\n"
-        "    def __getattr__(self, name):\n"
-        "        def component(*args, **kwargs):\n"
-        "            if name == 'page':\n"
-        "                return lambda func: func\n"
-        "            return None\n"
-        "        return component\n"
-        "\n"
-        "    def run(self, *args, **kwargs):\n"
-        "        print('STUB_NICEGUI_RUN')\n"
-        "\n"
-        "ui = _UI()\n",
-        encoding="utf-8",
-    )
     return stubs
 
 
@@ -119,18 +104,6 @@ def test_cli_entry_smoke(tmp_path: Path) -> None:
 
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
-    assert "启动前检查（命令行）：第三方依赖通过" in result.stdout
+    assert "启动前依赖检查：第三方依赖通过" in result.stdout
     assert "已退出" in result.stdout
-    assert "Traceback" not in output
-
-
-def test_web_entry_smoke(tmp_path: Path) -> None:
-    """真实 Web 入口：预检通过、模块级页面注册完成并到达 ui.run。"""
-    stubs = _write_stubs(tmp_path)
-    result = _run_entry("src.main_web", stubs)
-
-    output = result.stdout + result.stderr
-    assert result.returncode == 0, output
-    assert "启动前检查（网页）：第三方依赖通过" in result.stdout
-    assert "STUB_NICEGUI_RUN" in result.stdout
     assert "Traceback" not in output

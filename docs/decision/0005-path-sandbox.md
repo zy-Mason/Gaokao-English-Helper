@@ -24,4 +24,4 @@
 ## 验证
 
 - `tests/unit/infra/test_paths.py`：`unique_path`、`validate_workspace`、`prepare_workspace`、`ensure_in_workspace` 等边界。
-- `tests/integration/app/test_workspace_setup.py`、`tests/integration/app/test_workspace_setup_private.py`：命令行与 Web 的工作目录设置与越界处理。
+- `tests/integration/app/test_workspace_setup.py`：命令行的工作目录设置与越界处理。

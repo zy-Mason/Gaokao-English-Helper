@@ -13,7 +13,7 @@ from ..core.render import append_story_vocab_section, render
 from ..core.schema import EN_KEY, ITEMS_KEY, STORY_KEY, ZH_KEY, WordItem
 from ..core.select import select_items
 from ..infra.io import get_file_object, unique_path
-from ..infra.log import task_context, ui_log
+from ..infra.log import elapsed, task_context, timing_extra, ui_log
 from ..infra.paths import md_dir, story_json_path
 from ..infra.pdf import md_to_pdf
 from ..llm.client import ask_ai_notool
@@ -139,7 +139,8 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
     _LOGGER.debug("本次故事随机人名：%s", "、".join(names))
     messages = build_story_messages(names, text)
     ui_log("正在让模型写故事……")
-    answer = await ask_ai_notool(messages, reasoning_effort="max")
+    with elapsed(f"写故事：{tag or '单篇'}"):
+        answer = await ask_ai_notool(messages, reasoning_effort="max")
     story = answer.content or ""
     # 文件名带时间戳和序号；同名时由 unique_path 追加序号，不覆盖旧故事
     mdpath = unique_path(
@@ -154,7 +155,8 @@ async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
     storypath = story_json_path(mdpath)
     if bold_words:
         ui_log("共 %d 处加粗，正在让模型输出词汇清单……", len(bold_words))
-        vocab_items = await _request_vocab(messages, story, bold_words)
+        with elapsed(f"词汇清单：{tag or '单篇'}"):
+            vocab_items = await _request_vocab(messages, story, bold_words)
         with get_file_object(storypath, "w") as datafile:
             json.dump({STORY_KEY: story, ITEMS_KEY: vocab_items}, datafile,
                       ensure_ascii=False, indent=4)
@@ -236,7 +238,8 @@ async def make_stories(word_num: int, pool_num: int | None = None,
         else:
             mdpaths.append(result)
     _LOGGER.info("故事生成完成：成功 %d/%d 篇，失败 %d 篇，耗时 %.2f 秒",
-                 len(mdpaths), count, failed, time.perf_counter() - started)
+                 len(mdpaths), count, failed, time.perf_counter() - started,
+                 extra=timing_extra())
     return mdpaths
 
 
@@ -292,4 +295,4 @@ async def story_to_pdf(word_num: int, pool_num: int | None = None,
     if first_error is not None:
         raise first_error
     _LOGGER.info("故事 PDF 转换完成：%d 篇，耗时 %.2f 秒", len(pdfpaths),
-                 time.perf_counter() - started)
+                 time.perf_counter() - started, extra=timing_extra())

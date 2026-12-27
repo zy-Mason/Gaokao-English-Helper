@@ -11,7 +11,7 @@ from typing import Any
 
 from ..core.schema import EN_KEY, ITEMS_KEY, STORY_KEY, ZH_KEY, loads_object
 from ..infra.io import find_story_mds, get_file_object
-from ..infra.log import task_context, ui_log
+from ..infra.log import elapsed, task_context, timing_extra, ui_log
 from ..infra.paths import md_dir, story_json_path
 from ..infra.pdf import md_to_pdf
 from ..llm.prompts import get_prompt
@@ -117,13 +117,13 @@ def dictation(md_path: str) -> str:
     if not os.path.isfile(md_path):
         raise FileNotFoundError(f"文件不存在: {md_path}")
 
-    # 直接读 json 里保存的纯故事原文，不解析混有词汇清单表格的 md
-    text = _load_story_json(md_path)[STORY_KEY]
-
     name, ext = os.path.splitext(os.path.basename(md_path))
     new_mdpath = os.path.join(md_dir(), f"{name}_dictation{ext}")
-    with get_file_object(new_mdpath, "w") as datafile:
-        datafile.write(add_blanks(text))
+    with elapsed(f"英文默写：{os.path.basename(md_path)}"):
+        # 直接读 json 里保存的纯故事原文，不解析混有词汇清单表格的 md
+        text = _load_story_json(md_path)[STORY_KEY]
+        with get_file_object(new_mdpath, "w") as datafile:
+            datafile.write(add_blanks(text))
     ui_log("默写版 Markdown 已保存：%s（耗时 %.2f 秒）", new_mdpath,
            time.perf_counter() - started)
     return new_mdpath
@@ -160,7 +160,8 @@ async def dictation_all() -> list[tuple[str, str]]:
                 continue
             results.append((new_mdpath, pdfpath))
     _LOGGER.info("英文默写版批量完成：成功 %d/%d 篇，耗时 %.2f 秒",
-                 len(results), total, time.perf_counter() - started)
+                 len(results), total, time.perf_counter() - started,
+                 extra=timing_extra())
     return results
 
 
@@ -339,7 +340,8 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
         ui_log("共 %d 个加粗片段（去重后 %d 个），正在让模型翻译……",
                len(occurrences), len(entries))
         with task_context(f"翻译 {len(entries)} 条"):
-            mapping = await _translate(entries)
+            with elapsed(f"翻译片段：{len(entries)} 条"):
+                mapping = await _translate(entries)
         translations = [mapping[entry] for entry in occurrences]
 
     name, ext = os.path.splitext(os.path.basename(md_path))
@@ -352,7 +354,8 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
     with task_context("PDF 1/1"):
         pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
     _LOGGER.info("中文默写版完成：片段 %d 条（去重后 %d 条），耗时 %.2f 秒",
-                 len(occurrences), unique_count, time.perf_counter() - started)
+                 len(occurrences), unique_count, time.perf_counter() - started,
+                 extra=timing_extra())
     return new_mdpath, pdfpath
 
 
@@ -382,5 +385,6 @@ async def dictation_zh_all() -> list[tuple[str, str]]:
                        index, total, md_path, exc,
                        level=logging.ERROR, exc_info=exc)
     _LOGGER.info("中文默写版批量完成：成功 %d/%d 篇，耗时 %.2f 秒",
-                 len(results), total, time.perf_counter() - started)
+                 len(results), total, time.perf_counter() - started,
+                 extra=timing_extra())
     return results

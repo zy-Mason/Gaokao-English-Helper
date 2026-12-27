@@ -13,7 +13,7 @@ from ..core.schema import (EN_KEY, TAG_KEY, ZH_KEY, WordItem, has_tag,
                            normalize_tag)
 from ..core.store import flatten_library, load_library, save_items
 from ..infra.io import get_file_object, unique_path
-from ..infra.log import task_context, ui_log
+from ..infra.log import elapsed, task_context, timing_extra, ui_log
 from ..infra.paths import json_dir, md_dir
 from ..infra.pdf import WRITING_STYLE_SHEET, md_to_pdf
 from ..llm.prompts import get_prompt
@@ -166,7 +166,8 @@ async def tag_library() -> list[WordItem]:
         with task_context(f"标签 {page}"):
             async with semaphore:
                 ui_log("正在为 %s 的 %d 个词条打标签……", page, len(pending))
-                return await tag_page(pending)
+                with elapsed(f"打标签：{page}"):
+                    return await tag_page(pending)
 
     results = await asyncio.gather(
         *(run(file_index, pending) for file_index, _, pending in plans),
@@ -195,7 +196,7 @@ async def tag_library() -> list[WordItem]:
         ui_log("标签已写回：%s（%d 条）", path, len(result))
     _LOGGER.info("标签流程完成：成功 %d/%d 页，写回 %d 条，失败 %d 页，耗时 %.2f 秒",
                  len(plans) - failed_pages, len(plans), tagged, failed_pages,
-                 time.perf_counter() - started)
+                 time.perf_counter() - started, extra=timing_extra())
     return flatten_library(groups)
 
 
@@ -257,5 +258,6 @@ async def writing_to_pdf() -> tuple[str, str] | None:
     # md_to_pdf 是同步阻塞调用，放进线程避免卡住事件循环
     pdfpath = await asyncio.to_thread(md_to_pdf, mdpath, WRITING_STYLE_SHEET)
     _LOGGER.info("写作表达整理完成：%s → %s（耗时 %.2f 秒）",
-                 mdpath, pdfpath, time.perf_counter() - started)
+                 mdpath, pdfpath, time.perf_counter() - started,
+                 extra=timing_extra())
     return mdpath, pdfpath

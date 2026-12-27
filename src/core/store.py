@@ -8,7 +8,7 @@ import logging
 from typing import cast
 
 from ..infra.io import find_json_files, get_file_object
-from ..infra.log import ui_log
+from ..infra.log import elapsed, ui_log
 
 from .schema import (ITEMS_KEY, SCORE_KEY, TAG_KEY, WordItem, has_score,
                      has_tag)
@@ -101,22 +101,23 @@ def clear_scores(directory: str) -> int:
         Returns:
             被清除分数的词条个数；目录下没有词条文件时返回 0。
     """
-    groups = load_library(directory)
-    if not groups:
-        ui_log("%s 下没有词条文件，没有需要清除的分数", directory)
-        return 0
-    cleared = 0
-    for path, items in groups:
-        if not items:
-            continue
-        for item in items:
-            if has_score(item):
-                cleared += 1
-            item[SCORE_KEY] = None
-        save_items(items, path)
-    ui_log("已清除 %d 个词条的分数，写回 %d 个词条文件：%s",
-           cleared, len(groups), directory)
-    return cleared
+    with elapsed("清除分数"):
+        groups = load_library(directory)
+        if not groups:
+            ui_log("%s 下没有词条文件，没有需要清除的分数", directory)
+            return 0
+        cleared = 0
+        for path, items in groups:
+            if not items:
+                continue
+            for item in items:
+                if has_score(item):
+                    cleared += 1
+                item[SCORE_KEY] = None
+            save_items(items, path)
+        ui_log("已清除 %d 个词条的分数，写回 %d 个词条文件：%s",
+               cleared, len(groups), directory)
+        return cleared
 
 
 def clear_tags(directory: str) -> int:
@@ -128,19 +129,20 @@ def clear_tags(directory: str) -> int:
         Returns:
             被清除标签的词条个数；目录下没有词条文件时返回 0。
     """
-    groups = load_library(directory)
-    if not groups:
-        ui_log("%s 下没有词条文件，没有需要清除的标签", directory)
-        return 0
-    cleared = 0
-    for path, items in groups:
-        if not items:
-            continue
-        for item in items:
-            if has_tag(item):
-                cleared += 1
-            item[TAG_KEY] = None
-        save_items(items, path)
-    ui_log("已清除 %d 个词条的标签，写回 %d 个词条文件：%s",
-           cleared, len(groups), directory)
-    return cleared
+    with elapsed("清除标签"):
+        groups = load_library(directory)
+        if not groups:
+            ui_log("%s 下没有词条文件，没有需要清除的标签", directory)
+            return 0
+        cleared = 0
+        for path, items in groups:
+            if not items:
+                continue
+            for item in items:
+                if has_tag(item):
+                    cleared += 1
+                item[TAG_KEY] = None
+            save_items(items, path)
+        ui_log("已清除 %d 个词条的标签，写回 %d 个词条文件：%s",
+               cleared, len(groups), directory)
+        return cleared

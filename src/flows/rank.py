@@ -9,7 +9,7 @@ from typing import Any, cast
 
 from ..core.schema import EN_KEY, SCORE_KEY, ZH_KEY, WordItem, has_score
 from ..core.store import flatten_library, load_items, load_library, save_items
-from ..infra.log import task_context, ui_log
+from ..infra.log import elapsed, task_context, timing_extra, ui_log
 from ..infra.paths import json_dir
 from ..llm.prompts import get_prompt
 
@@ -118,7 +118,8 @@ async def score_items(items: list[WordItem]) -> list[WordItem]:
             async with semaphore:
                 ui_log("  第 %d 轮 %d/%d 组（%d 个）……",
                        round_index, group_index, group_count, len(indices))
-                return await _score_batch([items[i] for i in indices])
+                with elapsed(f"打分分组 第{round_index}轮 {group_index}/{group_count}组"):
+                    return await _score_batch([items[i] for i in indices])
 
     # 所有轮次、所有组一起入队，信号量控制实际并发数；单组最终失败不拖累其它组
     results = await asyncio.gather(
@@ -139,7 +140,8 @@ async def score_items(items: list[WordItem]) -> list[WordItem]:
             counts[i] += 1
     _LOGGER.info("打分完成：成功 %d/%d 组，失败 %d 组，受影响词条 %d 个，耗时 %.2f 秒",
                  len(groups) - failed_groups, len(groups), failed_groups,
-                 affected_items, time.perf_counter() - started)
+                 affected_items, time.perf_counter() - started,
+                 extra=timing_extra())
     # 按实际成功轮数取平均；一轮都没成功的词条保留原值，避免把未打分覆盖成 0
     return cast(list[WordItem], [
         {**item, SCORE_KEY: round(total / count, 1) if count else item.get(SCORE_KEY)}
@@ -175,7 +177,8 @@ async def rank_json(sourecjsonpath: str) -> list[WordItem]:
     else:
         ui_log("所有词条都已打过分，无需重复请求模型")
     _LOGGER.info("单文件打分完成：%s，词条 %d 条，耗时 %.2f 秒",
-                 sourecjsonpath, len(items), time.perf_counter() - started)
+                 sourecjsonpath, len(items), time.perf_counter() - started,
+                 extra=timing_extra())
     return items
 
 
@@ -221,5 +224,6 @@ async def rank_library() -> list[WordItem]:
     else:
         ui_log("所有词条都已打过分，无需重复请求模型")
     _LOGGER.info("词条库打分流程完成：文件 %d 个，词条 %d 条，耗时 %.2f 秒",
-                 len(groups), len(pool), time.perf_counter() - started)
+                 len(groups), len(pool), time.perf_counter() - started,
+                 extra=timing_extra())
     return flatten_library(groups)

@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 PACKAGES = ["infra", "core", "llm", "flows"]
-ENTRIES = ["src.main_cli", "src.main_web"]
+ENTRIES = ["src.main_cli"]
 
 
 def _install_stubs() -> None:
@@ -56,25 +56,9 @@ def _install_stubs() -> None:
         sys.modules["openai.types"] = types_mod
         sys.modules["openai.types.chat"] = chat_mod
 
-    try:
-        import nicegui  # noqa: F401
-    except ModuleNotFoundError:
-        # 只要求能让 main_web 导入成功：任何 ui.xxx 都当作可调用的占位组件
-        class _Stub:
-            def __call__(self, *args: object, **kwargs: object) -> object:
-                return lambda func: func
-
-        class _StubUI:
-            def __getattr__(self, name: str) -> _Stub:
-                return _Stub()
-
-        nicegui_mod = types.ModuleType("nicegui")
-        nicegui_mod.ui = _StubUI()  # type: ignore[attr-defined]
-        sys.modules["nicegui"] = nicegui_mod
-
 
 def _import_all() -> dict[str, types.ModuleType]:
-    """导入四个业务包下所有模块与两个入口，返回 {短名: 模块对象}。"""
+    """导入四个业务包下所有模块与入口，返回 {短名: 模块对象}。"""
     loaded: dict[str, types.ModuleType] = {}
     for package in PACKAGES:
         package_dir = ROOT / "src" / package
@@ -130,13 +114,12 @@ def _restore_prompts() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _reset_logging() -> Iterator[None]:
-    """每个用例结束后还原全局 logging 状态，避免处理器、级别与 Web 日志串到其他用例。
+    """每个用例结束后还原全局 logging 状态，避免处理器与级别串到其他用例。
 
-    这里必须直接复位模块内部的全局开关（_configured / _WEB_LOG_HANDLER 等），
+    这里必须直接复位模块内部的全局开关（_configured 等），
     属于测试基础设施对私有状态的约定例外，见 tests/README.md。
     """
     yield
-    from src import main_web
     from src.infra import log as log_mod
 
     log_mod.detach_file_handler()
@@ -147,9 +130,6 @@ def _reset_logging() -> Iterator[None]:
         handler.close()
     base.setLevel(logging.NOTSET)
     base.propagate = True
-    main_web._WEB_LOG_HANDLER = None
-    with main_web._LOG_LOCK:
-        main_web._LOG_LINES.clear()
     base.addHandler(logging.NullHandler())
 
 

@@ -116,14 +116,12 @@ def test_choice_9_generates_chinese_dictation_for_all_stories(monkeypatch) -> No
     assert events == ["dictation_zh_all"]
 
 
-@pytest.mark.parametrize("entry", ["main_cli", "main_web"])
-def test_apply_settings_passes_story_names_to_prompts(monkeypatch, entry) -> None:
-    """CLI 与 Web 入口都把 settings.story_names 应用到故事人名候选池。"""
-    from src import main_web
+def test_apply_settings_passes_story_names_to_prompts(monkeypatch) -> None:
+    """CLI 入口把 settings.story_names 应用到故事人名候选池。"""
     from src.infra.config import Settings
     from src.llm import prompts
 
-    module = main_cli if entry == "main_cli" else main_web
+    module = main_cli
     monkeypatch.setattr(module, "configure_client", lambda *args: None)
     monkeypatch.setattr(module, "configure_prompts", lambda *args: None)
     settings = Settings(None, "sk-test", "https://example.com/", "model",

@@ -7,7 +7,7 @@ import time
 from datetime import datetime
 
 from .io import MERGED_MD_PREFIX, get_file_object, unique_path
-from .log import ui_log
+from .log import elapsed, timing_extra, ui_log
 from .paths import ensure_in_workspace, md_dir, pdf_dir
 
 __all__ = [
@@ -91,7 +91,7 @@ def md_to_pdf(md_path: str, extra_style_sheet: str = "") -> str:
     md_path = ensure_in_workspace(md_path, "md 路径")
     if not os.path.isfile(md_path):
         raise FileNotFoundError(f"文件不存在: {md_path}")
-    # 批量转 PDF、Web 转 PDF 等不带额外样式的调用也要保住写作整理与故事词汇表的版式：
+    # 批量转 PDF 等不带额外样式的调用也要保住写作整理与故事词汇表的版式：
     # writing_ 套完整写作样式，story_ 只套表格样式（不影响故事标题与正文排版）
     if not extra_style_sheet:
         name = os.path.basename(md_path)
@@ -111,12 +111,13 @@ def md_to_pdf(md_path: str, extra_style_sheet: str = "") -> str:
     style_sheet = (f"{cjk_style_sheet}\n{extra_style_sheet}"
                    if extra_style_sheet else cjk_style_sheet)
     try:
-        pdfpecker.markdown_file_to_pdf(
-            md_path,
-            pdf_path,
-            use_system_fonts=True,       # 允许按 font-family 查系统字体
-            user_style_sheet=style_sheet,  # 正文与 code/pre 用同一套字体栈，附加样式在后
-        )
+        with elapsed(f"PDF 转换：{os.path.basename(md_path)}"):
+            pdfpecker.markdown_file_to_pdf(
+                md_path,
+                pdf_path,
+                use_system_fonts=True,       # 允许按 font-family 查系统字体
+                user_style_sheet=style_sheet,  # 正文与 code/pre 用同一套字体栈，附加样式在后
+            )
     except Exception:
         _LOGGER.error("PDF 转换失败：%s → %s", md_path, pdf_path, exc_info=True)
         raise
@@ -153,7 +154,8 @@ def md_dir_to_pdf() -> tuple[list[str], list[str]]:
             continue
         converted.append(md_to_pdf(md_path))
     _LOGGER.info("批量转换 PDF 完成：新生成 %d 篇，跳过 %d 篇，耗时 %.2f 秒",
-                 len(converted), len(skipped), time.perf_counter() - started)
+                 len(converted), len(skipped), time.perf_counter() - started,
+                 extra=timing_extra())
     return converted, skipped
 
 
@@ -192,5 +194,6 @@ def md_dir_to_single_pdf() -> tuple[str, str] | None:
     _LOGGER.info("开始合并 md 转 PDF：%d 篇 → %s", len(parts), merged_path)
     pdf_path = md_to_pdf(merged_path)
     _LOGGER.info("合并 md 转 PDF 完成：%s → %s（耗时 %.2f 秒）",
-                 merged_path, pdf_path, time.perf_counter() - started)
+                 merged_path, pdf_path, time.perf_counter() - started,
+                 extra=timing_extra())
     return merged_path, pdf_path

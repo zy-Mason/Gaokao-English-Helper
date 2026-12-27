@@ -4,8 +4,8 @@
 从工作目录开始逐级向上查找，命中第一个文件即停止；字段固定为 api_key、base_url、
 model、prompts、story_names，不写 version。空字符串语义：api_key 回退到环境变量
 DEEPSEEK_API_KEY，base_url / model / prompts 使用内置值；prompts 按 key 独立覆盖，
-story_names 为空数组时回退内置人名候选池。本模块只依赖标准库，不 import
-任何内部模块，入口在设置工作目录后调用并负责把结果应用到 llm 层。
+story_names 为空数组时回退内置人名候选池。只依赖标准库与同层 infra.log 的计时工具，
+不依赖第三方库；入口在设置工作目录后调用并负责把结果应用到 llm 层。
 """
 import json
 import logging
@@ -15,6 +15,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
+
+from .log import elapsed
 
 __all__ = [
     "API_KEY_ENV", "API_KEY_TIMEOUT", "CONFIG_FILENAME", "DEFAULT_BASE_URL",
@@ -280,6 +282,21 @@ def check_api_key(base_url: str, api_key: str) -> KeyCheckResult:
             f"{API_KEY_ENV} 未设置")
     if any(ch.isspace() for ch in api_key):
         return KeyCheckResult("invalid", "API Key 包含空白字符，请重新复制完整 Key")
+    with elapsed("API Key 校验"):
+        return _request_api_key(base_url, api_key)
+
+
+def _request_api_key(base_url: str, api_key: str) -> KeyCheckResult:
+    """请求 <base_url>models 校验 Key 的有效性并归类 HTTP 与网络错误。
+
+        Args:
+            base_url: 模型服务的 base_url，末尾带斜杠。
+            api_key: 已通过本地格式检查的非空 API Key。
+
+        Returns:
+            描述校验结论的 KeyCheckResult，kind 取 ok / invalid / insufficient /
+            http_error / network。
+    """
     url = f"{base_url}models"
     request = urllib.request.Request(
         url,
@@ -330,7 +347,7 @@ def check_workspace_config(workspace_root: str) -> ConfigCheckResult:
             raw = load_config(path)
             settings = resolve_settings(path, raw)
         except ConfigError as exc:
-            _LOGGER.warning("配置文件校验失败：%s：%s", path, exc)
+            _LOGGER.warning("配置文件校验失败：%s：%s", path, exc, exc_info=True)
             return ConfigCheckResult(False, None, str(exc), path, None)
         result = check_api_key(settings.base_url, settings.api_key)
         if result.ok:
@@ -344,7 +361,7 @@ def check_workspace_config(workspace_root: str) -> ConfigCheckResult:
     try:
         settings = resolve_settings(None, {})
     except ConfigError as exc:
-        _LOGGER.warning("内置配置解析失败：%s", exc)
+        _LOGGER.warning("内置配置解析失败：%s", exc, exc_info=True)
         return ConfigCheckResult(False, None, str(exc), None, None)
     result = check_api_key(settings.base_url, settings.api_key)
     if result.ok:
@@ -356,7 +373,7 @@ def check_workspace_config(workspace_root: str) -> ConfigCheckResult:
             created, _ = create_template(workspace_root)
         except ConfigError as exc:
             _LOGGER.warning("配置校验未通过且自动创建模板失败：%s：%s",
-                            result.message, exc)
+                            result.message, exc, exc_info=True)
             return ConfigCheckResult(
                 False, None, f"{result.message}；自动创建模板失败：{exc}", None, None)
         _LOGGER.warning("配置校验未通过：%s；已自动生成模板：%s",

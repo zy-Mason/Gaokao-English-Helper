@@ -20,7 +20,7 @@
 ### 单向依赖，不得反向
 
 ```
-infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
+infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli(3)
 ```
 
 - **C1.1** 只能依赖同层或更低层：`infra`、`llm` 不依赖内部包，`core` 只依赖第 0 层，`flows` 依赖第 0、1 层及白名单内的同层模块。
@@ -34,7 +34,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 
 ### 公开接口与下划线私有
 
-- **C1.5** 每个模块（含 `__init__.py`、两个入口与 `dev/` 脚本）都必须用字面量列表声明 `__all__`：无重复、无下划线名、无幽灵名，自身定义的公开函数/类/常量全部列入；包 `__init__.py` 统一 `__all__ = []`。
+- **C1.5** 每个模块（含 `__init__.py`、入口与 `dev/` 脚本）都必须用字面量列表声明 `__all__`：无重复、无下划线名、无幽灵名，自身定义的公开函数/类/常量全部列入；包 `__init__.py` 统一 `__all__ = []`。
 - **C1.6** 单下划线开头为模块私有；`__dunder__` 是 Python 协议名，不算私有。
 - **C1.7** 跨模块只能导入目标 `__all__` 中的公开名称，禁止导入私有名称、私有模块或 `from x import *`；新增公开名必须同步写进 `__all__`。
 - **C1.8** 测试可调用私有名称（白盒测试放 `*_private.py`），但不要为测试在生产代码保留无人使用的私有名；类内部辅助方法同样用下划线开头；测试改私有实现时同步改测试，不要用测试绑死实现细节。
@@ -48,10 +48,10 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 - **C2.1** 用例放对应目录、只带对应 marker；`--strict-markers` 与 `tests/conftest.py` 在收集阶段校验，规则见 [tests/README.md §1](../tests/README.md#1-分层与判定)。
 - **C2.2** 默认离线测试不联网、不需要 API Key；模型调用用 stub/mock 隔离。
 - **C2.3** 新增功能必须有测试；修 bug 先补复现用例；真实调模型的回归放 `tests/live` 或 `src/dev/`，不进默认测试。
-- **C2.4** 覆盖率口径见 `.coveragerc`（`source = src`，豁免 `dev/*`、`main_cli.py`、`main_web.py`、`infra/pdf.py`：手动脚本、交互/UI 入口与懒加载的 PDF 依赖，豁免不等于可以不测）；不要为凑数字写空壳用例。
+- **C2.4** 覆盖率口径见 `.coveragerc`（`source = src`，豁免 `dev/*`、`main_cli.py`、`infra/pdf.py`：手动脚本、交互入口与懒加载的 PDF 依赖，豁免不等于可以不测）；不要为凑数字写空壳用例。
 - **C2.5** 覆盖率是棘轮：`.coveragerc` 的 `fail_under` 只能往上抬，覆盖率提升后同步按实测值抬高底线，别让底线长期滞后；当前值以配置为准。
 - **C2.6** `pytest --cov` 跌破 `fail_under` 直接失败；提交前本地执行。`main` 受分支保护，提交必须已有 CI 检查“离线测试与类型检查”的成功结果才能推送或合并（对管理员同样生效，不要求 PR、不限制直接推送）；CI 触发与保护配置见 [门禁清单 · CI 自动执行](../tests/VERIFY.md#ci-自动执行)，推送流程见[开发者手册 §6.3](DEVELOPER.md#63-推送与分支保护)。
-- **C2.7** `python -m mypy` 必须 0 报错（配置见 `mypy.ini`，目标 Python 3.11）：新函数写全参数与返回注解；`# type: ignore[...]` 必须带错误码与原因；`openai` / `nicegui` / `pdfpecker` 走 `ignore_missing_imports`，装与不装依赖两种环境都要零报错；不要为了过检查去改依赖清单。
+- **C2.7** `python -m mypy` 必须 0 报错（配置见 `mypy.ini`，目标 Python 3.11）：新函数写全参数与返回注解；`# type: ignore[...]` 必须带错误码与原因；`openai` / `pdfpecker` 走 `ignore_missing_imports`，装与不装依赖两种环境都要零报错；不要为了过检查去改依赖清单。
 - **C2.8** 公开测试只通过 `__all__` 公开名称断言行为，不得导入、访问或打桩 `src` 下划线成员；白盒测试放 `*_private.py`。
 - **C2.9** 测试目录结构以 [tests/README.md §1](../tests/README.md#1-分层与判定)为准，测试文件不得散放在分层根目录；新增/改名子目录前先改规则与契约测试。
 

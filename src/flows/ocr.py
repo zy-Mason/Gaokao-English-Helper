@@ -13,7 +13,7 @@ from typing import Any
 from ..core.schema import EN_KEY, ZH_KEY, WordItem, new_item
 from ..core.store import load_library, save_items
 from ..infra.io import find_images
-from ..infra.log import task_context, ui_log
+from ..infra.log import elapsed, task_context, timing_extra, ui_log
 from ..infra.paths import images_dir, item_json_path, json_dir
 from ..llm.client import ask_ai_notool, image_to_base64
 from ..llm.prompts import get_prompt
@@ -103,15 +103,15 @@ async def process_images(picpath: str) -> list[WordItem]:
         Returns:
             该图片识别出的新词条列表。
     """
-    started = time.perf_counter()
     ui_log("开始识别图片：%s", picpath)
-    raw_word: str = await dsocr(picpath)
+    with elapsed(f"识别图片：{os.path.basename(picpath)}"):
+        raw_word: str = await dsocr(picpath)
     _LOGGER.debug("图片 OCR 完成：%s（%d 字）", picpath, len(raw_word))
     ui_log("开始转为json：%s", picpath)
     # 新词条先标记为未打分（score 为 None），交给 flows.rank 统一打分，保持词条结构一致
-    json_words: list[WordItem] = await aijsoner(raw_word)
-    _LOGGER.debug("图片词条整理完成：%s（%d 条，耗时 %.2f 秒）", picpath,
-                  len(json_words), time.perf_counter() - started)
+    with elapsed(f"整理词条：{os.path.basename(picpath)}"):
+        json_words: list[WordItem] = await aijsoner(raw_word)
+    _LOGGER.debug("图片词条整理完成：%s（%d 条）", picpath, len(json_words))
     ui_log("%s 识别出 %d 条词条", picpath, len(json_words))
     return json_words
 
@@ -206,7 +206,8 @@ async def recognize_dir(image_dir: str, out_dir: str) -> int:
         else:
             saved += result
     _LOGGER.info("图片识别完成：目录=%s 共 %d 张，写入 %d 条词条，失败 %d 张，耗时 %.2f 秒",
-                 image_dir, total, saved, failed, time.perf_counter() - started)
+                 image_dir, total, saved, failed, time.perf_counter() - started,
+                 extra=timing_extra())
     return saved
 
 

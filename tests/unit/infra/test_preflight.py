@@ -40,17 +40,19 @@ def test_run_dependency_check_exits_with_message_when_problems(monkeypatch, caps
     monkeypatch.setattr(
         preflight, "check_dependencies", lambda modules: ["openai（未安装）"])
     with pytest.raises(SystemExit) as excinfo:
-        preflight.run_dependency_check("cli")
+        preflight.run_dependency_check()
     assert excinfo.value.code == 1
     out = capsys.readouterr().out
-    assert "启动前检查（命令行）未通过" in out
+    assert "启动前依赖检查未通过" in out
     assert "openai（未安装）" in out
     assert "pip install -r src/requirements.txt" in out
 
 
-def test_run_dependency_check_passes_for_web(monkeypatch, capsys):
+def test_run_dependency_check_passes_for_cli(monkeypatch, capsys):
     monkeypatch.setattr(preflight, "check_dependencies", lambda modules: [])
-    preflight.run_dependency_check("web")
+    preflight.run_dependency_check()
     out = capsys.readouterr().out
-    assert "启动前检查（网页）：第三方依赖通过" in out
-    assert "nicegui" in out
+    assert "启动前依赖检查：第三方依赖通过" in out
+    assert "openai" in out
+    assert "pdfpecker" in out
+    assert "nicegui" not in out
