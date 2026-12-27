@@ -6,7 +6,7 @@ import os
 import time
 
 __all__ = [
-    "CHOICES", "MENU", "ask_md_path", "ask_workspace",
+    "CHOICES", "MENU", "ask_workspace",
     "create_config_template", "interact", "read_choice", "run_choice",
     "run_full_pipeline",
 ]
@@ -22,7 +22,7 @@ if __name__ == "__main__":
     run_dependency_check("cli")
 
 from .core.store import clear_scores, clear_tags
-from .flows.dictation import dictation, dictation_zh
+from .flows.dictation import dictation_all, dictation_zh_all
 from .flows.ocr import recognize_images
 from .flows.rank import rank_library
 from .flows.story import STORY_CONCURRENCY, make_stories, story_to_pdf
@@ -30,12 +30,11 @@ from .flows.writing_picker import writing_to_pdf
 from .infra.cli import ask_positive_int, ask_story_count, ask_yes_no, normalize_digits
 from .infra.config import (ConfigError, Settings, check_workspace_config,
                            create_template, guide_text)
-from .infra.io import copy_images, find_images, find_latest_md
+from .infra.io import copy_images, find_images
 from .infra.log import attach_file_handler, configure_logging, task_context, ui_log
-from .infra.paths import (ensure_in_workspace, json_dir, md_dir, output_dir,
-                          pdf_dir, prepare_workspace, validate_workspace,
-                          workspace_dir)
-from .infra.pdf import md_dir_to_pdf, md_dir_to_single_pdf, md_to_pdf
+from .infra.paths import (json_dir, md_dir, output_dir, pdf_dir,
+                          prepare_workspace, validate_workspace, workspace_dir)
+from .infra.pdf import md_dir_to_pdf, md_dir_to_single_pdf
 from .llm.client import configure as configure_client
 from .llm.prompts import configure_prompts, configure_story_names
 
@@ -50,8 +49,8 @@ MENU: str = """请选择要执行的流程：
   6. 按分数概率写故事并转 PDF（前 x 个中抽 y 个，可并发生成 n 个；x=y 即取分数最高的 y 个）
   7. 走完整流程（识别 → 打分并整理写作表达 → 并发按分数概率抽词写故事 → 合并全部 md 并转 PDF）
 【默写与 PDF】
-  8. 生成默写版 md（加横线）并转 PDF
-  9. 生成中文默写版（译文+横线）并转 PDF
+  8. 为全部故事生成英文默写版 md（加横线）并转 PDF
+  9. 为全部故事生成中文默写版（译文+横线）并转 PDF
   10. 把 output/md 下所有 md 转成 PDF（已有 PDF 的跳过）
   11. 合并 output/md 下所有 md 为一个文件并转 PDF
 【配置】
@@ -68,28 +67,6 @@ _LOGGER = logging.getLogger(__name__)
 def read_choice() -> str:
     """读取菜单选项编号：归一化全角数字并去掉首尾空白，避免全角 ９ 被当成无效选项。"""
     return normalize_digits(input("请输入选项编号："))
-
-
-def ask_md_path() -> str | None:
-    """交互读取要生成默写版的 md 路径；回车则取工作目录下最近修改的 md。"""
-    default = find_latest_md()
-    if default:
-        prompt = f"请输入要转换的 md 路径，回车默认为 {default}："
-    else:
-        prompt = "请输入要转换的 md 路径："
-    path = input(prompt).strip().strip('"')
-    if path:
-        try:
-            return ensure_in_workspace(path, "md 路径")
-        except ValueError as exc:
-            ui_log("%s", exc, level=logging.WARNING)
-            return None
-    if not default:
-        ui_log("%s 下没有可用的 md，请先生成故事", workspace_dir(),
-               level=logging.WARNING)
-        return None
-    ui_log("使用默认 md：%s", default)
-    return default
 
 
 def _ask_story_params() -> tuple[int, int, int]:
@@ -169,17 +146,9 @@ async def run_choice(choice: str) -> None:
     elif choice == "7":
         await run_full_pipeline()
     elif choice == "8":
-        mdpath = ask_md_path()
-        if mdpath:
-            new_mdpath = dictation(mdpath)
-            # md_to_pdf 是同步阻塞调用，放进线程避免卡住事件循环
-            with task_context("PDF 1/1"):
-                await asyncio.to_thread(md_to_pdf, new_mdpath)
+        await dictation_all()
     elif choice == "9":
-        mdpath = ask_md_path()
-        if mdpath:
-            # 翻译和转 PDF 都在 dictation_zh 里完成，过程中会记录保存路径
-            await dictation_zh(mdpath)
+        await dictation_zh_all()
     elif choice == "10":
         # 批量转换是同步阻塞调用，放进线程避免卡住事件循环
         with task_context("批量转 PDF"):

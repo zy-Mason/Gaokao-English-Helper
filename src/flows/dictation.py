@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""默写版生成：从故事 json 读取纯故事原文，把加粗短语挖成横线（英文版），或换成中文并补横线（中文版）。"""
+"""默写版生成：从故事数据 json 读取纯故事原文，把加粗短语挖成横线（英文版），或换成中文并补横线（中文版）；支持逐篇与对 output/md 下全部故事批量生成。"""
 import asyncio
 import json
 import logging
@@ -10,7 +10,7 @@ import time
 from typing import Any
 
 from ..core.schema import EN_KEY, ITEMS_KEY, STORY_KEY, ZH_KEY, loads_object
-from ..infra.io import get_file_object
+from ..infra.io import find_story_mds, get_file_object
 from ..infra.log import task_context, ui_log
 from ..infra.paths import md_dir, story_json_path
 from ..infra.pdf import md_to_pdf
@@ -20,7 +20,8 @@ from .json_retry import ask_json_with_retry
 
 __all__ = [
     "BOLD_PATTERN", "MAX_ATTEMPTS", "MIN_UNDERLINE", "UNDERLINE_RATIO",
-    "add_blanks", "dictation", "dictation_zh",
+    "add_blanks", "dictation", "dictation_all", "dictation_zh",
+    "dictation_zh_all",
 ]
 
 _LOGGER = logging.getLogger(__name__)
@@ -96,6 +97,39 @@ def dictation(md_path: str) -> str:
     ui_log("默写版 Markdown 已保存：%s（耗时 %.2f 秒）", new_mdpath,
            time.perf_counter() - started)
     return new_mdpath
+
+
+async def dictation_all() -> list[tuple[str, str]]:
+    """为 output/md 下所有故事生成英文默写版 md 并转 PDF，返回成功的 (md, pdf) 列表。
+
+    逐篇调用 dictation 生成 md 后转 PDF；单篇失败（如缺少故事数据文件）
+    只记录并跳过，不影响同批其他故事。没有故事时记录警告并返回空列表。
+    """
+    started = time.perf_counter()
+    stories = find_story_mds()
+    if not stories:
+        ui_log("%s 下没有可生成英文默写版的故事，请先生成故事", md_dir(),
+               level=logging.WARNING)
+        return []
+    total = len(stories)
+    ui_log("开始为 %d 篇故事生成英文默写版……", total)
+    results: list[tuple[str, str]] = []
+    for index, md_path in enumerate(stories, 1):
+        with task_context(f"英文默写 {index}/{total}"):
+            try:
+                new_mdpath = dictation(md_path)
+                # md_to_pdf 是同步阻塞调用，放进线程避免卡住事件循环
+                with task_context("PDF 1/1"):
+                    pdfpath = await asyncio.to_thread(md_to_pdf, new_mdpath)
+            except Exception as exc:
+                ui_log("[%d/%d] 英文默写版生成失败，跳过：%s：%s",
+                       index, total, md_path, exc,
+                       level=logging.ERROR, exc_info=exc)
+                continue
+            results.append((new_mdpath, pdfpath))
+    _LOGGER.info("英文默写版批量完成：成功 %d/%d 篇，耗时 %.2f 秒",
+                 len(results), total, time.perf_counter() - started)
+    return results
 
 
 def _context_of(text: str, start: int, end: int) -> str:
@@ -233,3 +267,31 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
     _LOGGER.info("中文默写版完成：片段 %d 条（去重后 %d 条），耗时 %.2f 秒",
                  len(occurrences), unique_count, time.perf_counter() - started)
     return new_mdpath, pdfpath
+
+
+async def dictation_zh_all() -> list[tuple[str, str]]:
+    """为 output/md 下所有故事生成中文默写版 md 并转 PDF，返回成功的 (md, pdf) 列表。
+
+    逐篇调用 dictation_zh；单篇失败（如缺少故事数据文件、原文没有加粗）
+    只记录并跳过，不影响同批其他故事。没有故事时记录警告并返回空列表。
+    """
+    started = time.perf_counter()
+    stories = find_story_mds()
+    if not stories:
+        ui_log("%s 下没有可生成中文默写版的故事，请先生成故事", md_dir(),
+               level=logging.WARNING)
+        return []
+    total = len(stories)
+    ui_log("开始为 %d 篇故事生成中文默写版……", total)
+    results: list[tuple[str, str]] = []
+    for index, md_path in enumerate(stories, 1):
+        with task_context(f"中文默写 {index}/{total}"):
+            try:
+                results.append(await dictation_zh(md_path))
+            except Exception as exc:
+                ui_log("[%d/%d] 中文默写版生成失败，跳过：%s：%s",
+                       index, total, md_path, exc,
+                       level=logging.ERROR, exc_info=exc)
+    _LOGGER.info("中文默写版批量完成：成功 %d/%d 篇，耗时 %.2f 秒",
+                 len(results), total, time.perf_counter() - started)
+    return results

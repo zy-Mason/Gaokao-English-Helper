@@ -31,7 +31,7 @@ from nicegui import ui
 
 from .core.schema import has_score
 from .core.store import clear_scores, load_library
-from .flows.dictation import dictation, dictation_zh
+from .flows.dictation import dictation_all, dictation_zh_all
 from .flows.ocr import recognize_images
 from .flows.rank import rank_library
 from .flows.story import STORY_CONCURRENCY, story_to_pdf
@@ -219,14 +219,18 @@ class WebUI:
     def _build_exercise(self) -> None:
         with ui.card().classes("w-full"):
             ui.label("4. 默写版与 PDF").classes("text-base font-semibold")
+            ui.label("英文/中文默写版会为 output/md 下所有故事逐一生成并转 PDF，"
+                     "同名文件会覆盖。").classes("text-xs text-gray-500")
+            with ui.row().classes("items-center gap-2"):
+                ui.button("英文默写版（全部故事）", on_click=self.on_dictation)
+                ui.button("中文默写版（全部故事）", on_click=self.on_dictation_zh)
+            ui.separator()
             with ui.row().classes("w-full items-end gap-2"):
                 self.md_input = ui.input(
-                    label="md 路径（留空用最新故事）").classes("flex-1")
+                    label="仅转 PDF：md 路径（留空用最新故事）").classes("flex-1")
                 ui.button("填入最新故事", on_click=self.on_fill_latest).props("flat")
             self.latest_label = ui.label("").classes("text-xs text-gray-500")
             with ui.row().classes("items-center gap-2"):
-                ui.button("英文默写版", on_click=self.on_dictation)
-                ui.button("中文默写版", on_click=self.on_dictation_zh)
                 ui.button("仅转 PDF", on_click=self.on_to_pdf).props("outline")
                 ui.button("合并全部 md 并转 PDF", on_click=self.on_merge_pdf).props(
                     "outline")
@@ -254,7 +258,7 @@ class WebUI:
             if root else "（未设置）")
         if not root:
             self.words_label.text = "词条库：（未设置工作目录）"
-            self.latest_label.text = "留空时使用最新故事：需要先设置工作目录"
+            self.latest_label.text = "仅转 PDF 留空时使用最新故事：需要先设置工作目录"
             return
         directory = json_dir()
         # load_library 已把单个畸形文件降级成打印并跳过，页面不会因某个坏文件打不开
@@ -268,7 +272,7 @@ class WebUI:
         else:
             self.words_label.text = f"词条库：{directory}（还没有，请先识别图片）"
         latest = find_latest_md()
-        self.latest_label.text = f"留空时使用最新故事：{latest or '（无，请先生成故事）'}"
+        self.latest_label.text = f"仅转 PDF 留空时使用最新故事：{latest or '（无，请先生成故事）'}"
 
     def _flush_log(self) -> None:
         """定时把新日志推给页面；按序号取，多个标签页各自维护自己的进度。
@@ -606,7 +610,7 @@ class WebUI:
         self.md_input.value = latest
 
     def _resolve_md(self) -> str | None:
-        """读取 md 路径：留空时回退到最新故事，并做工作目录沙箱、扩展名与存在性校验。"""
+        """读取仅转 PDF 用的 md 路径：留空时回退到最新故事，并做工作目录沙箱、扩展名与存在性校验。"""
         raw = (self.md_input.value or "").strip().strip('"')
         if raw:
             try:
@@ -629,23 +633,14 @@ class WebUI:
         return mdpath
 
     def on_dictation(self) -> None:
-        mdpath = self._resolve_md()
-        if mdpath is None:
+        if not self._require_workspace():
             return
-
-        async def job() -> None:
-            # dictation 只读故事 json、写本地 md，很快；PDF 转换慢，放进线程避免卡住事件循环
-            new_mdpath = dictation(mdpath)
-            with task_context("PDF 1/1"):
-                await asyncio.to_thread(md_to_pdf, new_mdpath)
-
-        self.start_flow("英文默写版", job)
+        self.start_flow("英文默写版", dictation_all)
 
     def on_dictation_zh(self) -> None:
-        mdpath = self._resolve_md()
-        if mdpath is None:
+        if not self._require_workspace():
             return
-        self.start_flow("中文默写版", lambda: dictation_zh(mdpath))
+        self.start_flow("中文默写版", dictation_zh_all)
 
     def on_to_pdf(self) -> None:
         mdpath = self._resolve_md()

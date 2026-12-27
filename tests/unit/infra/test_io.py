@@ -162,3 +162,19 @@ def test_find_latest_md_only_scans_md_dir(workspace):
     outside = Path(workspace) / "loose.md"
     outside.write_text("", encoding="utf-8")
     assert io.find_latest_md() is None
+
+
+def test_find_story_mds_returns_all_stories_sorted_and_skips_derived(workspace):
+    md_root = Path(paths.md_dir())
+    for name in ("story_b.md", "story_a.md", "story_a_dictation.md",
+                 "story_a_dictation_zh.md", "writing_20260101_000000.md",
+                 "merged_20260101_000000.md", "notes.txt"):
+        (md_root / name).write_text("", encoding="utf-8")
+    (md_root / "folder.md").mkdir()
+    assert [os.path.basename(path) for path in io.find_story_mds()] == [
+        "story_a.md", "story_b.md"]
+
+
+def test_find_story_mds_returns_empty_when_md_dir_missing(workspace):
+    os.rmdir(paths.md_dir())
+    assert io.find_story_mds() == []

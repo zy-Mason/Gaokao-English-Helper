@@ -86,6 +86,36 @@ def test_choice_6_x_equals_y_uses_top_items(monkeypatch) -> None:
     assert events == ["input", "input", "input", ("story_to_pdf", 20, 20, 1)]
 
 
+def test_choice_8_generates_english_dictation_for_all_stories(monkeypatch) -> None:
+    """选项 8 不再询问路径，直接为全部故事生成英文默写版。"""
+    events: list[object] = []
+
+    async def dictation_all() -> list[tuple[str, str]]:
+        events.append("dictation_all")
+        return []
+
+    monkeypatch.setattr(main_cli, "dictation_all", dictation_all)
+
+    asyncio.run(main_cli.run_choice("8"))
+
+    assert events == ["dictation_all"]
+
+
+def test_choice_9_generates_chinese_dictation_for_all_stories(monkeypatch) -> None:
+    """选项 9 直接为全部故事生成中文默写版。"""
+    events: list[object] = []
+
+    async def dictation_zh_all() -> list[tuple[str, str]]:
+        events.append("dictation_zh_all")
+        return []
+
+    monkeypatch.setattr(main_cli, "dictation_zh_all", dictation_zh_all)
+
+    asyncio.run(main_cli.run_choice("9"))
+
+    assert events == ["dictation_zh_all"]
+
+
 @pytest.mark.parametrize("entry", ["main_cli", "main_web"])
 def test_apply_settings_passes_story_names_to_prompts(monkeypatch, entry) -> None:
     """CLI 与 Web 入口都把 settings.story_names 应用到故事人名候选池。"""

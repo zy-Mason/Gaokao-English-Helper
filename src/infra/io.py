@@ -12,7 +12,7 @@ from .paths import md_dir, workspace_dir
 
 __all__ = [
     "MERGED_MD_PREFIX", "copy_images", "find_images", "find_json_files",
-    "find_latest_md", "get_file_object", "unique_path",
+    "find_latest_md", "find_story_mds", "get_file_object", "unique_path",
 ]
 
 # 合并全部 md 的产物文件名前缀：再次合并时跳过它，避免把历史合并结果重复拼进去
@@ -113,6 +113,36 @@ def find_json_files(path: str) -> list[str]:
     )
 
 
+def _is_story_md_name(name: str) -> bool:
+    """文件名是否为故事 md：排除默写版、写作表达整理与合并产物。"""
+    return (name.lower().endswith(".md")
+            and "_dictation" not in name
+            and not name.startswith("writing_")
+            and not name.startswith(MERGED_MD_PREFIX))
+
+
+def find_story_mds() -> list[str]:
+    """返回 output/md 下所有故事 md 路径（按文件名排序）；没有时返回空列表。
+
+    与 find_latest_md 使用同一套排除规则：跳过默写版（文件名含 _dictation）、
+    写作表达整理（writing_ 前缀）与合并产物（merged_ 前缀）。工作目录未设置
+    或 md 目录不存在时返回空列表，供默写版等流程对全部故事批量处理。
+    """
+    if not workspace_dir():
+        return []
+    root = md_dir()
+    if not os.path.isdir(root):
+        return []
+    found: list[str] = []
+    for name in sorted(os.listdir(root)):
+        if not _is_story_md_name(name):
+            continue
+        path = os.path.join(root, name)
+        if os.path.isfile(path):
+            found.append(path)
+    return found
+
+
 def find_latest_md(exclude_dictation: bool = True) -> str | None:
     """返回 output/md 下最近修改的 md 路径；工作目录未设置或没有时返回 None。
 
@@ -130,8 +160,7 @@ def find_latest_md(exclude_dictation: bool = True) -> str | None:
     for name in os.listdir(root):
         if not name.lower().endswith(".md"):
             continue
-        if exclude_dictation and ("_dictation" in name or name.startswith("writing_")
-                                  or name.startswith(MERGED_MD_PREFIX)):
+        if exclude_dictation and not _is_story_md_name(name):
             continue
         path = os.path.join(root, name)
         if os.path.isfile(path):
