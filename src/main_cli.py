@@ -148,7 +148,8 @@ def create_config_template() -> None:
         ui_log("%s", exc, level=logging.WARNING)
         return
     ui_log("配置文件模板已生成：%s", template_path)
-    ui_log("模板已填入 base_url 与 model；api_key 与各提示词为空字符串。")
+    ui_log("模板已填入 base_url 与 model；api_key 为空字符串，"
+           "prompts 各键为空表示使用内置提示词，填写 .md / .txt 绝对路径可替换。")
     if upper:
         ui_log("提示：上层已存在配置文件 %s；扫描从工作目录开始命中即停，"
                "之后优先生效的是新建模板：%s", upper, template_path)

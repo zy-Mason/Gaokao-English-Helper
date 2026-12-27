@@ -3,9 +3,11 @@
 
 从工作目录开始逐级向上查找，命中第一个文件即停止；字段固定为 api_key、base_url、
 model、prompts、story_names，不写 version。空字符串语义：api_key 回退到环境变量
-DEEPSEEK_API_KEY，base_url / model / prompts 使用内置值；prompts 按 key 独立覆盖，
-story_names 为空数组时回退内置人名候选池。只依赖标准库与同层 infra.log 的计时工具，
-不依赖第三方库；入口在设置工作目录后调用并负责把结果应用到 llm 层。
+DEEPSEEK_API_KEY，base_url / model / prompts 使用内置值；prompts 的每个键填写提示词
+文件的绝对路径（.md / .txt），这里读入正文并按 key 独立覆盖，文件缺失、后缀不符或
+内容为空都在读取配置时报错；story_names 为空数组时回退内置人名候选池。只依赖标准库
+与同层 infra.log 的计时工具，不依赖第三方库；入口在设置工作目录后调用并负责把结果
+应用到 llm 层。
 """
 import json
 import logging
@@ -39,6 +41,7 @@ PROMPT_KEYS: tuple[str, ...] = (
 TOP_LEVEL_KEYS: frozenset[str] = frozenset(
     {"api_key", "base_url", "model", "prompts", "story_names"})
 API_KEY_TIMEOUT = 10.0
+_PROMPT_FILE_SUFFIXES = (".md", ".txt")
 
 
 class ConfigError(ValueError):
@@ -49,7 +52,8 @@ class ConfigError(ValueError):
 class Settings:
     """解析后的生效配置；path 为实际命中的配置文件路径，未命中时为 None。
 
-    story_names 为故事人名候选池的完全替换列表；空元组表示回退内置候选池。
+    prompts 的值是从提示词文件读入的正文（配置文件里填的是 .md / .txt 绝对路径）；
+    story_names 为故事人名候选池的完全替换列表，空元组表示回退内置候选池。
     """
     path: str | None
     api_key: str
@@ -181,15 +185,53 @@ def _normalize_base_url(value: str, label: str) -> str:
     return f"{parts.scheme.lower()}://{parts.netloc}{path}"
 
 
+def _load_prompt_file(label: str, key: str, raw_path: str) -> str:
+    """读取 prompts.<key> 指向的提示词文件并返回正文。
+
+        路径必须是 .md 或 .txt 的绝对路径；按 UTF-8 读取（兼容 BOM），换行统一为 LF。
+
+        Args:
+            label: 错误信息中显示的配置来源标签。
+            key: 提示词名称，用于指出出错的字段。
+            raw_path: 配置中填写的提示词文件路径。
+
+        Returns:
+            提示词文件正文；路径非法、后缀不符、文件不可读或内容为空时抛 ConfigError。
+    """
+    path = raw_path.strip()
+    if not os.path.isabs(path):
+        raise ConfigError(
+            f"{label}：prompts.{key} 必须填写提示词文件的绝对路径"
+            f"（.md 或 .txt）：{path}")
+    suffix = os.path.splitext(path)[1].lower()
+    if suffix not in _PROMPT_FILE_SUFFIXES:
+        raise ConfigError(
+            f"{label}：prompts.{key} 只支持 .md 或 .txt 文件：{path}")
+    if not os.path.isfile(path):
+        raise ConfigError(
+            f"{label}：prompts.{key} 指向的提示词文件不存在或不是文件：{path}")
+    try:
+        with open(path, "r", encoding="utf-8-sig") as prompt_file:
+            text = prompt_file.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{label}：读取提示词文件失败：{path}：{exc}") from exc
+    if not text.strip():
+        raise ConfigError(
+            f"{label}：prompts.{key} 指向的提示词文件内容为空：{path}")
+    return text
+
+
 def resolve_settings(path: str | None, raw: dict[str, Any]) -> Settings:
     """把原始配置字典合并环境变量与内置值，得到生效配置。
+
+        prompts 中非空的值按提示词文件绝对路径读入正文，空串或纯空白表示不覆盖该项。
 
         Args:
             path: 命中的配置文件路径，未命中时为 None。
             raw: 原始配置字段字典。
 
         Returns:
-            合并后的生效 Settings；字段非法时抛 ConfigError。
+            合并后的生效 Settings；字段非法或提示词文件不可用时抛 ConfigError。
     """
     label = path or CONFIG_FILENAME
     api_key = raw.get("api_key", "")
@@ -208,7 +250,10 @@ def resolve_settings(path: str | None, raw: dict[str, Any]) -> Settings:
         if any(ch.isspace() for ch in model):
             raise ConfigError(f"{label}：字段 model 不能包含空白字符")
     raw_prompts = raw.get("prompts", {})
-    overrides = {key: value for key, value in raw_prompts.items() if value.strip()}
+    overrides: dict[str, str] = {}
+    for key, value in raw_prompts.items():
+        if value.strip():
+            overrides[key] = _load_prompt_file(label, key, value)
     seen: set[str] = set()
     story_names: list[str] = []
     for name in raw.get("story_names") or []:
@@ -395,7 +440,8 @@ def guide_text(result: ConfigCheckResult) -> str:
     lines: list[str] = []
     if result.created_template:
         lines.append(f"已在工作目录生成配置文件模板：{result.created_template}")
-        lines.append("模板已填入 base_url 与 model；api_key 与各提示词为空字符串。")
+        lines.append("模板已填入 base_url 与 model；api_key 为空字符串，"
+                     "prompts 各键为空表示使用内置提示词，填写 .md / .txt 绝对路径可替换。")
     elif result.config_path:
         lines.append(f"当前配置文件：{result.config_path}")
     if result.created_template or result.config_path:

@@ -14,7 +14,7 @@
 | `pdf.py` | md → pdf 转换，`pdfpecker` 在函数内懒加载；未显式传样式时按 `writing_` / `story_` 文件名套用对应样式 |
 | `cli.py` | 命令行输入的小工具：输入归一化、正整数/是否校验与语义化询问 |
 | `preflight.py` | 启动前依赖预检：检查当前入口所需第三方依赖是否已安装且可导入 |
-| `config.py` | `geh_settings.json` 的查找、校验、模板生成与 API Key 有效性检查；字段契约见[开发者手册 · 配置文件契约](../../docs/DEVELOPER.md#31-配置文件契约) |
+| `config.py` | `geh_settings.json` 的查找、校验、模板生成与 API Key 有效性检查，含按绝对路径读入提示词文件；字段契约见[开发者手册 · 配置文件契约](../../docs/DEVELOPER.md#31-配置文件契约) |
 
 公开接口与实现细节见各模块 docstring 与 `__all__`。
 

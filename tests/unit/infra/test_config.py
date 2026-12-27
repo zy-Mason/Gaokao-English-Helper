@@ -14,7 +14,6 @@ RAW_SAMPLE = {
     "api_key": "",
     "base_url": "https://example.com/api",
     "model": "",
-    "prompts": {"story_maker": "自定义故事", "ranker": "", "jsoner": "   "},
     "story_names": ["  Alice ", "Bob", "Alice"],
 }
 
@@ -59,13 +58,80 @@ def test_resolve_settings_fallbacks_and_prompt_override(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
     path, _ = config.create_template(str(ws))
+    prompt_file = tmp_path / "story.md"
+    prompt_file.write_text("自定义故事\n第二行", encoding="utf-8")
     monkeypatch.setenv(config.API_KEY_ENV, "sk-env")
-    settings = config.resolve_settings(path, dict(RAW_SAMPLE))
+    raw = {**RAW_SAMPLE, "prompts": {
+        "story_maker": str(prompt_file), "ranker": "", "jsoner": "   "}}
+    settings = config.resolve_settings(path, raw)
     assert settings.api_key == "sk-env"
     assert settings.base_url == "https://example.com/api/"
     assert settings.model == config.DEFAULT_MODEL
-    assert settings.prompts == {"story_maker": "自定义故事"}
+    assert settings.prompts == {"story_maker": "自定义故事\n第二行"}
     assert settings.story_names == ("Alice", "Bob")
+
+
+def test_resolve_settings_reads_txt_bom_and_normalizes_newlines(tmp_path):
+    prompt_file = tmp_path / "legacy.TXT"
+    prompt_file.write_bytes("提示词第一行\r\n第二行\r\n".encode("utf-8-sig"))
+    settings = config.resolve_settings(
+        "cfg.json", {"prompts": {"ranker": f"  {prompt_file}  "}})
+    assert settings.prompts == {"ranker": "提示词第一行\n第二行\n"}
+
+
+@pytest.mark.parametrize("value", ["prompts/story.md", "自定义故事"])
+def test_resolve_settings_rejects_non_absolute_prompt_value(value):
+    with pytest.raises(config.ConfigError) as excinfo:
+        config.resolve_settings("cfg.json", {"prompts": {"story_maker": value}})
+    assert "prompts.story_maker" in str(excinfo.value)
+    assert "绝对路径" in str(excinfo.value)
+
+
+def test_resolve_settings_rejects_unsupported_prompt_suffix(tmp_path):
+    prompt_file = tmp_path / "story.py"
+    prompt_file.write_text("提示词", encoding="utf-8")
+    with pytest.raises(config.ConfigError) as excinfo:
+        config.resolve_settings(
+            "cfg.json", {"prompts": {"ocrer": str(prompt_file)}})
+    assert "prompts.ocrer" in str(excinfo.value)
+    assert "只支持 .md 或 .txt" in str(excinfo.value)
+
+
+def test_resolve_settings_rejects_missing_prompt_file(tmp_path):
+    missing = tmp_path / "missing.md"
+    with pytest.raises(config.ConfigError) as excinfo:
+        config.resolve_settings(
+            "cfg.json", {"prompts": {"jsoner": str(missing)}})
+    assert "prompts.jsoner" in str(excinfo.value)
+    assert "不存在或不是文件" in str(excinfo.value)
+
+
+def test_resolve_settings_rejects_prompt_directory(tmp_path):
+    folder = tmp_path / "folder.md"
+    folder.mkdir()
+    with pytest.raises(config.ConfigError) as excinfo:
+        config.resolve_settings(
+            "cfg.json", {"prompts": {"translator": str(folder)}})
+    assert "不存在或不是文件" in str(excinfo.value)
+
+
+def test_resolve_settings_rejects_empty_prompt_file(tmp_path):
+    prompt_file = tmp_path / "blank.md"
+    prompt_file.write_text(" \n\t\n", encoding="utf-8")
+    with pytest.raises(config.ConfigError) as excinfo:
+        config.resolve_settings(
+            "cfg.json", {"prompts": {"story_maker": str(prompt_file)}})
+    assert "prompts.story_maker" in str(excinfo.value)
+    assert "内容为空" in str(excinfo.value)
+
+
+def test_resolve_settings_rejects_unreadable_prompt_file(tmp_path):
+    prompt_file = tmp_path / "binary.md"
+    prompt_file.write_bytes(b"\xff\xfe\x00bad")
+    with pytest.raises(config.ConfigError) as excinfo:
+        config.resolve_settings(
+            "cfg.json", {"prompts": {"writing_picker": str(prompt_file)}})
+    assert "读取提示词文件失败" in str(excinfo.value)
 
 
 def test_resolve_settings_empty_story_names_falls_back_to_builtin():

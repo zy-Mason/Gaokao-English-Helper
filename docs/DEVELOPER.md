@@ -49,7 +49,7 @@ class WordItem(TypedDict):
 
 ### 3.1 配置文件契约
 
-`geh_settings.json` 允许的字段只有 `api_key`、`base_url`、`model`、`prompts`、`story_names`，不写 `version`。`prompts` 只允许 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 六个键；`story_names` 是非空字符串数组，完全替换故事人名候选池；任意层级的未知字段、类型错误都会在读取时抛 `ConfigError`。空字符串语义：`api_key` 空串时读取 `DEEPSEEK_API_KEY`；`base_url`、`model` 空串使用内置值；`prompts` 某键为空串或纯空白时不覆盖该项，非空值按原文使用；`story_names` 为空数组时回退内置候选池。模板由 `infra.config.build_template()` 统一生成，字段顺序固定为 `api_key`、`base_url`、`model`、`prompts`、`story_names`。
+`geh_settings.json` 允许的字段只有 `api_key`、`base_url`、`model`、`prompts`、`story_names`，不写 `version`。`prompts` 只允许 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 六个键，每个键填写提示词文件的绝对路径（仅 `.md` / `.txt`，不受工作目录沙箱限制），由 `infra.config.resolve_settings()` 读入正文后交给 `llm.prompts.configure_prompts`，`Settings.prompts` 仍是「键 → 提示词正文」；`story_names` 是非空字符串数组，完全替换故事人名候选池；任意层级的未知字段、类型错误都会在读取时抛 `ConfigError`。空字符串语义：`api_key` 空串时读取 `DEEPSEEK_API_KEY`；`base_url`、`model` 空串使用内置值；`prompts` 某键为空串或纯空白时不覆盖该项，非空值必须是绝对路径且文件存在、后缀合法、内容非空，否则抛 `ConfigError` 并指出键名与路径；`story_names` 为空数组时回退内置候选池。模板由 `infra.config.build_template()` 统一生成，字段顺序固定为 `api_key`、`base_url`、`model`、`prompts`、`story_names`。
 
 ## 4. 设计决策
 

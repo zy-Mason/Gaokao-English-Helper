@@ -48,6 +48,21 @@ def test_check_workspace_config_existing_broken_json_reports_error(tmp_path):
     assert "JSON 语法错误" in result.error
 
 
+def test_check_workspace_config_broken_prompt_file_reports_error(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    cfg = ws / config.CONFIG_FILENAME
+    missing = tmp_path / "missing.md"
+    cfg.write_text(
+        '{"api_key": "sk-test", "prompts": {"story_maker": "%s"}}' % missing,
+        encoding="utf-8")
+    result = config.check_workspace_config(str(ws))
+    assert not result.ok and result.settings is None
+    assert result.created_template is None
+    assert "prompts.story_maker" in result.error
+    assert "不存在或不是文件" in result.error
+
+
 def test_check_workspace_config_existing_valid_config_ok(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
