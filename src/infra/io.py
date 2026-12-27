@@ -1,18 +1,20 @@
 # Copyright (C) 2026 Mason 朱懿
 """文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验。"""
+import json
 import os
 import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import TextIO, cast
+from typing import Any, TextIO, cast
 
 from .log import ui_log
 from .paths import md_dir, workspace_dir
 
 __all__ = [
     "MERGED_MD_PREFIX", "copy_images", "find_images", "find_json_files",
-    "find_latest_md", "find_story_mds", "get_file_object", "unique_path",
+    "find_latest_md", "find_story_mds", "get_file_object", "read_json",
+    "unique_path",
 ]
 
 # 合并全部 md 的产物文件名前缀：再次合并时跳过它，避免把历史合并结果重复拼进去
@@ -51,6 +53,23 @@ def get_file_object(file_path: str,
 
     # 按调用方指定的 mode 打开文件；mode 是运行时字符串，类型上统一视为文本流
     return cast(TextIO, open(file_path, mode, encoding=encoding))
+
+
+def read_json(path: str) -> Any:
+    """读取 UTF-8（兼容 BOM）JSON 文件并返回解析结果；是否为工作目录内的文件由调用方校验。
+
+        Args:
+            path: 待读取的 JSON 文件路径。
+
+        Returns:
+            解析得到的 JSON 值（对象、数组、字符串等）。
+
+        Raises:
+            OSError: 文件不存在或不可读时抛出。
+            ValueError: JSON 语法错误时抛出 json.JSONDecodeError。
+    """
+    with open(path, "r", encoding="utf-8-sig") as datafile:
+        return json.load(datafile)
 
 
 def find_images(path: str) -> list[str]:

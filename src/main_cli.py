@@ -7,7 +7,7 @@ import os
 __all__ = [
     "CHOICES", "MENU", "ask_workspace",
     "create_config_template", "interact", "read_choice", "run_choice",
-    "run_full_pipeline",
+    "run_full_pipeline", "run_headless_option",
 ]
 
 # 相对导入要求本文件作为 src 包的子模块导入；被当脚本直接跑时 __package__ 为空
@@ -22,6 +22,8 @@ if __name__ == "__main__":
 
 from .core.store import clear_scores, clear_tags
 from .flows.dictation import dictation_all, dictation_zh_all
+from .flows.headless import (TaskError, build_plan, execute_plan, format_plan,
+                             format_summary, read_task_json, validate_task_file)
 from .flows.ocr import recognize_images
 from .flows.rank import rank_library
 from .flows.story import STORY_CONCURRENCY, make_stories, story_to_pdf
@@ -55,11 +57,13 @@ MENU: str = """请选择要执行的流程：
   11. 合并 output/md 下所有 md 为一个文件并转 PDF
 【配置】
   12. 生成配置文件模板（工作目录下 geh_settings.json）
+【Headless】
+  13. 读取任务 JSON 显示解析结果，输入 y 确认后执行
 
   0. 退出"""
 
 # 菜单可选编号，必须与 MENU 保持一致；输入会先归一化，全角的 ９ 也算 9
-CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}
+CHOICES: set[str] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"}
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -156,6 +160,40 @@ def create_config_template() -> None:
     ui_log("修改配置文件后重启程序生效。")
 
 
+async def run_headless_option() -> None:
+    """选项 13：读取任务 JSON 并输出解析结果，输入 y 确认后顺序执行其中的任务。
+
+        解析失败或执行失败只输出中文提示并返回菜单，不抛出异常、不退出程序。
+
+        Returns:
+            无返回值；取消或失败时仅打印提示。
+    """
+    raw_path = input("请输入任务 JSON 的绝对路径：").strip().strip('"')
+    try:
+        data = read_task_json(raw_path)
+        plan = build_plan(data)
+        task_path = validate_task_file(raw_path, plan)
+    except TaskError as exc:
+        ui_log("任务 JSON 无效：%s", exc, level=logging.WARNING)
+        return
+    ui_log("任务 JSON 解析结果：")
+    for line in format_plan(plan, task_path):
+        ui_log("%s", line)
+    answer = input("输入 y 执行以上任务，其他内容返回菜单：").strip().lower()
+    if answer != "y":
+        ui_log("已取消，返回菜单")
+        return
+    ui_log("开始执行任务…")
+    result = await execute_plan(plan)
+    for line in format_summary(result):
+        ui_log("%s", line)
+    if result.ok:
+        ui_log("任务完成，当前工作目录：%s", workspace_dir())
+    else:
+        ui_log("任务失败：%s", result.error, level=logging.ERROR)
+        ui_log("已返回菜单，当前工作目录：%s", workspace_dir())
+
+
 async def run_choice(choice: str) -> None:
     """执行用户选择的单个流程。
 
@@ -196,6 +234,8 @@ async def run_choice(choice: str) -> None:
         await _merge_md_to_pdf()
     elif choice == "12":
         create_config_template()
+    elif choice == "13":
+        await run_headless_option()
 
 
 def _menu_title(choice: str) -> str:

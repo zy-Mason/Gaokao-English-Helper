@@ -23,6 +23,7 @@ def test_all_business_modules_imported(modules):
 
 def test_entry_importable():
     assert importlib.import_module("src.main_cli") is not None
+    assert importlib.import_module("src.main_headless") is not None
 
 
 def test_pdfpecker_not_loaded_after_imports(modules):

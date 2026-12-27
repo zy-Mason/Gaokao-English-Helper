@@ -42,3 +42,4 @@
 | [0016](0016-docs-no-inventory.md) | 文档不列流水账，接口细节以代码内文档为准 | 已采纳 |
 | [0017](0017-story-names-override.md) | 故事人名候选池由 settings 完全替换 | 已采纳 |
 | [0018](0018-prompt-files.md) | 提示词改为填写文件路径 | 已采纳 |
+| [0019](0019-headless-entry.md) | Headless 入口与任务 JSON | 已采纳 |

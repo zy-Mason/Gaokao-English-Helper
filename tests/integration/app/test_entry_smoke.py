@@ -41,13 +41,14 @@ def _write_stubs(root: Path) -> Path:
     return stubs
 
 
-def _run_entry(module: str, stubs: Path, stdin: str = "") -> subprocess.CompletedProcess[str]:
-    """在仓库根目录用文档里的模块方式启动入口，并注入 stub 依赖。"""
+def _run_entry(module: str, stubs: Path, stdin: str = "",
+               args: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
+    """在仓库根目录用文档里的模块方式启动入口（可带位置参数），并注入 stub 依赖。"""
     env = os.environ.copy()
     old_path = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = str(stubs) + (os.pathsep + old_path if old_path else "")
     return subprocess.run(
-        [sys.executable, "-m", module],
+        [sys.executable, "-m", module, *args],
         cwd=ROOT,
         env=env,
         input=stdin,
@@ -107,3 +108,22 @@ def test_cli_entry_smoke(tmp_path: Path) -> None:
     assert "启动前依赖检查：第三方依赖通过" in result.stdout
     assert "已退出" in result.stdout
     assert "Traceback" not in output
+
+
+def test_headless_entry_prints_json_summary_for_parse_error(tmp_path: Path) -> None:
+    """真实 headless 入口：任务 JSON 非法时 stdout 只输出 JSON 摘要并返回退出码 2。"""
+    stubs = _write_stubs(tmp_path)
+    workspace = tmp_path / "workspace"
+    (workspace / "images").mkdir(parents=True)
+    task = workspace / "task.json"
+    task.write_text(
+        json.dumps({"workspace": str(workspace), "tasks": []}), encoding="utf-8")
+
+    result = _run_entry("src.main_headless", stubs, args=(str(task),))
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert len(lines) == 1, result.stdout
+    payload = json.loads(lines[0])
+    assert payload["ok"] is False and payload["stage"] == "parse"
+    assert "tasks" in payload["error"]

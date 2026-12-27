@@ -1,6 +1,8 @@
 # Copyright (C) 2026 Mason 朱懿
 """CLI 菜单与入口配置应用：合并后的抽词写故事、完整流程参数交互与执行顺序。"""
 import asyncio
+import json
+import logging
 import re
 
 import pytest
@@ -162,3 +164,86 @@ def test_full_pipeline_can_keep_per_story_pdf(monkeypatch) -> None:
         ("story_to_pdf", 20, 60, 2),
         "md_dir_to_single_pdf",
     ]
+
+
+def _write_task_file(tmp_path) -> tuple[str, str]:
+    """在临时工作目录内写入任务 JSON；返回 (工作目录, 任务 JSON 路径)。"""
+    ws = tmp_path / "ws"
+    (ws / "images").mkdir(parents=True)
+    task_file = ws / "task.json"
+    task_file.write_text(json.dumps({
+        "workspace": str(ws),
+        "tasks": [
+            {"action": "ocr"},
+            {"action": "story", "pool_num": 60, "word_num": 10, "count": 2},
+        ],
+    }), encoding="utf-8")
+    return str(ws), str(task_file)
+
+
+def test_choice_13_previews_plan_and_cancels(tmp_path, monkeypatch, caplog):
+    """选项 13 输出解析结果，输入非 y 时不执行并返回菜单。"""
+    from src.flows import headless
+
+    _ws, task_file = _write_task_file(tmp_path)
+    called: list[object] = []
+
+    async def fake_execute(plan):
+        called.append(plan)
+        return headless.ExecutionResult(True, "", "", ())
+
+    monkeypatch.setattr(main_cli, "execute_plan", fake_execute)
+    _feed_inputs(monkeypatch, [task_file, "n"], [])
+    caplog.set_level(logging.INFO, logger="src.ui")
+
+    asyncio.run(main_cli.run_choice("13"))
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("任务 JSON 解析结果" in message for message in messages)
+    assert any("ocr —— 识别 images 目录为 JSON" in message for message in messages)
+    assert any("候选词条 x=60，抽取词数 y=10，故事篇数 n=2" in message
+               for message in messages)
+    assert any("已取消" in message for message in messages)
+    assert called == []
+
+
+def test_choice_13_executes_after_confirmation(tmp_path, monkeypatch, caplog):
+    """选项 13 输入 y 后执行任务并输出中文摘要。"""
+    from src.flows import headless
+
+    _ws, task_file = _write_task_file(tmp_path)
+    called: list[object] = []
+
+    async def fake_execute(plan):
+        called.append(plan)
+        return headless.ExecutionResult(
+            True, "", "",
+            (headless.TaskResult("ocr", True), headless.TaskResult("story", True)))
+
+    monkeypatch.setattr(main_cli, "execute_plan", fake_execute)
+    _feed_inputs(monkeypatch, [task_file, "y"], [])
+    caplog.set_level(logging.INFO, logger="src.ui")
+
+    asyncio.run(main_cli.run_choice("13"))
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(called) == 1
+    assert [task.action for task in called[0].tasks] == ["ocr", "story"]
+    assert any("任务全部完成：共 2 步" in message for message in messages)
+
+
+def test_choice_13_reports_invalid_json_and_returns(tmp_path, monkeypatch, caplog):
+    """选项 13 遇到无效任务 JSON 时只提示并返回，不抛异常、不执行。"""
+    ws = tmp_path / "ws"
+    (ws / "images").mkdir(parents=True)
+    broken = ws / "task.json"
+    broken.write_text(json.dumps({"workspace": str(ws), "tasks": []}),
+                      encoding="utf-8")
+    _feed_inputs(monkeypatch, [str(broken)], [])
+    caplog.set_level(logging.WARNING, logger="src.ui")
+
+    asyncio.run(main_cli.run_choice("13"))
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("任务 JSON 无效" in message and "tasks" in message
+               for message in messages)

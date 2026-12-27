@@ -4,7 +4,7 @@
 
 ## 项目
 
-高考英语单词助手（Gaokao-English-Helper）：把词汇书照片 OCR 成词条 → 打分 → 让模型写故事 → 生成默写版与写作整理 → 输出 Markdown / PDF。Python 3.11，**CLI 单入口**：命令行（`src/main_cli.py`）是唯一入口，业务逻辑在 `flows` 层。
+高考英语单词助手（Gaokao-English-Helper）：把词汇书照片 OCR 成词条 → 打分 → 让模型写故事 → 生成默写版与写作整理 → 输出 Markdown / PDF。Python 3.11，**双入口**：`src/main_cli.py` 是交互式命令行入口，`src/main_headless.py` 读取任务 JSON 无人值守执行，业务逻辑在 `flows` 层。
 
 ## 阅读顺序
 
@@ -19,6 +19,7 @@ pytest -m integration                    # 只跑集成测试
 pytest --cov                             # 覆盖率门禁（需安装 pytest-cov）
 python -m mypy                           # 类型检查，必须 0 报错
 pytest tests/live                        # 在线测试，需真实 API Key，人工按需运行
+python -m src.main_headless <任务 JSON 绝对路径>   # 无人值守执行任务清单
 ```
 
 ## 提交前

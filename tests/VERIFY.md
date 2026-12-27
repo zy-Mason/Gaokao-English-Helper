@@ -13,14 +13,14 @@
 ## verify-import-chain
 
 - **实现**：`tests/integration/contracts/test_verify_import_chain.py`
-- **检查**：四个业务包（`infra`、`core`、`llm`、`flows`）与入口（`main_cli`）都能导入；导入全部模块后 `pdfpecker` 不在 `sys.modules` 中（懒加载契约）。
+- **检查**：四个业务包（`infra`、`core`、`llm`、`flows`）与入口（`main_cli`、`main_headless`）都能导入；导入全部模块后 `pdfpecker` 不在 `sys.modules` 中（懒加载契约）。
 - **守护**：C1 依赖规范（分层与导入链）；决策 [0001](../docs/decision/0001-pdfpecker-lazy-load.md)（pdfpecker 懒加载）。
 - **运行**：`pytest tests/integration/contracts/test_verify_import_chain.py`
 
 ## verify-layers
 
 - **实现**：`tests/integration/contracts/test_verify_layers.py`
-- **检查**：依赖只允许自下而上单向（`infra(0)` / `llm(0)` → `core(1)` → `flows(2)` → `main(3)`）；`flows` 同层横向依赖必须在 `FLOWS_WHITELIST` 内。
+- **检查**：依赖只允许自下而上单向（`infra(0)` / `llm(0)` → `core(1)` → `flows(2)` → `main_cli(3)` / `main_headless(3)`）；`flows` 同层横向依赖必须在 `FLOWS_WHITELIST` 内。
 - **守护**：C1.1–C1.3。
 - **运行**：`pytest tests/integration/contracts/test_verify_layers.py`
 

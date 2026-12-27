@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 PACKAGES = ["infra", "core", "llm", "flows"]
-ENTRIES = ["src.main_cli"]
+ENTRIES = ["src.main_cli", "src.main_headless"]
 
 
 def _install_stubs() -> None:

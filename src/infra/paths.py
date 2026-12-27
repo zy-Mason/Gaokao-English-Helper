@@ -4,7 +4,7 @@ import logging
 import os
 
 __all__ = [
-    "data_dir", "ensure_in_workspace", "images_dir", "is_in_workspace",
+    "data_dir", "ensure_in_workspace", "images_dir", "is_in_workspace", "is_within",
     "item_json_path", "json_dir", "log_dir", "md_dir", "output_dir", "pdf_dir",
     "prepare_workspace", "set_workspace", "story_json_dir", "story_json_path",
     "validate_workspace", "workspace_dir",
@@ -61,13 +61,17 @@ def workspace_dir() -> str:
     return _WORKSPACE
 
 
-def images_dir() -> str:
+def images_dir(root: str | None = None) -> str:
     """工作目录下的图片根目录。
 
+        Args:
+            root: 显式指定的工作目录路径；为 None 时取当前工作目录。
+
         Returns:
-            工作目录下的 images 目录路径。
+            指定工作目录下的 images 目录路径。
     """
-    return os.path.join(workspace_dir(), "images")
+    base = workspace_dir() if root is None else root
+    return os.path.join(base, "images")
 
 
 def data_dir() -> str:
@@ -195,6 +199,25 @@ def prepare_workspace(path: str) -> str:
     return workspace
 
 
+def is_within(path: str, root: str) -> bool:
+    """判断路径是否位于指定根目录内（含根目录自身），按绝对路径比较。
+
+        Args:
+            path: 待判断的路径，可以是相对路径。
+            root: 作为边界的根目录路径。
+
+        Returns:
+            路径在根目录内时返回 True，否则返回 False。
+    """
+    root_abs = os.path.abspath(root)
+    path_abs = os.path.abspath(path)
+    # Windows 路径大小写不敏感，统一 normcase 后比较前缀
+    if os.path.normcase(path_abs) == os.path.normcase(root_abs):
+        return True
+    root_prefix = os.path.join(os.path.normcase(root_abs), "")
+    return os.path.normcase(path_abs).startswith(root_prefix)
+
+
 def is_in_workspace(path: str) -> bool:
     """判断路径是否位于工作目录内；未设置工作目录时不限制，视为在范围内。
 
@@ -207,10 +230,7 @@ def is_in_workspace(path: str) -> bool:
     root = workspace_dir()
     if not root:
         return True
-    # Windows 路径大小写不敏感，统一 normcase 后比较前缀
-    root_n = os.path.join(os.path.normcase(os.path.abspath(root)), "")
-    path_n = os.path.normcase(os.path.abspath(path))
-    return path_n == root_n.rstrip(os.sep) or path_n.startswith(root_n)
+    return is_within(path, root)
 
 
 def ensure_in_workspace(path: str, what: str = "路径") -> str:

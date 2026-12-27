@@ -165,6 +165,7 @@ python3 -m src.main_cli
 | 10 | 批量转 PDF     | 把 `output/md` 下所有 md 逐个转成 `output/pdf` 下的同名 PDF，已有同名 PDF 的跳过                       |
 | 11 | 合并全部 md 并转 PDF | 把 `output/md` 下所有 md 按文件名顺序合并成一份新的 `merged_日期_时间.md` 并转成 `output/pdf` 下的同名 PDF；历史合并产物（`merged_` 前缀）不重复参与，不会覆盖旧合并文件 |
 | 12 | 生成配置文件模板   | 在工作目录根目录生成 `geh_settings.json` 模板；已存在时拒绝覆盖，上层已有配置时提示新模板优先生效 |
+| 13 | Headless 任务 | 输入任务 JSON 的绝对路径，显示程序对它的解析结果；输入 `y` 确认后按顺序执行其中的任务，其它输入返回菜单。任务 JSON 与 `python -m src.main_headless` 共用，写法见第 8 节 |
 | 0  | 退出         |                                                             |
 
 几个小提示：
@@ -190,7 +191,8 @@ python3 -m src.main_cli
 ├── output/            # 程序自动创建
 │   ├── md/            # 生成的故事、默写版、写作整理与合并后的 Markdown（故事末尾附词汇表）
 │   └── pdf/           # 转换出的 PDF，与 md 同名
-└── geh_settings.json  # 可选配置文件，可由选项 12 生成
+├── geh_settings.json  # 可选配置文件，可由选项 12 生成
+└── task.json          # 可选 headless 任务清单（自己放进来，文件名任意）
 ```
 
 `data` 和 `output`（含 `output/md`、`output/pdf`）不用你管，启动时会自动出现。真正需要看的是 `output/md` 和 `output/pdf`。配置文件也可以放在工作目录的上级目录，程序从工作目录开始向上查找并只采用碰到的第一份。
@@ -259,7 +261,38 @@ Critics said she liked to **铁腕管理公司** 1.____________________ , and sh
 
 横线的长短按原来英文表达的长度折算（最短 4 个下划线），所以能大致看出要默写的表达有多长。
 
-## 8. 常见问题（Q\&A）
+## 8. Headless 模式（无人值守）
+
+除了菜单交互，还可以用任务 JSON 一次性描述要做的事，适合脚本或定时运行。两个入口都认同一份任务 JSON：
+
+- 无人值守：`python -m src.main_headless <任务 JSON 的绝对路径>`
+- 在菜单里：选 13，输入任务 JSON 路径，先看解析结果，输入 `y` 才执行
+
+任务 JSON 必须放在它自己声明的 `workspace` 里，例如 `<工作目录>/task.json`：
+
+```json
+{
+    "workspace": "D:\\notes\\unit1",
+    "image_source": "D:\\photos\\unit1",
+    "tasks": [
+        {"action": "ocr"},
+        {"action": "rank"},
+        {"action": "writing"},
+        {"action": "story", "pool_num": 60, "word_num": 10, "count": 2, "pdf": true},
+        {"action": "dictation_en"},
+        {"action": "merge"}
+    ]
+}
+```
+
+- `workspace`：必填，工作目录的绝对路径；任务 JSON 文件自身也必须在这个目录内。
+- `image_source`：可选，图片来源目录的绝对路径；工作目录还没有 `images` 时，用这里的图片自动复制进去，这个目录可以在工作目录之外。
+- `tasks`：按数组顺序执行，可用 `action`：`ocr`、`rank`、`writing`、`story`、`full`、`dictation_en`、`dictation_zh`、`pdf`、`merge`、`clear_scores`、`clear_tags`，分别对应第 5 节菜单的 1–11 项。`story` 与 `full` 要写 `pool_num`（x）、`word_num`（y），可选 `count`（n，1–5，默认 1）与 `pdf`（是否逐篇转 PDF，默认 `false`）；`full` 对应菜单 7 的完整流程。其它动作不能写额外字段。
+- 配置文件与 API Key 的规则和第 3 节相同（同样读工作目录及其上层的 `geh_settings.json` 与 `DEEPSEEK_API_KEY`），不会另开配置。
+- 顺序执行，某一步失败就停下：菜单 13 会显示错误并回到菜单；`main_headless` 会把执行摘要以一行 JSON 写到标准输出（日志和中文提示走标准错误），并按结果返回退出码：`0` 成功、`1` 依赖 / 工作目录 / 配置失败、`2` 任务 JSON 无效、`3` 任务执行失败。
+- 菜单 13 执行任务时会把当前工作目录切换到任务 JSON 里的 `workspace`，之后回到菜单继续操作的就是这个目录。
+
+## 9. 常见问题（Q\&A）
 
 **Q1：提示找不到 `python` 命令？**
 
@@ -281,7 +314,7 @@ Critics said she liked to **铁腕管理公司** 1.____________________ , and sh
 **Q6：想改提示词、加功能、调整打分标准？**  
 改提示词把提示词写成 `.md` 或 `.txt` 文件，再在 `geh_settings.json` 的 `prompts` 对应键里填该文件的绝对路径，六项互相独立、空字符串不覆盖；故事人名名单可以在同一文件的 `story_names` 里完全替换；改代码、加功能请看 [开发者手册](DEVELOPER.md)。
 
-## 9. 许可
+## 10. 许可
 
 本项目采用 **GNU Affero General Public License v3.0（AGPL-3.0）**，完整条款见仓库根目录的 [LICENSE](../LICENSE)。
 

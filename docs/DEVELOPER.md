@@ -4,10 +4,10 @@
 
 ## 1. 架构总览
 
-命令行走完一条"图片 → 词条 → 分数 → 故事 → PDF"的链路，代码按职责分为四层加一个入口，**依赖方向严格自下而上单向**，只能依赖同级或更低层：
+命令行走完一条"图片 → 词条 → 分数 → 故事 → PDF"的链路，代码按职责分为四层加两个入口，**依赖方向严格自下而上单向**，只能依赖同级或更低层：
 
 ```
-infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli(3)
+infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli(3) / main_headless(3)
 ```
 
 - `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
@@ -22,7 +22,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli(3)
 
 | 位置 | 职责 | 细节 |
 | --- | --- | --- |
-| `src/`（包根 + `main_cli.py` 入口） | 相对导入的根；菜单式命令行入口，只做输入校验与流程分发 | [src/README.md](../src/README.md) |
+| `src/`（包根 + `main_cli.py` / `main_headless.py` 入口） | 相对导入的根；菜单式命令行入口与 headless 入口，只做输入校验、流程分发与结果摘要 | [src/README.md](../src/README.md) |
 | `src/infra/` | 第 0 层：工作目录状态、文件读写、PDF、命令行输入、配置、启动预检与统一日志 | [src/infra/README.md](../src/infra/README.md) |
 | `src/llm/` | 第 0 层：模型客户端与提示词文本，零内部依赖 | [src/llm/README.md](../src/llm/README.md) |
 | `src/core/` | 第 1 层：数据契约、词条库、选词、渲染 | [src/core/README.md](../src/core/README.md) |
@@ -50,6 +50,10 @@ class WordItem(TypedDict):
 ### 3.1 配置文件契约
 
 `geh_settings.json` 允许的字段只有 `api_key`、`base_url`、`model`、`prompts`、`story_names`，不写 `version`。`prompts` 只允许 `ocrer`、`jsoner`、`ranker`、`translator`、`story_maker`、`writing_picker` 六个键，每个键填写提示词文件的绝对路径（仅 `.md` / `.txt`，不受工作目录沙箱限制），由 `infra.config.resolve_settings()` 读入正文后交给 `llm.prompts.configure_prompts`，`Settings.prompts` 仍是「键 → 提示词正文」；`story_names` 是非空字符串数组，完全替换故事人名候选池；任意层级的未知字段、类型错误都会在读取时抛 `ConfigError`。空字符串语义：`api_key` 空串时读取 `DEEPSEEK_API_KEY`；`base_url`、`model` 空串使用内置值；`prompts` 某键为空串或纯空白时不覆盖该项，非空值必须是绝对路径且文件存在、后缀合法、内容非空，否则抛 `ConfigError` 并指出键名与路径；`story_names` 为空数组时回退内置候选池。模板由 `infra.config.build_template()` 统一生成，字段顺序固定为 `api_key`、`base_url`、`model`、`prompts`、`story_names`。
+
+### 3.2 Headless 任务 JSON 契约
+
+`main_headless` 与交互入口的选项 13 共用任务 JSON：顶层只允许 `workspace`（必填，工作目录绝对路径）、`image_source`（可选，图片来源目录绝对路径）与 `tasks`（必填，非空数组）。每个任务只写 `action` 与对应参数：`ocr`、`rank`、`writing`、`story`、`full`、`dictation_en`、`dictation_zh`、`pdf`、`merge`、`clear_scores`、`clear_tags`；`story` 与 `full` 另带必填正整数 `pool_num`、`word_num`，可选 `count`（1 到 `STORY_CONCURRENCY`）与 `pdf`（布尔）；其余动作不接受额外字段。解析与结构校验是 `flows.headless.build_plan` 的纯函数，路径与文件系统前提由 `flows.headless.validate_task_file` 校验：任务 JSON 自身必须位于 `workspace` 内，`image_source` 不受沙箱限制；工作目录没有 `images` 时必须提供可用的 `image_source`。执行由 `flows.headless.execute_plan` 顺序跑完全部任务，失败即停并返回执行摘要；`main_headless` 把摘要以单行 JSON 写到 stdout（日志与界面文案改走 stderr），退出码 0 成功、1 依赖 / 工作目录 / 配置失败、2 任务 JSON 无效、3 任务执行失败。取舍见[决策 0019](decision/0019-headless-entry.md)。
 
 ## 4. 设计决策
 
@@ -80,7 +84,7 @@ class WordItem(TypedDict):
 
 安装、启动与 API Key 见[用户手册 · 安装与启动](USER.md#3-安装与启动)；开发额外安装 `pip install -r src/requirements-dev.txt`（pytest、pytest-cov、mypy）。
 
-所有命令都在**仓库根目录**执行，且必须用 `-m` 模块方式：`src` 是包根、内部全是相对导入，把入口当脚本直接跑（`python src/main_cli.py`）时 `__package__` 为空，入口会直接提示改用模块方式。同理调试脚本也走 `python -m src.dev.ai`。
+所有命令都在**仓库根目录**执行，且必须用 `-m` 模块方式：`src` 是包根、内部全是相对导入，把入口当脚本直接跑（`python src/main_cli.py`）时 `__package__` 为空，入口会直接提示改用模块方式。无人值守执行用 `python -m src.main_headless <任务 JSON 绝对路径>`；同理调试脚本也走 `python -m src.dev.ai`。
 
 ### 6.2 自动化测试（默认不需要 API Key）
 
@@ -117,7 +121,7 @@ git branch -d fix-xxx
 **新增一个菜单流程**
 
 1. 在 `flows/` 对应文件（或新文件）实现入口，输入校验用 `infra/cli.py`，路径用 `infra/paths.py` 派生；
-2. 同步 `main_cli.py` 的 `MENU`、`CHOICES` 与 `run_choice` 分支；
+2. 同步 `main_cli.py` 的 `MENU`、`CHOICES` 与 `run_choice` 分支；需要暴露给 headless 时同步 `flows/headless.py` 的 `TASK_ACTIONS`、`TASK_LABELS` 与 `_run_task`；
 3. `run_choice` 的分支只做“取输入 + 调用入口”，异常交给 `interact` 统一兜底；
 4. 若产生新文件，md 落在 `output/md/`、pdf 落在 `output/pdf/`，且遵守沙箱校验；
 5. 跑 `pytest`。
@@ -156,9 +160,9 @@ git branch -d fix-xxx
 ## 9. 已知边界
 
 - **同名 json 已存在则跳过**：想重新识别某张图片需手动删除 `data/json` 下对应的 json；不同图片之间仍不做词条去重。
-- **全局单工作目录**：`_WORKSPACE` 是进程级状态，一个进程同时只能处理一个工作目录；`main_cli.py` 只在开头设置一次，换目录需重启。
+- **全局单工作目录**：`_WORKSPACE` 是进程级状态，一个进程同时只能处理一个工作目录；交互入口在开头设置一次（选项 13 确认执行时会切到任务 JSON 的 `workspace`），headless 入口使用任务 JSON 的 `workspace`；多目录并发需多进程。
 - **运行时全量汇总**：打分与写故事每次都在内存里汇总 `data/json` 下全部词条文件，词条量大时汇总与选词是 O(全量) 的内存操作；打分只写回有变化的文件。
 - **多轮打分成本**：`ROUNDS=3` 意味着约 3 倍请求量，词条多时耗时与费用明显。
 - **模型链路以手动验证为主**：离线测试（`tests/` 的 `unit` / `integration`）只覆盖纯函数、基础设施与隔离后的解析/容错逻辑；`tests/live/` 目前只有 Key 校验冒烟，真实 OCR / 打分 / 写故事 / 翻译 / 写作表达整理回归仍需人工运行 `tests/live` 扩展用例或 `src/dev/` 下的脚本。
 
-许可：AGPL-3.0，详见[用户手册 · 许可](USER.md#9-许可)与根目录 [LICENSE](../LICENSE)。Copyright (C) 2026 Mason 朱懿。
+许可：AGPL-3.0，详见[用户手册 · 许可](USER.md#10-许可)与根目录 [LICENSE](../LICENSE)。Copyright (C) 2026 Mason 朱懿。

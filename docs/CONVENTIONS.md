@@ -20,7 +20,7 @@
 ### 单向依赖，不得反向
 
 ```
-infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli(3)
+infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli(3) / main_headless(3)
 ```
 
 - **C1.1** 只能依赖同层或更低层：`infra`、`llm` 不依赖内部包，`core` 只依赖第 0 层，`flows` 依赖第 0、1 层及白名单内的同层模块。
