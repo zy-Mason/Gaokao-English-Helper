@@ -65,12 +65,20 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def read_choice() -> str:
-    """读取菜单选项编号：归一化全角数字并去掉首尾空白，避免全角 ９ 被当成无效选项。"""
+    """读取菜单选项编号：归一化全角数字并去掉首尾空白，避免全角 ９ 被当成无效选项。
+
+        Returns:
+            归一化后的菜单选项编号字符串。
+    """
     return normalize_digits(input("请输入选项编号："))
 
 
 def _ask_story_params() -> tuple[int, int, int]:
-    """交互读取抽词写故事的全部参数：候选词数 x、抽取词数 y、故事篇数 n。"""
+    """交互读取抽词写故事的全部参数：候选词数 x、抽取词数 y、故事篇数 n。
+
+        Returns:
+            由用户输入得到的 (候选词数 x, 抽取词数 y, 故事篇数 n) 三元组。
+    """
     pool_num = ask_positive_int(
         "请输入候选词条数量 x（从分数最高的前 x 个里抽，x=y 即取分数最高的 y 个）：")
     word_num = ask_positive_int("请输入要抽取的单词数量 y：")
@@ -79,7 +87,11 @@ def _ask_story_params() -> tuple[int, int, int]:
 
 
 async def _merge_md_to_pdf() -> None:
-    """把 output/md 下全部 md 合并成一份并转 PDF；合并与转换是同步阻塞调用，放进线程。"""
+    """把 output/md 下全部 md 合并成一份并转 PDF；合并与转换是同步阻塞调用，放进线程。
+
+        Returns:
+            无返回值；没有可合并的 md 文件时记录提示。
+    """
     with task_context("合并转 PDF"):
         result = await asyncio.to_thread(md_dir_to_single_pdf)
     if result is None:
@@ -89,8 +101,11 @@ async def _merge_md_to_pdf() -> None:
 async def run_full_pipeline() -> None:
     """完整流程：识别 → 打分并整理写作表达 → 并发按分数概率抽词写故事 → 合并全部 md 转 PDF。
 
-    参数（x、y、n 与是否逐篇转 PDF）在开始时一次性问完，执行中途不再打断用户；
-    识别没有产出时提前结束，避免拿空词条库去写故事。
+        参数（x、y、n 与是否逐篇转 PDF）在开始时一次性问完，执行中途不再打断用户；
+        识别没有产出时提前结束，避免拿空词条库去写故事。
+
+        Returns:
+            无返回值，按上述顺序执行各流程。
     """
     pool_num, word_num, count = _ask_story_params()
     per_story_pdf = ask_yes_no(
@@ -107,14 +122,25 @@ async def run_full_pipeline() -> None:
 
 
 def _apply_settings(settings: Settings) -> None:
-    """把校验通过的配置应用到模型客户端、提示词与故事人名候选池。"""
+    """把校验通过的配置应用到模型客户端、提示词与故事人名候选池。
+
+        Args:
+            settings: 校验通过的生效配置。
+
+        Returns:
+            无返回值，直接更新模型层与提示词层的进程级配置。
+    """
     configure_client(settings.api_key, settings.base_url, settings.model)
     configure_prompts(settings.prompts)
     configure_story_names(settings.story_names)
 
 
 def create_config_template() -> None:
-    """选项 13：在工作目录根生成 geh_settings.json 模板；已存在时拒绝覆盖并打印原因。"""
+    """选项 12：在工作目录根生成 geh_settings.json 模板；已存在时拒绝覆盖并打印原因。
+
+        Returns:
+            无返回值，模板已存在时仅记录警告并提示原因。
+    """
     try:
         template_path, upper = create_template(workspace_dir())
     except ConfigError as exc:
@@ -129,7 +155,14 @@ def create_config_template() -> None:
 
 
 async def run_choice(choice: str) -> None:
-    """执行用户选择的单个流程。"""
+    """执行用户选择的单个流程。
+
+        Args:
+            choice: 菜单选项编号字符串，须在 CHOICES 中。
+
+        Returns:
+            无返回值，按 choice 分发到对应流程。
+    """
     if choice == "1":
         await recognize_images()
     elif choice == "2":
@@ -164,7 +197,14 @@ async def run_choice(choice: str) -> None:
 
 
 def _menu_title(choice: str) -> str:
-    """从 MENU 文案里取出选项编号对应的简短名称，供日志记录流程节点。"""
+    """从 MENU 文案里取出选项编号对应的简短名称，供日志记录流程节点。
+
+        Args:
+            choice: 菜单选项编号字符串。
+
+        Returns:
+            该选项在 MENU 中的简短名称；未匹配时返回“选项”加编号。
+    """
     prefix = f"  {choice}. "
     for line in MENU.splitlines():
         if line.startswith(prefix):
@@ -173,7 +213,11 @@ def _menu_title(choice: str) -> str:
 
 
 def _ask_image_source() -> str:
-    """交互读取图片来源目录：要求目录存在且下一层有图片，返回其绝对路径。"""
+    """交互读取图片来源目录：要求目录存在且下一层有图片，返回其绝对路径。
+
+        Returns:
+            有效图片来源目录的绝对路径；输入不合法时持续重问。
+    """
     while True:
         source = input(
             "工作目录下没有 images 文件夹，请输入图片来源目录（其中的图片会复制进 images）："
@@ -193,9 +237,12 @@ def _ask_image_source() -> str:
 def ask_workspace() -> str:
     """交互读取工作目录：目录必须存在；没有 images 时询问图片来源目录并复制进去。
 
-    images、data、output 都不要求预先存在，prepare_workspace 会一并创建。
-    没有 images 时先复制图片、复制成功后再切换工作目录：复制失败只提示并重问来源目录，
-    不会留下半截图片或空的 images 目录，下次启动仍会要求提供来源目录。
+        images、data、output 都不要求预先存在，prepare_workspace 会一并创建。
+        没有 images 时先复制图片、复制成功后再切换工作目录：复制失败只提示并重问来源目录，
+        不会留下半截图片或空的 images 目录，下次启动仍会要求提供来源目录。
+
+        Returns:
+            准备完成的工作目录绝对路径。
     """
     while True:
         # 去掉首尾空白，兼容从资源管理器复制的带引号路径
@@ -234,12 +281,16 @@ def ask_workspace() -> str:
 async def interact() -> None:
     """命令行交互：先确认工作目录，然后每执行完一个流程就回到菜单，直到用户选择退出。
 
-    整个程序生命周期共用一个事件循环（由 __main__ 里唯一的 asyncio.run 创建），
-    保证 AsyncOpenAI 客户端的连接池跨流程复用，不会反复重建。
+        整个程序生命周期共用一个事件循环（由 __main__ 里唯一的 asyncio.run 创建），
+        保证 AsyncOpenAI 客户端的连接池跨流程复用，不会反复重建。
+
+        Returns:
+            无返回值；用户选择 0 退出，或配置校验失败时抛 SystemExit(1)。
     """
     # 工作目录决定 data/output 的位置，必须在执行任何流程前设定
     workspace = ask_workspace()
     attach_file_handler(workspace)
+    ui_log("正在校验 API Key…")
     result = check_workspace_config(workspace)
     if not result.ok:
         ui_log("配置校验未通过：%s", result.error, level=logging.ERROR)

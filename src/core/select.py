@@ -10,8 +10,15 @@ __all__ = ["pick_by_score", "select_items"]
 def pick_by_score(items: list[WordItem], pool_num: int, pick_num: int) -> list[WordItem]:
     """按分数分配概率，从分数最高的 pool_num 个词条中抽取 pick_num 个。
 
-    分数越高被抽中的概率越大，抽样不放回；分数全为 0 时退化成等概率。
-    :return: 抽中的词条，按分数从高到低排列
+        分数越高被抽中的概率越大，抽样不放回；分数全为 0 时退化成等概率。
+
+        Args:
+            items: 候选词条列表，缺少分数时按 0 处理。
+            pool_num: 候选池大小，取分数最高的前 pool_num 个词条。
+            pick_num: 要抽取的词条数量，超过候选池大小时取满候选池。
+
+        Returns:
+            抽中的词条列表，按分数从高到低排列。
     """
     pool = sorted(items, key=lambda item: item.get(SCORE_KEY) or 0, reverse=True)[:pool_num]
     pick_num = min(pick_num, len(pool))
@@ -31,8 +38,13 @@ def select_items(items: list[WordItem], word_num: int,
                  pool_num: int | None = None) -> list[WordItem]:
     """按取词方式选出要写进故事的词条。
 
-    pool_num 为空时取分数最高的 word_num 个；指定时按分数分配概率抽取
-    word_num 个。没有分数的按 0 处理。
+        Args:
+            items: 候选词条列表，缺少分数时按 0 处理。
+            word_num: 最终选出的词条数量。
+            pool_num: 概率抽样的候选池大小；为 None 时直接取分数最高的 word_num 个。
+
+        Returns:
+            选出的词条列表；指定 pool_num 时按分数概率不放回抽取，否则按分数降序截取。
     """
     if pool_num is None:
         return sorted(items, key=lambda item: item.get(SCORE_KEY) or 0, reverse=True)[:word_num]

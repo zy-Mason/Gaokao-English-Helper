@@ -20,7 +20,16 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def configure(api_key: str, base_url: str, model: str) -> None:
-    """应用生效配置；值变化时丢弃旧客户端，下次调用按新配置重建连接池。"""
+    """应用生效配置；值变化时丢弃旧客户端，下次调用按新配置重建连接池。
+
+        Args:
+            api_key: 生效的 API Key。
+            base_url: 模型服务的 base_url。
+            model: 模型名称。
+
+        Returns:
+            无返回值；配置变化时重置客户端单例，下次请求按新配置重建连接池。
+    """
     global _API_KEY, _BASE_URL, _MODEL, _client
     if (api_key, base_url, model) == (_API_KEY, _BASE_URL, _MODEL):
         return
@@ -32,7 +41,11 @@ def configure(api_key: str, base_url: str, model: str) -> None:
 
 
 def _get_client() -> AsyncOpenAI:
-    """复用同一个客户端，避免每次请求都重建连接池。全局只有一个事件循环，客户端只建一次。"""
+    """复用同一个客户端，避免每次请求都重建连接池。全局只有一个事件循环，客户端只建一次。
+
+        Returns:
+            进程级复用的 AsyncOpenAI 客户端实例，首次调用时按当前配置创建。
+    """
     global _client
     if _client is None:
         # 传输类故障（断连、超时、408/409/429/5xx）由 SDK 退避重试 2 次（共 3 次尝试）
@@ -51,8 +64,13 @@ async def ask_ai_notool(messages: list[dict[str, Any]],
                         response_format: str = "text") -> ChatCompletionMessage:
     """返回一个message,使用.content,.reasoning_content获得内容。记得在协程里面await
 
-    messages 按普通 dict 构造，与 openai 的联合类型不完全对齐；reasoning_effort
-    允许 DeepSeek 侧的取值（如 "max"），故这几处按第三方实现放宽检查。
+        Args:
+            messages: 对话消息列表，按普通 dict 构造。
+            reasoning_effort: 推理强度，默认 high。
+            response_format: 响应格式，默认 text，可传 json_object。
+
+        Returns:
+            模型返回的 ChatCompletionMessage，正文与推理内容分别取 content 与 reasoning_content。
     """
     client = _get_client()
     started = time.perf_counter()
@@ -81,7 +99,17 @@ async def ask_ai_notool(messages: list[dict[str, Any]],
 
 def _log_usage(response: Any, elapsed: float, reasoning_effort: str,
                response_format: str) -> None:
-    """DEBUG 级别记录单次模型调用的耗时与 token 用量；DEBUG=true 时附推理内容摘要。"""
+    """DEBUG 级别记录单次模型调用的耗时与 token 用量；DEBUG=true 时附推理内容摘要。
+
+        Args:
+            response: 模型响应对象。
+            elapsed: 本次调用耗时（秒）。
+            reasoning_effort: 本次请求的推理强度。
+            response_format: 本次请求的响应格式。
+
+        Returns:
+            无返回值，仅按 DEBUG 级别输出日志。
+    """
     usage = getattr(response, "usage", None)
     if usage is not None:
         hit = getattr(usage, "prompt_cache_hit_tokens", 0) or 0
@@ -114,6 +142,13 @@ def _log_usage(response: Any, elapsed: float, reasoning_effort: str,
 
 
 def image_to_base64(image_path: str) -> str:
-    """把图片读成 base64 字符串，供视觉模型以 data URL 传入。"""
+    """把图片读成 base64 字符串，供视觉模型以 data URL 传入。
+
+        Args:
+            image_path: 图片文件路径。
+
+        Returns:
+            图片文件内容的 base64 编码字符串。
+    """
     with open(image_path, "rb") as image_file:
         return base64.b64encode(image_file.read()).decode("utf-8")

@@ -22,8 +22,14 @@ __all__ = [
 def load_items(path: str) -> list[WordItem]:
     """读取指定词条库文件并返回词条列表；文件为空时视为还没有任何词条。
 
-    内容不是 {"items": [ {...}, ... ]} 结构时抛 ValueError：畸形文件不能让调用方
-    拿到非列表结果（否则下游遍历时会以 AttributeError 之类的异常炸掉，Web 首页直接 500）。
+        内容不是 {"items": [ {...}, ... ]} 结构时抛 ValueError：畸形文件不能让调用方
+        拿到非列表结果（否则下游遍历时会以 AttributeError 之类的异常炸掉，Web 首页直接 500）。
+
+        Args:
+            path: 词条库 JSON 文件路径。
+
+        Returns:
+            文件中的词条列表；文件为空时返回空列表，结构不合法时抛 ValueError。
     """
     with get_file_object(path, "r") as datafile:
         text = datafile.read()
@@ -39,7 +45,15 @@ def load_items(path: str) -> list[WordItem]:
 
 
 def save_items(items: list[WordItem], path: str) -> str:
-    """把词条列表整体写回指定词条库文件，返回文件路径。"""
+    """把词条列表整体写回指定词条库文件，返回文件路径。
+
+        Args:
+            items: 要写入的词条列表。
+            path: 目标词条库 JSON 文件路径。
+
+        Returns:
+            写入的文件路径 path。
+    """
     with get_file_object(path, "w") as datafile:
         json.dump({ITEMS_KEY: items}, datafile, ensure_ascii=False, indent=4)
     return path
@@ -48,8 +62,14 @@ def save_items(items: list[WordItem], path: str) -> str:
 def load_library(directory: str) -> list[tuple[str, list[WordItem]]]:
     """读取目录下全部词条文件，按文件名排序返回 [(文件路径, 词条列表), ...]。
 
-    目录不存在时返回空列表（首次识别前还没有词条文件）。单个文件畸形时记录
-    原因并跳过，不让一张图片的坏文件挡住其它图片的词条。
+        目录不存在时返回空列表（首次识别前还没有词条文件）。单个文件畸形时记录
+        原因并跳过，不让一张图片的坏文件挡住其它图片的词条。
+
+        Args:
+            directory: 存放词条 JSON 文件的目录路径。
+
+        Returns:
+            按文件名排序的 (文件路径, 词条列表) 列表，无法读取的文件会被跳过。
     """
     groups: list[tuple[str, list[WordItem]]] = []
     for path in find_json_files(directory):
@@ -61,12 +81,26 @@ def load_library(directory: str) -> list[tuple[str, list[WordItem]]]:
 
 
 def flatten_library(groups: list[tuple[str, list[WordItem]]]) -> list[WordItem]:
-    """把按文件分组的词条汇总成一份列表，供打分与写故事在全局范围内选词。"""
+    """把按文件分组的词条汇总成一份列表，供打分与写故事在全局范围内选词。
+
+        Args:
+            groups: 按文件分组的词条列表，每组为 (文件路径, 词条列表)。
+
+        Returns:
+            合并所有分组后的单一词条列表。
+    """
     return [item for _, items in groups for item in items]
 
 
 def clear_scores(directory: str) -> int:
-    """把目录下全部词条文件的分数置为 None，供重新打分；返回被清除的分数个数。"""
+    """把目录下全部词条文件的分数置为 None，供重新打分；返回被清除的分数个数。
+
+        Args:
+            directory: 存放词条 JSON 文件的目录路径。
+
+        Returns:
+            被清除分数的词条个数；目录下没有词条文件时返回 0。
+    """
     groups = load_library(directory)
     if not groups:
         ui_log("%s 下没有词条文件，没有需要清除的分数", directory)
@@ -86,7 +120,14 @@ def clear_scores(directory: str) -> int:
 
 
 def clear_tags(directory: str) -> int:
-    """把目录下全部词条文件的标签置为 None，供重新打标签；返回被清除的标签个数。"""
+    """把目录下全部词条文件的标签置为 None，供重新打标签；返回被清除的标签个数。
+
+        Args:
+            directory: 存放词条 JSON 文件的目录路径。
+
+        Returns:
+            被清除标签的词条个数；目录下没有词条文件时返回 0。
+    """
     groups = load_library(directory)
     if not groups:
         ui_log("%s 下没有词条文件，没有需要清除的标签", directory)

@@ -16,6 +16,11 @@ from .samples import SAMPLE_OCR_TEXT
 
 
 async def _main() -> None:
+    """把示例 OCR 文本转成词条列表并打印，用于验证 aijsoner 的输出格式。
+
+        Returns:
+            无返回值，直接把转换结果打印到标准输出。
+    """
     print(await aijsoner(SAMPLE_OCR_TEXT))
 
 

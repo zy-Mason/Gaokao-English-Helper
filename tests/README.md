@@ -11,7 +11,7 @@
 | 目录 | marker | 判定 | 运行方式 |
 | --- | --- | --- | --- |
 | `tests/unit/` | `unit` | 只验证单个模块行为；模型、HTTP、`input` 等外部依赖全用 monkeypatch/stub/mock 隔离，数据用 `tmp_path` 或夹具自建，用例互不影响、与执行顺序无关 | `pytest -m unit` |
-| `tests/integration/` | `integration` | 跨模块协作链路与仓库级契约：真实落盘、导入链、依赖分层、`__all__`、文档对齐、菜单同步、测试卫生契约 | `pytest -m integration` |
+| `tests/integration/` | `integration` | 跨模块协作链路与仓库级契约：真实落盘、导入链、依赖分层、`__all__`、文档对齐、函数 docstring 规范、菜单同步、测试卫生契约 | `pytest -m integration` |
 | `tests/live/` | `live` | 真实配置访问模型服务，会消耗额度；不进 `testpaths`，未显式指定时收集阶段直接跳过 | `pytest tests/live` |
 
 - 离线测试（unit + integration）**不联网、不需要 API Key**，缺 `openai` / `nicegui` 时由 `tests/conftest.py` 注入 stub。
@@ -25,7 +25,7 @@
 | 目录 | 子目录 | 放什么 |
 | --- | --- | --- |
 | `tests/unit/` | `core/` `flows/` `infra/` `llm/` `dev/` | 与 `src` 的五个包一一对应：一个模块的单元测试放进它所属包的子目录 |
-| `tests/integration/` | `contracts/` | 全仓库契约：导入链、依赖分层、`__all__`、文档对齐、菜单同步、测试卫生 |
+| `tests/integration/` | `contracts/` | 全仓库契约：导入链、依赖分层、`__all__`、文档对齐、函数 docstring 规范、菜单同步、测试卫生 |
 | `tests/integration/` | `flows/` | 业务流程链路：OCR、故事、默写、写作整理、日志上下文、真实样本回归 |
 | `tests/integration/` | `app/` | 入口与配置装配：工作目录配置校验、命令行与 Web 的工作目录设置、Web 日志 |
 | `tests/integration/` | `llm/` | 模型客户端白盒日志 |

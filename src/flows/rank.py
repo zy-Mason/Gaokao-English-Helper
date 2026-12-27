@@ -33,7 +33,14 @@ MAX_ATTEMPTS = 3
 
 
 def _parse_score(value: Any) -> int:
-    """把模型给的分数规范成 1-10 的整数。"""
+    """把模型给的分数规范成 1-10 的整数。
+
+        Args:
+            value: 模型返回的原始分数。
+
+        Returns:
+            规范到 1–10 范围内的整数；无法解析时抛 ValueError。
+    """
     try:
         score = int(float(value))
     except (TypeError, ValueError):
@@ -44,8 +51,14 @@ def _parse_score(value: Any) -> int:
 async def _score_batch(batch: list[WordItem]) -> list[int]:
     """把一批词条交给模型打分，返回与 batch 等长、顺序一致的整数分数列表。
 
-    JSON 解析、条数校验与不合格重发由 ask_json_with_retry 统一处理，
-    这里只把通过校验的 items 里的 score 规范化，en 和 zh 保留原文。
+        JSON 解析、条数校验与不合格重发由 ask_json_with_retry 统一处理，
+        这里只把通过校验的 items 里的 score 规范化，en 和 zh 保留原文。
+
+        Args:
+            batch: 一批待打分词条。
+
+        Returns:
+            与 batch 等长、顺序一致的 1–10 整数分数列表。
     """
     payload: list[dict[str, str]] = [
         {EN_KEY: item[EN_KEY], ZH_KEY: item[ZH_KEY]} for item in batch]
@@ -60,16 +73,17 @@ async def _score_batch(batch: list[WordItem]) -> list[int]:
 
 
 async def score_items(items: list[WordItem]) -> list[WordItem]:
-    """
-    list[WordItem]：返回与传入列表等长、顺序一致的新列表，每个元素是原词条的一份副本，但额外带上了 "score" 键。
-    随机分组、重复 ROUNDS 轮打分后取平均，返回带一位小数 score 的新列表。
-    每轮把所有词条重新随机打乱后按 BATCH_SIZE 切组，所有组并发请求（受
-    MAX_CONCURRENCY 限制），各轮分数求平均；不改动传入的列表。
-    打乱范围就是传入的整个列表：调用方（rank_library）传入的是全部图片词条的汇总，
-    所以同一批里会混着不同图片的词条，不会局限于单个文件。
-    传输故障由 SDK 重试（max_retries=2），内容不合格由 ask_json_with_retry
-    在同一对话里追问（最多 MAX_ATTEMPTS 次）；仍失败的组跳过、该轮这些词条
-    不计分，保留原分数（通常仍是 None），下次运行会补打。
+    """给传入词条随机分组、重复 ROUNDS 轮打分后取平均，返回带一位小数 score 的新列表。
+
+        每轮把所有词条重新随机打乱后按 BATCH_SIZE 切组，所有组并发请求（受
+        MAX_CONCURRENCY 限制），各轮分数求平均；不改动传入的列表。
+
+        Args:
+            items: 待打分词条列表，调用方传入的列表不会被修改。
+
+        Returns:
+            与输入等长、顺序一致的新词条列表，每项带一位小数 score；
+            一轮都没成功的词条保留原分数。
     """
     if not items:
         return []
@@ -91,6 +105,14 @@ async def score_items(items: list[WordItem]) -> list[WordItem]:
                            order[start:start + BATCH_SIZE]))
 
     async def run(group: tuple[int, int, int, list[int]]) -> list[int]:
+        """并发执行一轮中的一个打分分组。
+
+            Args:
+                group: (轮次, 组内序号, 组总数, 词条下标列表) 元组。
+
+            Returns:
+                与该组下标顺序一致的整数分数列表。
+        """
         round_index, group_index, group_count, indices = group
         with task_context(f"打分 第{round_index}轮 {group_index}/{group_count}组"):
             async with semaphore:
@@ -127,8 +149,14 @@ async def score_items(items: list[WordItem]) -> list[WordItem]:
 async def rank_json(sourecjsonpath: str) -> list[WordItem]:
     """读取 sourecjsonpath 指定的单个词条文件，给未打分的词条打分并写回，返回全部词条。
 
-    词条结构见 schema.WordItem，score 是多轮打分后保留一位小数的
-    平均分；已带合法 score 的词条会跳过，所以重复运行不会重复请求模型。
+        词条结构见 schema.WordItem，score 是多轮打分后保留一位小数的
+        平均分；已带合法 score 的词条会跳过，所以重复运行不会重复请求模型。
+
+        Args:
+            sourecjsonpath: 单个词条库 JSON 文件路径。
+
+        Returns:
+            写回后的全部词条列表；文件为空时返回空列表。
     """
     started = time.perf_counter()
     items = load_items(sourecjsonpath)
@@ -154,9 +182,10 @@ async def rank_json(sourecjsonpath: str) -> list[WordItem]:
 async def rank_library() -> list[WordItem]:
     """给 data/json 下全部图片词条文件中未打分的词条打分并写回，返回汇总后的全部词条。
 
-    运行时把每张图片的词条文件读成一个全局列表再挑未打分的词条，score_items
-    在这个全局列表上每轮重新 shuffle，所以分组跨文件混合、不局限于单张图片。
-    分数按来源写回各自的文件；已带合法分数的词条跳过，重复运行不会重复请求模型。
+        分数按来源写回各自的文件；已带合法分数的词条跳过，重复运行不会重复请求模型。
+
+        Returns:
+            汇总后的全部词条列表；词条库为空时返回空列表。
     """
     started = time.perf_counter()
     directory = json_dir()

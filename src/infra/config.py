@@ -65,6 +65,11 @@ class KeyCheckResult:
 
     @property
     def ok(self) -> bool:
+        """校验结论 kind 为 ok 时返回 True。
+
+            Returns:
+                API Key 校验通过时返回 True，其余情况返回 False。
+        """
         return self.kind == "ok"
 
 
@@ -79,7 +84,14 @@ class ConfigCheckResult:
 
 
 def discover_config(workspace_root: str) -> str | None:
-    """从工作目录的绝对路径逐级向上查找 geh_settings.json，命中第一个文件即停止。"""
+    """从工作目录的绝对路径逐级向上查找 geh_settings.json，命中第一个文件即停止。
+
+        Args:
+            workspace_root: 起始工作目录路径。
+
+        Returns:
+            命中的 geh_settings.json 绝对路径；一直查到根目录仍未找到时返回 None。
+    """
     current = os.path.abspath(workspace_root)
     while True:
         candidate = os.path.join(current, CONFIG_FILENAME)
@@ -92,7 +104,14 @@ def discover_config(workspace_root: str) -> str | None:
 
 
 def load_config(path: str) -> dict[str, Any]:
-    """读取并校验配置文件结构，返回原始字段字典；语法、未知字段、类型错误均抛 ConfigError。"""
+    """读取并校验配置文件结构，返回原始字段字典；语法、未知字段、类型错误均抛 ConfigError。
+
+        Args:
+            path: 配置文件路径。
+
+        Returns:
+            原始配置字段字典；语法、未知字段或类型错误时抛 ConfigError。
+    """
     try:
         with open(path, "r", encoding="utf-8") as datafile:
             text = datafile.read()
@@ -133,7 +152,15 @@ def load_config(path: str) -> dict[str, Any]:
 
 
 def _normalize_base_url(value: str, label: str) -> str:
-    """校验 base_url 为 http/https 地址并规范化为末尾带一个 / 的形式。"""
+    """校验 base_url 为 http/https 地址并规范化为末尾带一个 / 的形式。
+
+        Args:
+            value: 待校验的 base_url 字符串。
+            label: 错误信息中显示的配置来源标签。
+
+        Returns:
+            末尾带一个斜杠的规范化地址；地址非法时抛 ConfigError。
+    """
     text = value.strip()
     if not text:
         raise ConfigError(f"{label}：字段 base_url 不能为空白字符串")
@@ -153,7 +180,15 @@ def _normalize_base_url(value: str, label: str) -> str:
 
 
 def resolve_settings(path: str | None, raw: dict[str, Any]) -> Settings:
-    """把原始配置字典合并环境变量与内置值，得到生效配置。"""
+    """把原始配置字典合并环境变量与内置值，得到生效配置。
+
+        Args:
+            path: 命中的配置文件路径，未命中时为 None。
+            raw: 原始配置字段字典。
+
+        Returns:
+            合并后的生效 Settings；字段非法时抛 ConfigError。
+    """
     label = path or CONFIG_FILENAME
     api_key = raw.get("api_key", "")
     if api_key == "":
@@ -185,7 +220,11 @@ def resolve_settings(path: str | None, raw: dict[str, Any]) -> Settings:
 
 
 def build_template() -> dict[str, Any]:
-    """返回配置文件模板：base_url 与 model 填内置值，其余字段为空字符串或空数组。"""
+    """返回配置文件模板：base_url 与 model 填内置值，其余字段为空字符串或空数组。
+
+        Returns:
+            含默认 base_url、model 与空 api_key、prompts、story_names 的模板字典。
+    """
     return {
         "api_key": "",
         "base_url": DEFAULT_BASE_URL,
@@ -198,8 +237,14 @@ def build_template() -> dict[str, Any]:
 def create_template(workspace_root: str) -> tuple[str, str | None]:
     """在工作目录根写入模板，返回 (模板路径, 上层已有配置路径或 None)。
 
-    工作目录根已有 geh_settings.json 时抛 ConfigError，不覆盖。上层存在配置时
-    仍写入模板，第二个返回值提供上层路径供调用方提示模板会优先生效。
+        工作目录根已有 geh_settings.json 时抛 ConfigError，不覆盖。上层存在配置时
+        仍写入模板，第二个返回值提供上层路径供调用方提示模板会优先生效。
+
+        Args:
+            workspace_root: 工作目录路径。
+
+        Returns:
+            (生成的模板路径, 上层已有配置路径或 None)；已有配置时抛 ConfigError。
     """
     root = os.path.abspath(workspace_root)
     target = os.path.join(root, CONFIG_FILENAME)
@@ -218,7 +263,16 @@ def create_template(workspace_root: str) -> tuple[str, str | None]:
 
 
 def check_api_key(base_url: str, api_key: str) -> KeyCheckResult:
-    """请求 <base_url>models 校验 Key；区分缺失、无效、余额不足、服务与网络异常。"""
+    """请求 <base_url>models 校验 Key；区分缺失、无效、余额不足、服务与网络异常。
+
+        Args:
+            base_url: 模型服务的 base_url，末尾带斜杠。
+            api_key: 待校验的 API Key。
+
+        Returns:
+            描述校验结论的 KeyCheckResult，kind 取 ok / missing / invalid /
+            insufficient / http_error / network。
+    """
     if not api_key or not api_key.strip():
         return KeyCheckResult(
             "missing",
@@ -260,8 +314,14 @@ def check_api_key(base_url: str, api_key: str) -> KeyCheckResult:
 def check_workspace_config(workspace_root: str) -> ConfigCheckResult:
     """查找配置并校验 Key；无配置且 Key 缺失/无效时在工作目录根自动创建模板。
 
-    自动创建只发生在扫描不到任何配置文件、且失败类型为 missing 或 invalid 时。
-    已有配置不修改；其他失败类型（余额不足/服务异常/网络不可用/解析错误）不创建。
+        自动创建只发生在扫描不到任何配置文件、且失败类型为 missing 或 invalid 时。
+        已有配置不修改；其他失败类型（余额不足/服务异常/网络不可用/解析错误）不创建。
+
+        Args:
+            workspace_root: 工作目录路径。
+
+        Returns:
+            描述配置与 Key 校验结果的 ConfigCheckResult；校验通过时 settings 非 None。
     """
     path = discover_config(workspace_root)
     if path is not None:
@@ -307,7 +367,14 @@ def check_workspace_config(workspace_root: str) -> ConfigCheckResult:
 
 
 def guide_text(result: ConfigCheckResult) -> str:
-    """生成与校验结果配套的中文修改引导。"""
+    """生成与校验结果配套的中文修改引导。
+
+        Args:
+            result: 工作目录配置校验结果。
+
+        Returns:
+            提示修改配置文件、设置环境变量或检查网络的中文引导文本。
+    """
     lines: list[str] = []
     if result.created_template:
         lines.append(f"已在工作目录生成配置文件模板：{result.created_template}")

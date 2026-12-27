@@ -43,7 +43,14 @@ _MODEL_TAGS: tuple[str, ...] = ("practical", "continuation", "both")
 
 
 def _parse_tag(value: Any) -> str:
-    """把模型返回的标签规范成允许取值；不在模型允许集合内时抛 ValueError 触发追问重发。"""
+    """把模型返回的标签规范成允许取值；不在模型允许集合内时抛 ValueError 触发追问重发。
+
+        Args:
+            value: 模型返回的原始标签值。
+
+        Returns:
+            规范后的模型允许标签；不在允许集合内时抛 ValueError。
+    """
     tag = normalize_tag(value)
     if tag not in _MODEL_TAGS:
         raise ValueError(f"无法解析的标签：{value!r}")
@@ -51,17 +58,28 @@ def _parse_tag(value: Any) -> str:
 
 
 def _en_key(value: Any) -> str:
-    """按忽略首尾空白与大小写的方式匹配 en，与历史校验口径一致。"""
+    """按忽略首尾空白与大小写的方式匹配 en，与历史校验口径一致。
+
+        Args:
+            value: 待归一化的英文词条，可为 None。
+
+        Returns:
+            去首尾空白并转为小写的英文字符串，用于匹配。
+    """
     return str(value or "").strip().casefold()
 
 
 async def tag_page(items: list[WordItem]) -> list[str]:
     """把一页词条（只含 en/zh，不含分数与已有标签）交给模型，返回与输入等长顺序一致的标签列表。
 
-    模型可以只输出有用的词条、不要求原样输出与顺序，也不输出 zh；返回项只需 en
-    在输入词条范围内且标签属于模型允许取值。非空输入返回空列表会触发追问；
-    被模型丢弃的词条在本地记为 unimportant，保证标签落盘后重跑不重复请求；
-    en/zh 始终使用本地词条，不信任模型回填。
+        模型可以只输出有用的词条、不要求原样输出与顺序，也不输出 zh；被模型丢弃的
+        词条在本地记为 unimportant，en/zh 始终使用本地词条，不信任模型回填。
+
+        Args:
+            items: 一页待打标签的词条（只含 en/zh）。
+
+        Returns:
+            与输入等长、顺序一致的标签列表；被模型丢弃的词条记为 unimportant。
     """
     payload: list[dict[str, str]] = [
         {EN_KEY: item[EN_KEY], ZH_KEY: item[ZH_KEY]} for item in items]
@@ -74,6 +92,14 @@ async def tag_page(items: list[WordItem]) -> list[str]:
         by_en.setdefault(_en_key(item[EN_KEY]), []).append(index)
 
     def parse(results: list[dict[str, Any]]) -> list[str]:
+        """校验模型返回的标签条目并按本地词条顺序回填标签。
+
+            Args:
+                results: 模型返回的标签条目列表。
+
+            Returns:
+                与输入 items 等长、顺序一致的标签列表；校验不通过时抛 ValueError。
+        """
         if items and not results:
             raise ValueError("items 为空：请从输入词条中选出有用的词条，只有确实不重要的才可丢弃")
         chosen: dict[str, str] = {}
@@ -100,9 +126,11 @@ async def tag_page(items: list[WordItem]) -> list[str]:
 async def tag_library() -> list[WordItem]:
     """给 data/json 下每页未打标签的词条打一次标签并写回原文件，返回汇总后的全部词条。
 
-    每页一组请求（页内未打标签的词条一起发），不对同一批词条多轮重复请求；
-    已有合法标签的词条跳过，重复运行不重复付费。单页最终失败只打印并跳过，
-    该页词条保持未打标签，下次运行自动补打。标签写回各自文件，不修改 en/zh/score。
+        已有合法标签的词条跳过；单页最终失败只打印并跳过，该页词条保持未打标签，
+        下次运行自动补打。标签写回各自文件，不修改 en/zh/score。
+
+        Returns:
+            汇总后的全部词条列表；词条库为空时返回空列表。
     """
     started = time.perf_counter()
     directory = json_dir()
@@ -125,6 +153,15 @@ async def tag_library() -> list[WordItem]:
     semaphore = asyncio.Semaphore(PICK_CONCURRENCY)
 
     async def run(file_index: int, pending: list[WordItem]) -> list[str]:
+        """并发执行一个文件的标签请求。
+
+            Args:
+                file_index: 该文件在 groups 中的下标。
+                pending: 该文件内待打标签的词条列表。
+
+            Returns:
+                与 pending 等长、顺序一致的标签列表。
+        """
         page = os.path.basename(groups[file_index][0])
         with task_context(f"标签 {page}"):
             async with semaphore:
@@ -165,8 +202,13 @@ async def tag_library() -> list[WordItem]:
 def build_markdown(items: list[WordItem]) -> str:
     """把已打标签的词条整理成一份 md：应用文与读后续写各一个四列表格。
 
-    both 同时进入两个章节，unimportant 不展示；同一章节内完全相同的 (en, zh) 去重；
-    两个章节都没有可展示词条时返回空串，由调用方决定不落盘。
+        both 同时进入两个章节，unimportant 不展示；同一章节内完全相同的 (en, zh) 去重。
+
+        Args:
+            items: 已打标签的词条列表。
+
+        Returns:
+            含应用文与读后续写两个章节的 Markdown 文本；无可展示词条时返回空字符串。
     """
     sections: list[str] = []
     for title, accepted in _SECTIONS:
@@ -192,7 +234,11 @@ def build_markdown(items: list[WordItem]) -> str:
 
 
 async def writing_to_pdf() -> tuple[str, str] | None:
-    """给词条打标签并落盘，按标签生成两列对照 md 并转 PDF；无可整理内容时返回 None。"""
+    """给词条打标签并落盘，按标签生成两列对照 md 并转 PDF；无可整理内容时返回 None。
+
+        Returns:
+            (写作表达 md 路径, pdf 路径) 二元组；词条库或可整理内容为空时返回 None。
+    """
     started = time.perf_counter()
     items = await tag_library()
     if not items:

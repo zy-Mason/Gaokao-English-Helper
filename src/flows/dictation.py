@@ -37,7 +37,14 @@ MAX_ATTEMPTS = 3
 
 
 def _blank_length(english: str) -> int:
-    """按英文原表达的可见字符数（不计空白）折算横线长度。"""
+    """按英文原表达的可见字符数（不计空白）折算横线长度。
+
+        Args:
+            english: 加粗英文原文。
+
+        Returns:
+            按可见字符数折算且不小于 MIN_UNDERLINE 的横线长度。
+    """
     length = len(re.sub(r"\s", "", english))
     return max(MIN_UNDERLINE, math.ceil(length * UNDERLINE_RATIO))
 
@@ -45,12 +52,26 @@ def _blank_length(english: str) -> int:
 def add_blanks(text: str) -> str:
     """在每个加粗片段后面补上带序号的横线，返回处理后的文本。
 
-    形如 **Crowds jammed the entrance** 1.___________to Voss Dynamics，
-    横线长度随加粗部分长度变化，序号在全文内依次递增。
+        形如 **Crowds jammed the entrance** 1.___________to Voss Dynamics，
+        横线长度随加粗部分长度变化，序号在全文内依次递增。
+
+        Args:
+            text: 含加粗片段的故事原文。
+
+        Returns:
+            每个加粗片段后追加递增序号与横线后的文本。
     """
     number = 0
 
     def replace(match: re.Match) -> str:
+        """为单个加粗片段追加递增序号与横线。
+
+            Args:
+                match: 一个加粗片段的正则匹配对象。
+
+            Returns:
+                原加粗片段加上递增序号与折算长度横线后的文本。
+        """
         nonlocal number
         number += 1
         underscores = _blank_length(match.group(1))
@@ -62,7 +83,13 @@ def add_blanks(text: str) -> str:
 def _load_story_json(md_path: str) -> dict[str, Any]:
     """读取故事同主名的数据 json，返回含纯故事原文与词汇清单的对象。
 
-    缺失或格式无效时抛异常，不回退去解析末尾混有词汇表的 md，避免默写题泄露答案。
+        缺失或格式无效时抛异常，不回退去解析末尾混有词汇表的 md，避免默写题泄露答案。
+
+        Args:
+            md_path: 故事 md 路径，用于派生同主名故事数据 json 路径。
+
+        Returns:
+            含 story 原文与 items 词汇清单的对象；文件缺失或结构无效时抛异常。
     """
     path = story_json_path(md_path)
     if not os.path.isfile(path):
@@ -80,8 +107,11 @@ def _load_story_json(md_path: str) -> dict[str, Any]:
 def dictation(md_path: str) -> str:
     """给故事原文里每个加粗英文后面加默写横线，落盘到 output/md，返回新 md 路径。
 
-    :param md_path: 故事 md 路径，用于派生同名故事数据 json 与默写版文件名
-    :return: 默写版 md 路径（原文件名加 _dictation 后缀，位于 output/md）
+        Args:
+            md_path: 故事 md 路径，用于派生同名故事数据 json 与默写版文件名。
+
+        Returns:
+            默写版 md 路径（原文件名加 _dictation 后缀，位于 output/md）。
     """
     started = time.perf_counter()
     if not os.path.isfile(md_path):
@@ -102,8 +132,10 @@ def dictation(md_path: str) -> str:
 async def dictation_all() -> list[tuple[str, str]]:
     """为 output/md 下所有故事生成英文默写版 md 并转 PDF，返回成功的 (md, pdf) 列表。
 
-    逐篇调用 dictation 生成 md 后转 PDF；单篇失败（如缺少故事数据文件）
-    只记录并跳过，不影响同批其他故事。没有故事时记录警告并返回空列表。
+        逐篇调用 dictation 生成 md 后转 PDF；单篇失败只记录并跳过，不影响同批其他故事。
+
+        Returns:
+            成功生成的 (默写版 md 路径, pdf 路径) 列表；没有故事时返回空列表。
     """
     started = time.perf_counter()
     stories = find_story_mds()
@@ -133,7 +165,16 @@ async def dictation_all() -> list[tuple[str, str]]:
 
 
 def _context_of(text: str, start: int, end: int) -> str:
-    """取加粗片段所在段落作为翻译上下文：同一表达在不同语境下意思可能不同。"""
+    """取加粗片段所在段落作为翻译上下文：同一表达在不同语境下意思可能不同。
+
+        Args:
+            text: 故事原文。
+            start: 加粗片段在 text 中的起始下标。
+            end: 加粗片段在 text 中的结束下标。
+
+        Returns:
+            加粗片段所在段落（以空行分隔）去首尾空白后的文本。
+    """
     left = text.rfind("\n\n", 0, start)
     left = 0 if left == -1 else left + 2
     right = text.find("\n\n", end)
@@ -142,14 +183,29 @@ def _context_of(text: str, start: int, end: int) -> str:
 
 
 def _bold_entries(text: str) -> list[tuple[str, str]]:
-    """按出现顺序返回每个加粗片段的 (英文, 所在段落)。"""
+    """按出现顺序返回每个加粗片段的 (英文, 所在段落)。
+
+        Args:
+            text: 含加粗片段的故事原文。
+
+        Returns:
+            按出现顺序排列的 (英文, 所在段落) 列表。
+    """
     return [(match.group(1), _context_of(text, match.start(), match.end()))
             for match in BOLD_PATTERN.finditer(text)]
 
 
 def _build_mapping(entries: list[tuple[str, str]],
                    items: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
-    """把模型返回的 items 按输入顺序组装成 {(英文, 段落): 中文}；缺译文时抛 ValueError。"""
+    """把模型返回的 items 按输入顺序组装成 {(英文, 段落): 中文}；缺译文时抛 ValueError。
+
+        Args:
+            entries: 按输入顺序排列的 (英文, 所在段落) 序列。
+            items: 模型返回的词条对象列表。
+
+        Returns:
+            以 (英文, 所在段落) 为键、中文译文为值的映射；某条缺译文时抛 ValueError。
+    """
     mapping: dict[tuple[str, str], str] = {}
     for index, (entry, item) in enumerate(zip(entries, items), 1):
         zh = str(item.get(ZH_KEY) or "").strip()
@@ -162,8 +218,14 @@ def _build_mapping(entries: list[tuple[str, str]],
 async def _translate(entries: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
     """把加粗片段连同所在段落交给模型翻译，返回 {(英文, 段落): 中文} 的映射。
 
-    JSON 解析、条数校验、en 对应校验与不合格重发由 ask_json_with_retry 统一处理，
-    _build_mapping 作为业务解析回调，缺译文时同样触发重发。
+        JSON 解析、条数校验、en 对应校验与不合格重发由 ask_json_with_retry 统一处理，
+        _build_mapping 作为业务解析回调，缺译文时同样触发重发。
+
+        Args:
+            entries: 去重后的 (英文, 所在段落) 序列。
+
+        Returns:
+            以 (英文, 所在段落) 为键、中文译文为值的映射。
     """
     payload: list[dict[str, str]] = [
         {EN_KEY: english, "context": context} for english, context in entries]
@@ -180,14 +242,28 @@ async def _translate(entries: list[tuple[str, str]]) -> dict[tuple[str, str], st
 def _add_zh_blanks(text: str, translations: list[str]) -> str:
     """把每个加粗英文换成对应中文译文，并在后面补上带序号的默写横线。
 
-    translations 按加粗出现顺序给出每条译文，形如
-    **Crowds jammed the entrance** → **人群挤满了入口** 1.___________，
-    横线长度按英文原文折算，方便学生对着中文默写英文。
+        translations 按加粗出现顺序给出每条译文，横线长度按英文原文折算，
+        方便学生对着中文默写英文。
+
+        Args:
+            text: 含加粗英文的故事原文。
+            translations: 按加粗出现顺序给出的中文译文列表。
+
+        Returns:
+            把加粗英文替换为对应中文并追加带序号横线后的文本。
     """
     iterator = iter(translations)
     number = 0
 
     def replace(match: re.Match) -> str:
+        """为单个加粗片段替换为中文译文并追加序号与横线。
+
+            Args:
+                match: 一个加粗片段的正则匹配对象。
+
+            Returns:
+                替换成下一条中文译文并追加递增序号与横线后的文本。
+        """
         nonlocal number
         number += 1
         english = match.group(1)
@@ -199,7 +275,15 @@ def _add_zh_blanks(text: str, translations: list[str]) -> str:
 
 def _load_vocab_zh(items: Any,
                    occurrences: list[tuple[str, str]]) -> list[str] | None:
-    """按加粗出现顺序从故事 json 的 items 返回中文译文；失效时返回 None 回退翻译。"""
+    """按加粗出现顺序从故事 json 的 items 返回中文译文；失效时返回 None 回退翻译。
+
+        Args:
+            items: 故事数据 json 中的词汇清单字段。
+            occurrences: 正文中按出现顺序的 (英文, 所在段落) 列表。
+
+        Returns:
+            与 occurrences 一一对应的中文译文列表；清单缺失或校验失败时返回 None。
+    """
     try:
         if not isinstance(items, list) or len(items) != len(occurrences):
             raise ValueError("词汇清单条数与正文加粗不一致")
@@ -223,11 +307,14 @@ def _load_vocab_zh(items: Any,
 async def dictation_zh(md_path: str) -> tuple[str, str]:
     """把故事原文里每个加粗英文翻译成中文并补默写横线，落盘 output/md 与 output/pdf。
 
-    从故事同名 json 读取纯故事原文与词汇清单，优先复用清单里逐处加粗的中文译文；
-    清单缺失、损坏或与原文加粗序列对不上时，整体回退到模型翻译。
+        从故事同名 json 读取纯故事原文与词汇清单，优先复用清单里逐处加粗的中文译文；
+        清单缺失、损坏或与原文加粗序列对不上时，整体回退到模型翻译。
 
-    :param md_path: 故事 md 路径，用于派生同名故事数据 json 与默写版文件名
-    :return: (中文默写版 md 路径, pdf 路径)，文件名加 _dictation_zh 后缀
+        Args:
+            md_path: 故事 md 路径，用于派生同名故事数据 json 与默写版文件名。
+
+        Returns:
+            (中文默写版 md 路径, pdf 路径) 二元组；原文没有加粗时抛 ValueError。
     """
     started = time.perf_counter()
     if not os.path.isfile(md_path):
@@ -272,8 +359,10 @@ async def dictation_zh(md_path: str) -> tuple[str, str]:
 async def dictation_zh_all() -> list[tuple[str, str]]:
     """为 output/md 下所有故事生成中文默写版 md 并转 PDF，返回成功的 (md, pdf) 列表。
 
-    逐篇调用 dictation_zh；单篇失败（如缺少故事数据文件、原文没有加粗）
-    只记录并跳过，不影响同批其他故事。没有故事时记录警告并返回空列表。
+        逐篇调用 dictation_zh；单篇失败只记录并跳过，不影响同批其他故事。
+
+        Returns:
+            成功生成的 (中文默写版 md 路径, pdf 路径) 列表；没有故事时返回空列表。
     """
     started = time.perf_counter()
     stories = find_story_mds()

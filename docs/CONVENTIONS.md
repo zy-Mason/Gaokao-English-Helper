@@ -11,7 +11,7 @@
 | [C1](#c1-依赖规范)    | 依赖规范：单向依赖，公开接口与下划线私有     | [verify-layers](../tests/VERIFY.md#verify-layers) + [verify-public-api](../tests/VERIFY.md#verify-public-api)                                                                 |
 | [C2](#c2-测试规范)    | 测试规范：测试分层，覆盖率与类型守住基线     | [verify-test-hygiene](../tests/VERIFY.md#verify-test-hygiene) + [收集阶段校验](../tests/VERIFY.md#收集阶段校验) + [覆盖率门禁](../tests/VERIFY.md#覆盖率门禁) + [类型检查门禁](../tests/VERIFY.md#类型检查门禁) |
 | [C3](#c3-文档规范)    | 文档规范：文档与代码对齐，每包一份 README | [verify-docs](../tests/VERIFY.md#verify-docs) + 人工评审                                                                                                                                 |
-| [C4](#c4-编码规范)    | 编码规范：禁止无说明地吞异常           | 人工评审                                                                                                                                                                          |
+| [C4](#c4-编码规范)    | 编码规范：禁止无说明地吞异常；函数 docstring 用 Google 风格注明参数与返回值含义 | [verify-docstrings](../tests/VERIFY.md#verify-docstrings) + 人工评审                                                                                                                  |
 | [W1](#w1-提交前自检)   | 提交前自检：改动一次到位             | 人工评审                                                                                                                                                                          |
 | [W2](#w2-规范自身的修改) | 规范自身有变更流程                | 人工评审                                                                                                                                                                          |
 
@@ -88,9 +88,10 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 
 - **C4.1** 禁止无说明地吞异常：`except` 块不得只写 `pass` 或 `...`；确需忽略的写具体异常并用注释说明为何安全。
 - **C4.2** 其余异常要么带上下文记录日志、要么转成面向用户的提示、要么继续抛出；不要用裸 `except:`。
-- **C4.3** 由人工评审守护，提交前按 W1 检查新增或改动的 `except` 块。
+- **C4.3** C4.1–C4.2 由人工评审守护，提交前按 W1 检查新增或改动的 `except` 块。
+- **C4.4** `src/` 下所有函数（含下划线私有函数、类方法、异步函数与嵌套函数）的 docstring 采用中文 Google 风格，注明参数与返回值的含义：首行一句话职责，空行后按需列 `Args:` 与 `Returns:` 段。`Args:` 逐参数写「参数名: 含义」，不列 `self`/`cls`，不重复写括号类型（类型由 C2.7 注解负责），无参数可省略 `Args:`；`Returns:` 所有函数必写，无返回值写「无返回值」（含 `__init__`）；`Raises:` 可选。违反长什么样：有参数却缺 `Args:` 段、缺 `Returns:` 段、漏列参数、只写类型名或参数名而不说明含义。怎么判定：`pytest tests/integration/contracts/test_verify_docstrings.py`（[verify-docstrings](../tests/VERIFY.md#verify-docstrings)）自动扫描 AST，报出文件、行号、函数名与缺失项。怎么改：按上述格式补齐对应函数 docstring 后重跑门禁。
 
-**为什么**：静默失败在用户那里表现为“没反应”，日志里也查不到原因。
+**为什么**：静默失败在用户那里表现为“没反应”，日志里也查不到原因；参数和返回值含义留在函数 docstring 里，调用方不必读实现就能正确传参和取值，也与 C3.8 的接口细节归属一致。
 
 ## 工作流规范
 
@@ -103,7 +104,7 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli / main_web(3)
 3. 改到的模块 docstring 已同步；新增/删除模块或包定位、边界变化时同步包 README；架构/数据契约/参数改动同步 `docs/DEVELOPER.md`；长期取舍按决策门槛写进 `docs/decision/`；文档不列流水账，接口细节以模块 docstring、`__all__` 与注释为准（C3.8）。
 4. 新增文档已登记 `docs/README.md`，决策文档已登记 `docs/decision/README.md`，门禁变动已同步 `tests/VERIFY.md`。
 5. 改数据字段或提示词时，按[开发者手册 · 数据契约](DEVELOPER.md#3-数据契约)列出的四处同步。
-6. 文件首行是 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文；新增/改动的 `except` 块没有无说明的 `pass`/`...`（见 C4）。
+6. 文件首行是 `# Copyright (C) 2026 Mason 朱懿`；docstring 与注释用中文；新增/改动的 `except` 块没有无说明的 `pass`/`...`（见 C4.1–C4.3）；新增/改动的 `src` 函数 docstring 符合 C4.4 的中文 Google 风格，参数与返回值含义齐全。
 
 ### W2 规范自身的修改
 
