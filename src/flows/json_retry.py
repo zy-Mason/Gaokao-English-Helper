@@ -20,7 +20,15 @@ _R = TypeVar("_R")
 
 
 def _ensure_same_en(expected_en: list[str], items: list[dict[str, Any]]) -> None:
-    """校验模型按输入顺序原样返回 en；改写或重排会让分数/译文静默配错词条。"""
+    """校验模型按输入顺序原样返回 en；改写或重排会让分数/译文静默配错词条。
+
+        Args:
+            expected_en: 输入各项的英文，按顺序排列。
+            items: 模型返回的词条对象列表。
+
+        Returns:
+            无返回值；条数不一致或某项 en 与输入不符时抛 ValueError。
+    """
     if len(items) != len(expected_en):
         raise ValueError(
             f"你返回了 {len(items)} 项，与输入的 {len(expected_en)} 项不一致")
@@ -39,22 +47,22 @@ async def ask_json_with_retry(messages: list[dict[str, Any]], expected: int | No
                               reasoning_effort: str = "low") -> _R:
     """调用模型取 JSON，结构、条数或词条对应不符时把回答接回对话要求重发。
 
-    用于 flows/rank.py、flows/dictation.py（条数固定）与 flows/ocr.py、
-    flows/writing_picker.py（条数不定/允许丢弃子集），各调用方只提供各自的 parse 回调。
-    传输类故障不在此处理，由 SDK 重试后向上抛。
+        用于 flows/rank.py、flows/dictation.py（条数固定）与 flows/ocr.py、
+        flows/writing_picker.py（条数不定/允许丢弃子集），各调用方只提供各自的 parse 回调。
+        传输类故障不在此处理，由 SDK 重试后向上抛。
 
-    :param messages: 完整的消息列表（system + user），纠正时会被原地追加
-    :param expected: 期望的 items 条数；None 表示不校验条数（OCR 词条数由图片决定，
-                     写作打标签允许模型只返回有用词条的子集）
-    :param what: 日志里的任务名，如“打分”“翻译”
-    :param fields: 纠正提示里声明的字段，如“en、zh、score”
-    :param max_attempts: 最大尝试次数（含首次）
-    :param parse: 回调 parse(items) -> 业务结果，在结构校验后于 try 内执行；
-                  抛 ValueError/KeyError/AttributeError 同样触发重发
-    :param expected_en: 输入各项的 en（按顺序）；提供时校验模型返回的 en 与之一一对应，
-                        防止改写或重排后按位置把分数、译文配错
-    :param reasoning_effort: 透传给模型的推理强度（默认 low，写作打标签用 max）
-    :return: parse 的业务结果
+        Args:
+            messages: 完整的消息列表（system + user），纠正时会被原地追加。
+            expected: 期望的 items 条数；None 表示不校验条数。
+            what: 日志与纠正提示里的任务名，如“打分”“翻译”。
+            fields: 纠正提示里声明的字段，如“en、zh、score”。
+            max_attempts: 最大尝试次数（含首次）。
+            parse: 把通过校验的 items 转成业务结果的回调；抛 ValueError 等同样触发重发。
+            expected_en: 输入各项的 en（按顺序）；提供时校验模型返回的 en 与之一一对应。
+            reasoning_effort: 透传给模型的推理强度（默认 low，写作打标签用 max）。
+
+        Returns:
+            parse 回调返回的业务结果；达到最大尝试次数仍不合格时抛 ValueError。
     """
     attempt = 1
     while True:

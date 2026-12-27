@@ -23,11 +23,19 @@ def get_file_object(file_path: str,
                     mode: str="a",
                     encoding: str="utf-8"
                     ) -> TextIO:
-    """
-    传入一个文件路径字符串。
-    如果路径不存在，则创建对应的目录和空文件。
-    最后返回一个按给定 mode 打开的文件对象（默认追加模式，不清空已有内容）。
-    路径是否位于工作目录内由调用方按需校验，本函数不做限制。
+    """传入一个文件路径字符串。
+
+        如果路径不存在，则创建对应的目录和空文件。
+        最后返回一个按给定 mode 打开的文件对象（默认追加模式，不清空已有内容）。
+        路径是否位于工作目录内由调用方按需校验，本函数不做限制。
+
+        Args:
+            file_path: 目标文件路径字符串，父目录与文件不存在时自动创建。
+            mode: 文件打开模式，默认追加模式 a。
+            encoding: 文本编码，默认 utf-8。
+
+        Returns:
+            按给定 mode 与 encoding 打开的文本文件对象。
     """
     # 获取文件所在目录
     directory = os.path.dirname(file_path)
@@ -48,8 +56,11 @@ def get_file_object(file_path: str,
 def find_images(path: str) -> list[str]:
     """返回 path 目录下一层的所有图片文件路径（不递归）
 
-    :param path: 目录路径
-    :return: 图片路径列表（字符串）
+        Args:
+            path: 待扫描目录路径。
+
+        Returns:
+            受支持图片文件的路径列表；path 不是有效目录时抛 NotADirectoryError。
     """
     img_exts: set[str] = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg", ".ico", ".heic", ".avif"}
 
@@ -67,10 +78,16 @@ def find_images(path: str) -> list[str]:
 def copy_images(source_dir: str, dest_dir: str) -> list[str]:
     """把 source_dir 下一层的图片复制进 dest_dir，返回复制后的目标路径列表。
 
-    只复制 find_images 认得的图片文件（不递归，保留原文件名与修改时间）；
-    目标目录不存在时自动创建，已存在时同名文件覆盖。复制先落到同级的临时目录，
-    全部成功后才整体移入目标目录：中途失败不会留下半截图片或空的 images 目录。
-    源目录不是目录时抛 NotADirectoryError；复制失败抛 OSError。
+        只复制 find_images 认得的图片文件（不递归，保留原文件名与修改时间）；
+        目标目录不存在时自动创建，已存在时同名文件覆盖。复制先落到同级的临时目录，
+        全部成功后才整体移入目标目录：中途失败不会留下半截图片或空的 images 目录。
+
+        Args:
+            source_dir: 图片来源目录路径。
+            dest_dir: 目标图片目录路径。
+
+        Returns:
+            复制后的目标图片路径列表；源目录无效时抛 NotADirectoryError，复制失败抛 OSError。
     """
     started = time.perf_counter()
     sources = find_images(source_dir)
@@ -99,9 +116,13 @@ def copy_images(source_dir: str, dest_dir: str) -> list[str]:
 def find_json_files(path: str) -> list[str]:
     """返回 path 目录下一层的所有 .json 文件路径（不递归），按文件名排序。
 
-    目录不存在时返回空列表：首次识别前 data/json 还没建，调用方不必先判断。
-    :param path: 目录路径
-    :return: json 路径列表（字符串）
+        目录不存在时返回空列表：首次识别前 data/json 还没建，调用方不必先判断。
+
+        Args:
+            path: 待扫描目录路径。
+
+        Returns:
+            按文件名排序的 .json 文件路径列表；目录不存在时返回空列表。
     """
     p = Path(path)
     if not p.is_dir():
@@ -114,7 +135,14 @@ def find_json_files(path: str) -> list[str]:
 
 
 def _is_story_md_name(name: str) -> bool:
-    """文件名是否为故事 md：排除默写版、写作表达整理与合并产物。"""
+    """文件名是否为故事 md：排除默写版、写作表达整理与合并产物。
+
+        Args:
+            name: 待判断的文件名。
+
+        Returns:
+            属于故事 md 时返回 True，属于默写版、写作整理或合并产物时返回 False。
+    """
     return (name.lower().endswith(".md")
             and "_dictation" not in name
             and not name.startswith("writing_")
@@ -124,9 +152,10 @@ def _is_story_md_name(name: str) -> bool:
 def find_story_mds() -> list[str]:
     """返回 output/md 下所有故事 md 路径（按文件名排序）；没有时返回空列表。
 
-    与 find_latest_md 使用同一套排除规则：跳过默写版（文件名含 _dictation）、
-    写作表达整理（writing_ 前缀）与合并产物（merged_ 前缀）。工作目录未设置
-    或 md 目录不存在时返回空列表，供默写版等流程对全部故事批量处理。
+        与 find_latest_md 使用同一套排除规则：跳过默写版、写作表达整理与合并产物。
+
+        Returns:
+            按文件名排序的故事 md 路径列表；未设置工作目录或 md 目录不存在时返回空列表。
     """
     if not workspace_dir():
         return []
@@ -146,10 +175,14 @@ def find_story_mds() -> list[str]:
 def find_latest_md(exclude_dictation: bool = True) -> str | None:
     """返回 output/md 下最近修改的 md 路径；工作目录未设置或没有时返回 None。
 
-    所有生成的 md 都落在 output/md，这里只扫这一个目录；默认跳过默写版
-    （文件名含 _dictation）、写作表达整理（writing_ 前缀）与合并产物
-    （merged_ 前缀），避免把生成结果当成故事原文。修改时间相同时按路径排序，
-    保证每次选到的是同一个文件。
+        默认跳过默写版、写作表达整理与合并产物，避免把生成结果当成故事原文；
+        修改时间相同时按路径排序，保证每次选到的是同一个文件。
+
+        Args:
+            exclude_dictation: 是否排除默写版、写作整理与合并产物，默认 True。
+
+        Returns:
+            最近修改的 md 路径；工作目录未设置或没有符合条件的文件时返回 None。
     """
     if not workspace_dir():
         return None
@@ -173,9 +206,13 @@ def find_latest_md(exclude_dictation: bool = True) -> str | None:
 def unique_path(path: str) -> str:
     """返回一个尚未被占用的路径，避免同名文件被覆盖。
 
-    路径不存在时原样返回；已存在时在文件名后依次追加 _2、_3……
-    :param path: 期望的路径
-    :return: 可安全新建的路径
+        路径不存在时原样返回；已存在时在文件名后依次追加 _2、_3……
+
+        Args:
+            path: 期望的文件路径。
+
+        Returns:
+            尚未被占用的文件路径；原路径已存在时追加递增序号。
     """
     if not os.path.exists(path):
         return path

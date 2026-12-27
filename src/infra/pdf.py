@@ -46,7 +46,14 @@ h2 { font-size: 14px; margin: 12px 0 6px 0; }
 
 
 def _pdf_path_for(md_path: str) -> str:
-    """由 md 文件名推出生效的 pdf 路径：output/pdf 下同名 .pdf。"""
+    """由 md 文件名推出生效的 pdf 路径：output/pdf 下同名 .pdf。
+
+        Args:
+            md_path: md 文件路径。
+
+        Returns:
+            output/pdf 下与 md 同主名的 pdf 路径。
+    """
     stem = os.path.splitext(os.path.basename(md_path))[0]
     return os.path.join(pdf_dir(), stem + ".pdf")
 
@@ -54,8 +61,15 @@ def _pdf_path_for(md_path: str) -> str:
 def md_to_pdf(md_path: str, extra_style_sheet: str = "") -> str:
     """将 md 文件转换为 pdf，返回 pdf 路径；md 必须位于工作目录内。
 
-    pdf 固定写到 output/pdf，文件名与 md 一一对应（同名不同后缀）；
-    extra_style_sheet 追加在中文样式之后，供特定版式（如写作表达、故事词汇表）覆盖。
+        pdf 固定写到 output/pdf，文件名与 md 一一对应（同名不同后缀）；
+        extra_style_sheet 追加在中文样式之后，供特定版式（如写作表达、故事词汇表）覆盖。
+
+        Args:
+            md_path: 位于工作目录内的 md 文件路径。
+            extra_style_sheet: 追加在中文样式之后的额外 CSS；为空时按文件名自动套用样式。
+
+        Returns:
+            生成的 pdf 文件路径；md 越界或不存在时抛异常。
     """
 
     # 按 Linux → Windows → macOS 顺序回退；找不到会自动跳过下一个，
@@ -114,8 +128,9 @@ def md_to_pdf(md_path: str, extra_style_sheet: str = "") -> str:
 def md_dir_to_pdf() -> tuple[list[str], list[str]]:
     """把 output/md 下所有 md 转成 output/pdf 下的同名 pdf，已存在的跳过。
 
-    返回 (新生成的 pdf 路径列表, 因已存在而跳过的 pdf 路径列表)，均按文件名排序；
-    md 目录不存在或里面没有 md 时返回两个空列表。
+        Returns:
+            (新生成的 pdf 路径列表, 因已存在而跳过的 pdf 路径列表)，均按文件名排序；
+            md 目录不存在或没有 md 时返回两个空列表。
     """
     started = time.perf_counter()
     md_root = md_dir()
@@ -145,9 +160,11 @@ def md_dir_to_pdf() -> tuple[list[str], list[str]]:
 def md_dir_to_single_pdf() -> tuple[str, str] | None:
     """把 output/md 下所有 md 按文件名顺序合并成一个新 md 并转 PDF。
 
-    返回 (合并后的 md 路径, 对应的 pdf 路径)；md 目录不存在、没有 md 或内容全为空时
-    返回 None。历史合并产物（merged_ 前缀）不参与合并，避免重复嵌套；合并后的 md
-    也落在 output/md，文件名带时间戳，重名由 unique_path 追加序号，不覆盖旧文件。
+        历史合并产物（merged_ 前缀）不参与合并，避免重复嵌套；合并后的 md
+        也落在 output/md，文件名带时间戳，重名由 unique_path 追加序号，不覆盖旧文件。
+
+        Returns:
+            (合并后的 md 路径, 对应 pdf 路径) 二元组；没有可合并内容时返回 None。
     """
     started = time.perf_counter()
     md_root = md_dir()

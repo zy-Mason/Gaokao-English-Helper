@@ -263,7 +263,13 @@ _ACTIVE_STORY_NAMES: tuple[str, ...] = STORY_NAMES
 def configure_prompts(overrides: dict[str, str]) -> None:
     """按名称重置并应用提示词覆盖：每个键独立判断，空串或缺失使用内置文本。
 
-    未知键抛 ValueError；每次调用先回到内置文本，避免上一次配置的覆盖残留。
+        未知键抛 ValueError；每次调用先回到内置文本，避免上一次配置的覆盖残留。
+
+        Args:
+            overrides: 提示词名称到覆盖文本的映射，空串或缺失项使用内置文本。
+
+        Returns:
+            无返回值；存在未知键时抛 ValueError。
     """
     unknown = sorted(set(overrides) - set(PROMPT_DEFAULTS))
     if unknown:
@@ -274,14 +280,27 @@ def configure_prompts(overrides: dict[str, str]) -> None:
 
 
 def get_prompt(name: str) -> str:
-    """返回当前生效的提示词文本；未知名称抛 KeyError。"""
+    """返回当前生效的提示词文本；未知名称抛 KeyError。
+
+        Args:
+            name: 提示词名称，须在 PROMPT_DEFAULTS 中。
+
+        Returns:
+            当前生效的提示词文本；未知名称时抛 KeyError。
+    """
     return _ACTIVE_PROMPTS[name]
 
 
 def configure_story_names(names: Sequence[str]) -> None:
     """完全替换故事人名候选池；空序列回退内置 STORY_NAMES。
 
-    去首尾空白并去重保序，不修改内置常量；每次调用重新计算，避免上一次配置残留。
+        去首尾空白并去重保序，不修改内置常量；每次调用重新计算，避免上一次配置残留。
+
+        Args:
+            names: 故事人名候选序列，空序列回退内置候选池。
+
+        Returns:
+            无返回值，完全替换当前生效的人名候选池。
     """
     global _ACTIVE_STORY_NAMES
     cleaned: list[str] = []
@@ -295,16 +314,26 @@ def configure_story_names(names: Sequence[str]) -> None:
 
 
 def get_story_names() -> tuple[str, ...]:
-    """返回当前生效的故事人名候选池。"""
+    """返回当前生效的故事人名候选池。
+
+        Returns:
+            当前生效的故事人名候选元组。
+    """
     return _ACTIVE_STORY_NAMES
 
 
 def build_story_messages(names: Sequence[str], text: str) -> list[dict[str, Any]]:
     """构造写故事消息：system 保持固定文本，本次抽到的人名放进 user 消息。
 
-    内置 story_maker 不含占位符，system 前缀在所有故事请求间保持一致，利于前缀缓存。
-    为兼容自定义提示词：若覆盖文本里仍有 `{names}` 占位符，则按旧行为替换进 system，
-    不再往 user 消息重复注入名单。
+        为兼容自定义提示词：若覆盖文本里仍有 `{names}` 占位符，则按旧行为替换进 system，
+        不再往 user 消息重复注入名单。
+
+        Args:
+            names: 本次故事抽到的人名序列。
+            text: 渲染后的候选词条文本。
+
+        Returns:
+            含 system 与 user 两条消息的列表，名单按提示词配置放进 system 或 user 消息。
     """
     system = get_prompt("story_maker")
     joined = ", ".join(names)

@@ -34,7 +34,14 @@ MAX_ATTEMPTS = 3
 
 
 async def dsocr(image_path: str) -> str:
-    """传入一个图片路径，返回图片中的文字。记得await"""
+    """传入一个图片路径，返回图片中的文字。记得await。
+
+        Args:
+            image_path: 待识别的图片文件路径。
+
+        Returns:
+            图片中识别出的文字；模型未返回内容时为空字符串。
+    """
     # 读图是同步 IO，放线程里避免阻塞事件循环
     b64 = await asyncio.to_thread(image_to_base64, image_path)
     messages: list[dict[str, Any]] = [
@@ -53,7 +60,14 @@ async def dsocr(image_path: str) -> str:
 
 
 def _to_words(items: list[dict[str, Any]]) -> list[WordItem]:
-    """把模型返回的 items 转成新词条；缺 en 或 zh 时抛 ValueError 触发同对话追问。"""
+    """把模型返回的 items 转成新词条；缺 en 或 zh 时抛 ValueError 触发同对话追问。
+
+        Args:
+            items: 模型返回的词条对象列表。
+
+        Returns:
+            未打分、未打标签的新词条列表；任一项缺 en 或 zh 时抛 ValueError。
+    """
     words: list[WordItem] = []
     for index, item in enumerate(items, 1):
         en = str(item.get(EN_KEY) or "").strip()
@@ -65,7 +79,14 @@ def _to_words(items: list[dict[str, Any]]) -> list[WordItem]:
 
 
 async def aijsoner(text: str) -> list[WordItem]:
-    """把 OCR 文本转成新词条列表（score 为 None），结构见 core/schema.py"""
+    """把 OCR 文本转成新词条列表（score 为 None），结构见 core/schema.py。
+
+        Args:
+            text: OCR 得到的原始文字。
+
+        Returns:
+            新词条列表，每项的 score 与 tag 均为 None。
+    """
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": get_prompt("jsoner")},
         {"role": "user", "content": text}]
@@ -74,7 +95,14 @@ async def aijsoner(text: str) -> list[WordItem]:
 
 
 async def process_images(picpath: str) -> list[WordItem]:
-    """识别一张图片并返回新词条（WordItem 列表，见 core/schema.py）"""
+    """识别一张图片并返回新词条（WordItem 列表，见 core/schema.py）。
+
+        Args:
+            picpath: 待识别的图片文件路径。
+
+        Returns:
+            该图片识别出的新词条列表。
+    """
     started = time.perf_counter()
     ui_log("开始识别图片：%s", picpath)
     raw_word: str = await dsocr(picpath)
@@ -91,8 +119,15 @@ async def process_images(picpath: str) -> list[WordItem]:
 def _target_paths(piclist: list[str], out_dir: str) -> dict[str, str]:
     """给每张图片分配一个互不冲突的词条文件路径，返回 {图片路径: json 路径}。
 
-    文件名与图片同名（a.jpg → a.json）；同一目录里主名相同、后缀不同（a.jpg 与 a.png）
-    时，按图片路径排序后一个接一个追加 _2、_3，保证一张图一个文件。
+        文件名与图片同名（a.jpg → a.json）；同一目录里主名相同、后缀不同（a.jpg 与 a.png）
+        时，按图片路径排序后一个接一个追加 _2、_3，保证一张图一个文件。
+
+        Args:
+            piclist: 图片路径列表。
+            out_dir: 词条 json 输出目录。
+
+        Returns:
+            以图片路径为键、互不冲突的词条 json 路径为值的映射。
     """
     targets: dict[str, str] = {}
     taken: set[str] = set()
@@ -111,10 +146,15 @@ def _target_paths(piclist: list[str], out_dir: str) -> dict[str, str]:
 async def recognize_dir(image_dir: str, out_dir: str) -> int:
     """识别单个图片文件夹里的全部图片，每张图片写入它自己同名的 json。
 
-    已存在同名 json 的图片直接跳过，不重复请求模型（想重新识别删掉该 json 即可）。
-    每张图独立处理：传输故障由 SDK 重试（max_retries=2），内容不合格由
-    aijsoner 在同一对话里追问；最终失败的图片跳过并打印，不影响其它图片。
-    :return: 本次新写入的词条总数
+        已存在同名 json 的图片直接跳过，不重复请求模型；最终失败的图片跳过并打印，
+        不影响其它图片。
+
+        Args:
+            image_dir: 待识别的图片文件夹路径。
+            out_dir: 词条 json 输出目录。
+
+        Returns:
+            本次新写入的词条总数。
     """
     started = time.perf_counter()
     piclist: list[str] = sorted(find_images(image_dir))  # 图片路径列表，排序保证命名稳定
@@ -123,6 +163,15 @@ async def recognize_dir(image_dir: str, out_dir: str) -> int:
     semaphore = asyncio.Semaphore(IMAGE_CONCURRENCY)
 
     async def recognize(index: int, picpath: str) -> int:
+        """识别单张图片并写入同名词条 json。
+
+            Args:
+                index: 图片在本次批次中的序号（从 1 开始）。
+                picpath: 待识别的图片路径。
+
+            Returns:
+                本次为该图片新写入的词条数；已存在同名 json 或识别无词条时返回 0。
+        """
         jsonpath = targets[picpath]
         with task_context(f"识别 {index}/{total}"):
             # 一张图一个 json：已经识别过就直接跳过，既不覆盖也不重复付费
@@ -164,9 +213,10 @@ async def recognize_dir(image_dir: str, out_dir: str) -> int:
 async def recognize_images() -> str | None:
     """识别工作目录 images 下的全部图片，每张图片写入 data/json 下同名的 json。
 
-    每张图片识别完就立即写入自己的文件；已存在同名 json 的图片跳过。
-    识别结束后词条库里仍没有任何词条时返回 None，否则返回词条库目录 data/json
-    （本次可能全部跳过，但已有词条可继续打分与写故事）。
+        每张图片识别完就立即写入自己的文件；已存在同名 json 的图片跳过。
+
+        Returns:
+            词条库目录 data/json；images 目录不存在或识别后词条库为空时返回 None。
     """
     image_dir = images_dir()
     out_dir = json_dir()

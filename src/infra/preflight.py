@@ -23,7 +23,11 @@ ENTRY_LABELS: dict[str, str] = {"cli": "命令行", "web": "网页"}
 def check_dependencies(modules: tuple[str, ...]) -> list[str]:
     """逐个尝试导入第三方模块，返回缺失或导入失败的说明；全部可用返回空列表。
 
-    真正导入而不是只查 find_spec，能一并发现“包在但传递依赖缺失/损坏”的情况。
+        Args:
+            modules: 需要逐个尝试导入的第三方模块名元组。
+
+        Returns:
+            缺失或导入失败的说明列表；全部可用时返回空列表。
     """
     problems: list[str] = []
     for name in modules:
@@ -40,7 +44,14 @@ def check_dependencies(modules: tuple[str, ...]) -> list[str]:
 
 
 def run_dependency_check(entry: str) -> None:
-    """检查入口所需依赖；通过返回 None，缺失或导入失败打印原因并 SystemExit(1)。"""
+    """检查入口所需依赖；通过返回 None，缺失或导入失败打印原因并 SystemExit(1)。
+
+        Args:
+            entry: 入口名称，如 cli 或 web，决定需要检查的依赖集合。
+
+        Returns:
+            无返回值；全部通过时打印检查结果，有缺失时打印原因并抛 SystemExit(1)。
+    """
     label = ENTRY_LABELS.get(entry, entry)
     modules = ENTRY_DEPENDENCIES.get(entry, ENTRY_DEPENDENCIES["cli"])
     problems = check_dependencies(modules)

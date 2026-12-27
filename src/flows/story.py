@@ -33,7 +33,15 @@ STORY_CONCURRENCY = 5
 
 
 def _collect_vocab_problems(items: list[Any], bold_words: list[str]) -> list[str]:
-    """一次收集词汇清单与正文加粗的全部出入，供模型在同一轮里全部改对。"""
+    """一次收集词汇清单与正文加粗的全部出入，供模型在同一轮里全部改对。
+
+        Args:
+            items: 模型返回的词汇清单条目。
+            bold_words: 故事正文中按出现顺序提取的加粗英文列表。
+
+        Returns:
+            描述所有出入的中文问题列表；完全一致时返回空列表。
+    """
     problems: list[str] = []
     total = len(bold_words)
     if len(items) != total:
@@ -65,7 +73,15 @@ def _collect_vocab_problems(items: list[Any], bold_words: list[str]) -> list[str
 
 
 def _parse_vocab(items: list[Any], bold_words: list[str]) -> list[dict[str, str]]:
-    """校验词汇清单，全部问题一次汇总抛出；合格时返回只保留 en 与 zh 的列表。"""
+    """校验词汇清单，全部问题一次汇总抛出；合格时返回只保留 en 与 zh 的列表。
+
+        Args:
+            items: 模型返回的词汇清单条目。
+            bold_words: 故事正文中按出现顺序提取的加粗英文列表。
+
+        Returns:
+            只保留 en 与 zh 的词汇清单；存在出入时抛 ValueError。
+    """
     problems = _collect_vocab_problems(items, bold_words)
     if problems:
         raise ValueError("；".join(problems))
@@ -75,11 +91,28 @@ def _parse_vocab(items: list[Any], bold_words: list[str]) -> list[dict[str, str]
 
 async def _request_vocab(messages: list[dict[str, Any]], story: str,
                          bold_words: list[str]) -> list[dict[str, str]]:
-    """在同一对话里追问词汇清单 JSON，返回逐次加粗校验通过的 en/zh 列表。"""
+    """在同一对话里追问词汇清单 JSON，返回逐次加粗校验通过的 en/zh 列表。
+
+        Args:
+            messages: 与模型写故事时共用的对话消息列表，会被原地追加。
+            story: 已生成的故事正文。
+            bold_words: 故事正文中按出现顺序提取的加粗英文列表。
+
+        Returns:
+            逐处加粗校验通过的 en/zh 词汇清单列表。
+    """
     messages.append({"role": "assistant", "content": story})
     messages.append({"role": "user", "content": STORY_VOCAB_PROMPT})
 
     def parse(items: list[Any]) -> list[dict[str, str]]:
+        """把模型返回的词汇清单条目解析成只保留 en 与 zh 的列表。
+
+            Args:
+                items: 模型返回的词汇清单条目。
+
+            Returns:
+                只保留 en 与 zh 的词汇清单。
+        """
         return _parse_vocab(items, bold_words)
 
     return await ask_json_with_retry(
@@ -89,9 +122,12 @@ async def _request_vocab(messages: list[dict[str, Any]], story: str,
 async def draft_story(top_items: list[WordItem], tag: str = "") -> str:
     """把选好的词条交给模型写成故事并整理词汇清单，落盘 md/json，返回 md 路径。
 
-    :param top_items: 已按分数排好序并截取的词条列表，形如 [{"en":"grassy","zh":"长满草的","score":9.5}]
-    :param tag: 文件名后缀，并发生成多个故事时用序号区分，如 "_1"、"_2"
-    :return: 生成的 md 文件路径；末尾附词汇清单表格，data/stories 下同主名 json 保存纯故事原文与逐处词汇清单
+        Args:
+            top_items: 已按分数排好序并截取的词条列表。
+            tag: 文件名后缀，并发生成多个故事时用序号区分，如 "_1"、"_2"。
+
+        Returns:
+            生成的 md 文件路径，末尾附词汇清单表格；同主名 json 存放纯故事原文与逐处词汇清单。
     """
     started = time.perf_counter()
     _LOGGER.debug("开始写故事：词条 %d 个，tag=%s", len(top_items), tag or "-")
@@ -139,11 +175,16 @@ async def make_stories(word_num: int, pool_num: int | None = None,
                        count: int = 1) -> list[str]:
     """并发生成 count 个故事，返回成功落盘的 md 路径列表。
 
-    每个故事单独选词：pool_num 为空时都取分数最高的 word_num 个，
-    指定时各自按分数概率从最高的 pool_num 个里抽取 word_num 个。
-    词条来自 data/json 下全部图片的词条文件，运行时汇总成一份全局列表再选词
-    （选词跨文件，不受单张图片限制）；还没有分数时会顺带补打分。
-    单个故事失败只打印原因，不影响其它故事。
+        每个故事单独选词；词条来自 data/json 下全部图片的词条文件，运行时汇总成
+        一份全局列表再选词（选词跨文件，不受单张图片限制）；还没有分数时会顺带补打分。
+
+        Args:
+            word_num: 每篇要用的词条数。
+            pool_num: 概率抽样的候选池大小；None 时直接取分数最高的 word_num 个。
+            count: 要并发生成的故事数量。
+
+        Returns:
+            成功落盘的 md 路径列表；词条库为空时返回空列表。
     """
     items = await rank_library()
     if not items:
@@ -157,6 +198,14 @@ async def make_stories(word_num: int, pool_num: int | None = None,
     semaphore = asyncio.Semaphore(STORY_CONCURRENCY)
 
     async def run(index: int) -> str:
+        """选词并生成单个故事，写故事前按序号打任务上下文。
+
+            Args:
+                index: 故事在本次批次中的序号（从 1 开始）。
+
+            Returns:
+                生成的故事 md 路径。
+        """
         with task_context(f"故事 {index}/{count}"):
             top_items = select_items(items, word_num, pool_num)
             if pool_num is None:
@@ -195,9 +244,13 @@ async def story_to_pdf(word_num: int, pool_num: int | None = None,
                        count: int = 1) -> None:
     """并发生成 count 个故事并转 PDF；一篇都没生成时直接返回。
 
-    :param word_num: 每篇要用的词条数
-    :param pool_num: 指定时按分数分配概率，从分数最高的 pool_num 个词条中抽取
-    :param count: 要并发生成的故事数量
+        Args:
+            word_num: 每篇要用的词条数。
+            pool_num: 指定时按分数分配概率，从分数最高的 pool_num 个词条中抽取。
+            count: 要并发生成的故事数量。
+
+        Returns:
+            无返回值；任一 PDF 转换失败时抛出该异常。
     """
     mdpaths = await make_stories(word_num, pool_num, count)
     if not mdpaths:
@@ -208,6 +261,15 @@ async def story_to_pdf(word_num: int, pool_num: int | None = None,
     _LOGGER.info("开始转换故事 PDF：%d 篇", total_pdf)
 
     async def convert(index: int, path: str) -> str:
+        """把单个故事 md 转换成 PDF。
+
+            Args:
+                index: PDF 在批次中的序号（从 1 开始）。
+                path: 故事 md 文件路径。
+
+            Returns:
+                生成的 pdf 文件路径。
+        """
         with task_context(f"PDF {index}/{total_pdf}"):
             return await asyncio.to_thread(md_to_pdf, path)
 

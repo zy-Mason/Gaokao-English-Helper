@@ -22,7 +22,14 @@ _IMAGE_ENV = "DSOCR_IMAGE"
 
 
 def _resolve_image(args: list[str]) -> Path:
-    """取要识别的图片：命令行第一个参数优先，其次环境变量 DSOCR_IMAGE。"""
+    """取要识别的图片：命令行第一个参数优先，其次环境变量 DSOCR_IMAGE。
+
+        Args:
+            args: 命令行参数列表，取第一个元素作为图片路径。
+
+        Returns:
+            存在的图片路径对象；缺少路径或文件不存在时抛 SystemExit。
+    """
     raw = (args[0] if args else os.environ.get(_IMAGE_ENV, "")).strip()
     if not raw:
         raise SystemExit(
@@ -35,6 +42,11 @@ def _resolve_image(args: list[str]) -> Path:
 
 
 async def _main() -> None:
+    """识别指定图片里的文字并打印结果，用于验证 OCR 链路。
+
+        Returns:
+            无返回值，直接把 OCR 文本打印到标准输出。
+    """
     print(await dsocr(str(_resolve_image(sys.argv[1:]))))
 
 

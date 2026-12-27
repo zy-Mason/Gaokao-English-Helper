@@ -38,6 +38,13 @@
 - **守护**：C3.1、C3.2、C3.3–C3.5（自动）；C3.6、C3.7、C3.8（人工评审，按 [W1](../docs/CONVENTIONS.md#w1-提交前自检) 自检；门禁只检查结构性对齐，不判定文档是否列流水账）。
 - **运行**：`pytest tests/integration/contracts/test_verify_docs.py`
 
+## verify-docstrings
+
+- **实现**：`tests/integration/contracts/test_verify_docstrings.py`
+- **检查**：`src` 下全部函数（含私有函数、类方法、异步函数与嵌套函数）的 docstring 采用中文 Google 风格，有非 `self`/`cls` 参数时必须有 `Args:` 段并逐个列出参数及含义，所有函数必须有 `Returns:` 段并说明返回值含义（无返回值写「无返回值」）；不重复写括号类型。
+- **守护**：C4.4。
+- **运行**：`pytest tests/integration/contracts/test_verify_docstrings.py`
+
 ## verify-test-hygiene
 
 - **实现**：`tests/integration/contracts/test_verify_test_hygiene.py`
