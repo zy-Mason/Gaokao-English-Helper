@@ -31,6 +31,5 @@
 | [src 总览](../src/README.md) | 找具体模块的人 | 包根与入口的职责，以及 `infra` / `llm` / `core` / `flows` / `dev` 五个包 README 的入口 |
 | [测试指南](../tests/README.md) | 跑测试、补测试、审测试的人 | 分层判定、公开/私有测试约定、夹具与全局状态、断言原则 |
 | [COMPAT-2.0.md](COMPAT-2.0.md) | 升级到 2.0 时清理兼容代码的人 | 旧版 images 搬迁与旧版 image_source 的兼容标记、涉及位置与移除步骤 |
-| [Gaokao 开源仓库汇总](gaokao-repos.md) | 查找高考相关开源项目的人 | GitHub 官方 API 抓取的高考相关仓库清单：网址、简要说明、分类与 Star 排序 |
 
 
