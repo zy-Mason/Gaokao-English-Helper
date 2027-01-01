@@ -75,30 +75,92 @@ def test_find_images_keeps_whitelisted_suffix_only(tmp_path):
         io.find_images(str(tmp_path / "missing"))
 
 
-def test_copy_images_copies_only_images_and_creates_dest(tmp_path):
+def test_find_texts_keeps_txt_md_only(tmp_path):
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "b.MD").write_text("y", encoding="utf-8")
+    (tmp_path / "c.jpg").write_bytes(b"img")
+    (tmp_path / "d.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    assert [os.path.basename(path) for path in io.find_texts(str(tmp_path))] == [
+        "a.txt", "b.MD"]
+    with pytest.raises(NotADirectoryError):
+        io.find_texts(str(tmp_path / "missing"))
+
+
+def test_find_sources_returns_images_and_texts_sorted(tmp_path):
+    for name in ("b.txt", "a.jpg", "c.md", "ignore.docx"):
+        (tmp_path / name).write_bytes(b"x")
+    assert [os.path.basename(path) for path in io.find_sources(str(tmp_path))] == [
+        "a.jpg", "b.txt", "c.md"]
+
+
+def test_read_text_file_handles_bom_encodings_and_newlines(tmp_path):
+    utf8_bom = tmp_path / "bom.txt"
+    utf8_bom.write_bytes(b"\xef\xbb\xbfhello\r\nworld")
+    assert io.read_text_file(str(utf8_bom)) == "hello\nworld"
+
+    gb = tmp_path / "gb.txt"
+    gb.write_bytes("中文释义".encode("gb18030"))
+    assert io.read_text_file(str(gb)) == "中文释义"
+
+    utf16 = tmp_path / "u16.txt"
+    utf16.write_bytes("你好\r世界".encode("utf-16"))
+    assert io.read_text_file(str(utf16)) == "你好\n世界"
+
+    empty = tmp_path / "empty.txt"
+    empty.write_bytes(b"")
+    assert io.read_text_file(str(empty)) == ""
+
+
+def test_read_text_file_rejects_undecodable_bytes(tmp_path):
+    bad = tmp_path / "bad.txt"
+    bad.write_bytes(b"\xff\xff\xff\xff")
+    with pytest.raises(ValueError) as excinfo:
+        io.read_text_file(str(bad))
+    assert "无法识别文本编码" in str(excinfo.value)
+
+
+def test_copy_sources_copies_images_and_texts_and_creates_dest(tmp_path):
     source = tmp_path / "src"
     source.mkdir()
     (source / "a.jpg").write_bytes(b"img")
     (source / "b.PNG").write_bytes(b"img2")
     (source / "c.txt").write_text("x", encoding="utf-8")
+    (source / "d.md").write_text("y", encoding="utf-8")
+    (source / "ignore.pdf").write_bytes(b"pdf")
     (source / "sub").mkdir()
     dest = tmp_path / "dest"
-    copied = io.copy_images(str(source), str(dest))
-    assert sorted(os.path.basename(path) for path in copied) == ["a.jpg", "b.PNG"]
-    assert sorted(path.name for path in dest.iterdir()) == ["a.jpg", "b.PNG"]
+    copied = io.copy_sources(str(source), str(dest))
+    assert sorted(os.path.basename(path) for path in copied) == [
+        "a.jpg", "b.PNG", "c.txt", "d.md"]
+    assert sorted(path.name for path in dest.iterdir()) == [
+        "a.jpg", "b.PNG", "c.txt", "d.md"]
     assert (dest / "a.jpg").read_bytes() == b"img"
+    assert (dest / "c.txt").read_text(encoding="utf-8") == "x"
 
 
-def test_copy_images_rejects_missing_source(tmp_path):
+# COMPAT-2.0(legacy-headless-image-source): include_text=False 只复制图片，2.0 移除
+def test_copy_sources_can_copy_images_only_for_legacy_source(tmp_path):
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "a.jpg").write_bytes(b"img")
+    (source / "c.txt").write_text("x", encoding="utf-8")
+    dest = tmp_path / "dest"
+    copied = io.copy_sources(str(source), str(dest), include_text=False)
+    assert [os.path.basename(path) for path in copied] == ["a.jpg"]
+    assert [path.name for path in dest.iterdir()] == ["a.jpg"]
+
+
+def test_copy_sources_rejects_missing_source(tmp_path):
     with pytest.raises(NotADirectoryError):
-        io.copy_images(str(tmp_path / "missing"), str(tmp_path / "dest"))
+        io.copy_sources(str(tmp_path / "missing"), str(tmp_path / "dest"))
 
 
-def test_copy_images_failure_leaves_no_partial_dest(tmp_path, monkeypatch):
+def test_copy_sources_failure_leaves_no_partial_dest(tmp_path, monkeypatch):
     source = tmp_path / "src"
     source.mkdir()
     (source / "a.jpg").write_bytes(b"1")
-    (source / "b.jpg").write_bytes(b"2")
+    (source / "b.txt").write_text("2", encoding="utf-8")
     real_copy2 = io.shutil.copy2
     calls: list[str] = []
 
@@ -111,28 +173,31 @@ def test_copy_images_failure_leaves_no_partial_dest(tmp_path, monkeypatch):
     monkeypatch.setattr(io.shutil, "copy2", flaky_copy2)
     dest = tmp_path / "dest"
     with pytest.raises(OSError):
-        io.copy_images(str(source), str(dest))
+        io.copy_sources(str(source), str(dest))
     # 失败时目标目录不出现，临时目录也清理干净
     assert not dest.exists()
     assert [path.name for path in tmp_path.iterdir()] == ["src"]
 
 
-def test_copy_images_merges_into_existing_dest(tmp_path):
+def test_copy_sources_merges_into_existing_dest(tmp_path):
     source = tmp_path / "src"
     source.mkdir()
     (source / "a.jpg").write_bytes(b"new")
-    (source / "b.png").write_bytes(b"b")
+    (source / "b.txt").write_text("new", encoding="utf-8")
+    (source / "c.png").write_bytes(b"b")
     dest = tmp_path / "dest"
     dest.mkdir()
     (dest / "a.jpg").write_bytes(b"old")
-    (dest / "keep.txt").write_text("k", encoding="utf-8")
+    (dest / "b.txt").write_text("old", encoding="utf-8")
+    (dest / "keep.json").write_text("k", encoding="utf-8")
 
-    io.copy_images(str(source), str(dest))
+    io.copy_sources(str(source), str(dest))
 
     assert (dest / "a.jpg").read_bytes() == b"new"
-    assert (dest / "b.png").read_bytes() == b"b"
-    assert (dest / "keep.txt").read_text(encoding="utf-8") == "k"
-    assert not any(path.name.startswith(".copy_images_") for path in tmp_path.iterdir())
+    assert (dest / "b.txt").read_text(encoding="utf-8") == "new"
+    assert (dest / "c.png").read_bytes() == b"b"
+    assert (dest / "keep.json").read_text(encoding="utf-8") == "k"
+    assert not any(path.name.startswith(".copy_sources_") for path in tmp_path.iterdir())
 
 
 def test_find_json_files_returns_sorted_json_only(tmp_path):

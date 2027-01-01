@@ -177,8 +177,8 @@ async def make_stories(word_num: int, pool_num: int | None = None,
                        count: int = 1) -> list[str]:
     """并发生成 count 个故事，返回成功落盘的 md 路径列表。
 
-        每个故事单独选词；词条来自 data/json 下全部图片的词条文件，运行时汇总成
-        一份全局列表再选词（选词跨文件，不受单张图片限制）；还没有分数时会顺带补打分。
+        每个故事单独选词；词条来自 data/json 下全部素材的词条文件，运行时汇总成
+        一份全局列表再选词（选词跨文件，不受单份素材限制）；还没有分数时会顺带补打分。
 
         Args:
             word_num: 每篇要用的词条数。

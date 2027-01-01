@@ -83,15 +83,15 @@ def modules() -> dict[str, types.ModuleType]:
 
 @pytest.fixture
 def workspace(tmp_path: Path) -> Iterator[str]:
-    """临时工作目录：建好 images/data/json/data/stories/data/logs/output/md/output/pdf 并设为全局工作目录，结束后还原。
+    """临时工作目录：建好 data/source、data/json、data/stories、data/logs、output/md、output/pdf 并设为全局工作目录，结束后还原。
 
     每个用到工作目录的用例各自申请，不再依赖别的用例留下的 with 块。
     """
     from src.infra import paths
 
     old = getattr(paths, "_WORKSPACE", "")
-    (tmp_path / "images").mkdir()
     (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "source").mkdir()
     (tmp_path / "data" / "json").mkdir()
     (tmp_path / "data" / "stories").mkdir()
     (tmp_path / "data" / "logs").mkdir()

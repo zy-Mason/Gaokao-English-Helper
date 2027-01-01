@@ -58,7 +58,7 @@ CI 运行方式与分支保护见 [门禁清单 · CI 自动执行](VERIFY.md#ci
 | 名称 | 作用域 | 说明 |
 | --- | --- | --- |
 | `modules` | session | 已导入的业务模块集合；请求它表示「全模块导入完成」，供导入链测试断言 `pdfpecker` 未被提前加载 |
-| `workspace` | function | 在 `tmp_path` 下建好 `images/`、`data/`、`output/md/`、`output/pdf/` 并设为全局工作目录，用例结束后还原 |
+| `workspace` | function | 在 `tmp_path` 下建好 `data/source/`、`data/json/`、`data/stories/`、`data/logs/`、`output/md/`、`output/pdf/` 并设为全局工作目录，用例结束后还原 |
 | `_restore_prompts` | function（autouse） | 每个用例结束后把提示词恢复为内置文本，避免覆盖残留 |
 | `_reset_logging` | function（autouse） | 每个用例结束后还原全局 logging 处理器与级别，关闭已挂载的文件日志处理器 |
 | `live_settings` | session（仅 `tests/live`） | 读取真实配置并应用到 `llm.client`，缺 Key 或配置非法时直接失败并给出配置路径 |

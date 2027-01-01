@@ -19,10 +19,10 @@ python -m src.dev.ai        # 手动调试脚本
 | `src/__init__.py` | 包根标记，本模块不导出名称 | [本文 · 包根约定](#包根约定) |
 | `main_cli.py` | 交互式命令行入口：菜单交互，把输入校验后交给 flows 层的流程，单流程出错只提示不退出 | [模块 docstring](main_cli.py) |
 | `main_headless.py` | headless 入口：读取任务 JSON 顺序执行，stdout 输出 JSON 摘要，失败返回非零退出码 | [模块 docstring](main_headless.py) |
-| `infra/` | 第 0 层：工作目录、文件读写、PDF、命令行输入、配置与统一日志 | [infra/README.md](infra/README.md) |
+| `infra/` | 第 0 层：工作目录与 `data/source` 素材目录、旧版素材目录兼容搬迁、文件读写、PDF、命令行输入、配置与统一日志 | [infra/README.md](infra/README.md) |
 | `llm/` | 第 0 层：模型客户端与提示词文本，零内部依赖 | [llm/README.md](llm/README.md) |
 | `core/` | 第 1 层：数据契约、词条库、选词、渲染 | [core/README.md](core/README.md) |
-| `flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版 → 写作表达整理的编排与 JSON 容错 | [flows/README.md](flows/README.md) |
+| `flows/` | 第 2 层：统一素材导入（图片 OCR + txt/md 文本整理）→ 打分 → 故事 → 默写版 → 写作表达整理的编排与 JSON 容错 | [flows/README.md](flows/README.md) |
 | `dev/` | 手动调试脚本：真实调用模型看输出，不进离线测试 | [dev/README.md](dev/README.md) |
 
 分层与依赖方向见[开发者手册 · 架构总览](../docs/DEVELOPER.md#1-架构总览)，硬约束与判定方式见[项目规范 · C1](../docs/CONVENTIONS.md#c1-依赖规范)。

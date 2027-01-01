@@ -4,13 +4,14 @@
 
 ## 1. 架构总览
 
-命令行走完一条"图片 → 词条 → 分数 → 故事 → PDF"的链路，代码按职责分为四层加两个入口，**依赖方向严格自下而上单向**，只能依赖同级或更低层：
+命令行走完一条"素材（图片或 txt/md）→ 词条 → 分数 → 故事 → PDF"的链路，代码按职责分为四层加两个入口，**依赖方向严格自下而上单向**，只能依赖同级或更低层：
 
 ```
 infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli(3) / main_headless(3)
 ```
 
 - `infra` 与 `llm` 并列最底层：两者都不依赖任何内部模块（`llm` 只发消息拿文本，不解析业务结构）。
+- 素材统一放在工作目录的 `data/source/`，图片与 txt/md 混放；`flows.source_import` 按后缀分派：图片走 `flows.ocr` 的视觉识别链，txt/md 走 `flows.text_import` 的本地读取与分块整理链，两者共用词条 json 命名与落盘规则。
 - `flows` 之间的横向依赖必须显式列入白名单并写明理由，规则见 [项目规范 C1.3](CONVENTIONS.md#c1-依赖规范)。
 - `core` 不碰文件系统，`select` / `render` / `schema` 是纯逻辑；所有路径都由调用方传入或从 `infra.paths` 取。
 
@@ -23,10 +24,10 @@ infra(0) / llm(0)  →  core(1)  →  flows(2)  →  main_cli(3) / main_headless
 | 位置 | 职责 | 细节 |
 | --- | --- | --- |
 | `src/`（包根 + `main_cli.py` / `main_headless.py` 入口） | 相对导入的根；菜单式命令行入口与 headless 入口，只做输入校验、流程分发与结果摘要 | [src/README.md](../src/README.md) |
-| `src/infra/` | 第 0 层：工作目录状态、文件读写、PDF、命令行输入、配置、启动预检与统一日志 | [src/infra/README.md](../src/infra/README.md) |
+| `src/infra/` | 第 0 层：工作目录状态与素材目录、旧版目录兼容搬迁、文件读写、PDF、命令行输入、配置、启动预检与统一日志 | [src/infra/README.md](../src/infra/README.md) |
 | `src/llm/` | 第 0 层：模型客户端与提示词文本，零内部依赖 | [src/llm/README.md](../src/llm/README.md) |
 | `src/core/` | 第 1 层：数据契约、词条库、选词、渲染 | [src/core/README.md](../src/core/README.md) |
-| `src/flows/` | 第 2 层：OCR → 打分 → 故事 → 默写版 → 写作表达整理的编排与 JSON 容错 | [src/flows/README.md](../src/flows/README.md) |
+| `src/flows/` | 第 2 层：统一素材导入（图片 OCR + txt/md 文本整理）→ 打分 → 故事 → 默写版 → 写作表达整理的编排与 JSON 容错 | [src/flows/README.md](../src/flows/README.md) |
 | `src/dev/` | 手动调试脚本，真实调用模型，不进离线测试 | [src/dev/README.md](../src/dev/README.md) |
 
 每个模块的职责一句话写在模块 docstring 里；包 README 只保留包定位、模块清单与边界，不再维护逐模块实现摘要。文档对齐与引用校验的硬约束见[项目规范 C3](CONVENTIONS.md#c3-文档规范)。
@@ -41,7 +42,9 @@ class WordItem(TypedDict):
     tag: str | None      # 写作分类标签：practical / continuation / both / unimportant / None（未打标签）
 ```
 
-每张图片对应一个词条文件，固定为 `{"items": [WordItem, ...]}`：`images/<名>.<后缀>` 对应 `data/json/<名>.json`（同一目录里主名相同、后缀不同时按路径排序依次加 `_2`、`_3`），对应关系只由文件名决定，文件里不写来源字段。`data/json` 下全部 `*.json` 合起来就是词条库：打分与写故事时由 `core.store.load_library` 在运行时汇总成一份全局列表，磁盘上不再有汇总文件，分数、标签写回各自所属的图片文件。旧版的 `data/json/words.json` 不迁移、不删除，若存在就作为其中一个普通词条文件继续参与汇总。
+每份素材文件对应一个词条文件，固定为 `{"items": [WordItem, ...]}`：素材统一放在工作目录的 `data/source/`（图片与 txt/md 混放），`data/source/<名>.<后缀>` 对应 `data/json/<名>.json`（同主名、不同后缀时按路径排序依次加 `_2`、`_3`），对应关系只由文件名决定，文件里不写来源字段。`data/json` 下全部 `*.json` 合起来就是词条库：打分与写故事时由 `core.store.load_library` 在运行时汇总成一份全局列表，磁盘上不再有汇总文件，分数、标签写回各自所属的素材词条文件。旧版的 `data/json/words.json` 不迁移、不删除，若存在就作为其中一个普通词条文件继续参与汇总。
+
+txt/md 按**非结构化文本**处理：不做词表格式解析，统一按空行与 Markdown 标题分块后交给现有 `jsoner` 提示词整理。每个文本文件独立成功或整体失败（任一块重试后仍失败则不写 json），文件内按 `(en, zh)` 去重保序，跨文件不去重；编码与分块细节以 `flows/text_import.py` 的模块与函数 docstring 为准。旧版 `<工作目录>/images` 在首次 `prepare_workspace` 时自动搬迁合并进 `data/source`（同内容去重、同名不同内容给旧文件加 `_legacy` 后缀），兼容代码的标记与 2.0 移除步骤见 [COMPAT-2.0.md](COMPAT-2.0.md)。`data/source` 与旧版 `images` 的扫描都只覆盖下一层文件：迁移会保留旧子目录结构，子目录里的素材不会被自动导入，需要时须手动移到 `data/source` 顶层。
 
 修改字段时必须同步四处：`core/schema.py` 的键名常量 → `store` / `render` / `select` 的使用点 → `llm/prompts.py` 里各提示词的 JSON 结构说明 → `tests/unit/core/test_schema.py` 等纯函数断言。
 
@@ -53,7 +56,7 @@ class WordItem(TypedDict):
 
 ### 3.2 Headless 任务 JSON 契约
 
-`main_headless` 与交互入口的选项 13 共用任务 JSON：顶层只允许 `workspace`（必填，工作目录绝对路径）、`image_source`（可选，图片来源目录绝对路径）与 `tasks`（必填，非空数组）。每个任务只写 `action` 与对应参数：`ocr`、`rank`、`writing`、`story`、`full`、`dictation_en`、`dictation_zh`、`pdf`、`merge`、`clear_scores`、`clear_tags`；`story` 与 `full` 另带必填正整数 `pool_num`、`word_num`，可选 `count`（1 到 `STORY_CONCURRENCY`）与 `pdf`（布尔）；其余动作不接受额外字段。解析与结构校验是 `flows.headless.build_plan` 的纯函数，路径与文件系统前提由 `flows.headless.validate_task_file` 校验：任务 JSON 不要求位于 `workspace` 内（只要求绝对路径、文件存在），`image_source` 同样可以位于工作目录之外；工作目录没有 `images` 时必须提供可用的 `image_source`。执行由 `flows.headless.execute_plan` 顺序跑完全部任务，失败即停并返回执行摘要；`main_headless` 把摘要以单行 JSON 写到 stdout（日志与界面文案改走 stderr），退出码 0 成功、1 依赖 / 工作目录 / 配置失败、2 任务 JSON 无效、3 任务执行失败。取舍见[决策 0019](decision/0019-headless-entry.md)。
+`main_headless` 与交互入口的选项 13 共用任务 JSON：顶层只允许 `workspace`（必填，工作目录绝对路径）、`source_dir`（可选，统一素材来源目录绝对路径）、`image_source`（可选，旧版兼容字段，仅复制图片，与 `source_dir` 互斥）与 `tasks`（必填，非空数组）。每个任务只写 `action` 与对应参数：`ocr`、`rank`、`writing`、`story`、`dictation_en`、`dictation_zh`、`pdf`、`merge`、`clear_scores`、`clear_tags`；`ocr` 处理 `data/source` 下的全部素材（图片 OCR + txt/md 文本整理），`full` 动作已移除（等价写法是按顺序执行 `ocr`、`rank`、`writing`、`story`、`merge`，交互菜单 7 仍保留完整流程）；只有 `story` 另带必填正整数 `pool_num`、`word_num`，可选 `count`（1 到 `STORY_CONCURRENCY`）与 `pdf`（布尔），其余动作不接受额外字段。解析与结构校验是 `flows.headless.build_plan` 的纯函数，路径与文件系统前提由 `flows.headless.validate_task_file` 校验：任务 JSON 不要求位于 `workspace` 内（只要求绝对路径、文件存在），`source_dir` 与旧版 `image_source` 同样可以位于工作目录之外。显式给出 `source_dir` 或 `image_source` 时始终校验其存在且含对应素材，并在执行前复制进 `data/source`（`source_dir` 复制图片与 txt/md，`image_source` 只复制图片；目标已有同名文件覆盖）；未显式给出时要求工作目录的 `data/source` 或旧版 `images` 下至少有一个受支持素材，否则含 `ocr` 任务时报错。执行由 `flows.headless.execute_plan` 顺序跑完全部任务，失败即停并返回执行摘要；`main_headless` 把摘要以单行 JSON 写到 stdout（日志与界面文案改走 stderr），退出码 0 成功、1 依赖 / 工作目录 / 配置失败、2 任务 JSON 无效、3 任务执行失败。取舍见[决策 0019](decision/0019-headless-entry.md)与[决策 0021](decision/0021-unified-source-dir.md)。
 
 ## 4. 设计决策
 
@@ -64,6 +67,8 @@ class WordItem(TypedDict):
 | 常量                                  | 位置                                                      | 默认                        | 作用                                             |
 | ----------------------------------- | ------------------------------------------------------- | ------------------------- | ---------------------------------------------- |
 | `IMAGE_CONCURRENCY`                 | `flows/ocr.py`                                          | 50                        | 同时识别的图片数                                       |
+| `TEXT_CONCURRENCY`                  | `flows/text_import.py`                                  | 10                        | 同时整理的文本文件数，与图片并发分开计数 |
+| `TEXT_CHUNK_CHARS`                  | `flows/text_import.py`                                  | 3000                      | 单块文本目标字符数，决定长文本的模型请求次数 |
 | `BATCH_SIZE`                        | `flows/rank.py`                                         | 25                        | 一次打分请求的词条数                                     |
 | `ROUNDS`                            | `flows/rank.py`                                         | 3                         | 随机分组打分轮数，决定请求量与稳定性                             |
 | `MAX_CONCURRENCY`                   | `flows/rank.py`                                         | 50                        | 同时进行的打分请求数                                     |
@@ -74,7 +79,7 @@ class WordItem(TypedDict):
 | `UNDERLINE_RATIO` / `MIN_UNDERLINE` | `flows/dictation.py`                                    | 0.5 / 4                   | 横线长度比例与最短长度                                    |
 | `max_tokens` / `model`              | `llm/client.py`                                         | 100000 / `deepseek-flash` | 模型输出上限与模型名（模型名可由配置覆盖）                     |
 
-打分前先把 `data/json` 下全部图片词条文件汇总成一个全局列表，`random.shuffle` 在这个全局列表上做，所以分组会跨文件混合、不局限于单张图片；写故事选词同样在这个全局列表上进行。
+打分前先把 `data/json` 下全部词条文件汇总成一个全局列表，`random.shuffle` 在这个全局列表上做，所以分组会跨文件混合、不局限于单份素材；写故事选词同样在这个全局列表上进行。
 
 遇到接口限流（429）时优先调小三个并发常量；提高 `ROUNDS` 会线性增加打分成本，但能压低单轮噪声。
 
@@ -118,6 +123,10 @@ git branch -d fix-xxx
 
 ## 7. 扩展指南
 
+**新增一种素材格式**
+
+在 `infra/io.py` 的后缀集合与查找函数中登记格式，在 `flows/source_import.py` 按后缀分派到对应处理链，并同步 `data/source` 说明、文本/图片处理边界与测试；若需要新的模型提示词，按下面的“新增一次模型调用”处理。
+
 **新增一个菜单流程**
 
 1. 在 `flows/` 对应文件（或新文件）实现入口，输入校验用 `infra/cli.py`，路径用 `infra/paths.py` 派生；
@@ -159,7 +168,10 @@ git branch -d fix-xxx
 
 ## 9. 已知边界
 
-- **同名 json 已存在则跳过**：想重新识别某张图片需手动删除 `data/json` 下对应的 json；不同图片之间仍不做词条去重。
+- **同名 json 已存在则跳过**：想重新识别某份素材需手动删除 `data/json` 下对应的 json；不同素材之间仍不做词条去重（单个文本文件内部会按 `(en, zh)` 去重）。同主名多份素材按排序依次对应基础名、`_2`、`_3`；中途新增排序更靠前的同主名素材会使对应关系移位（新素材可能被当作已处理，旧素材可能被重新整理），需先删掉该主名已有 json 再重建。
+- **文本按非结构化内容处理**：txt/md 不解析表格与词表结构，长文本会按块多次调用模型；单文件任一块最终失败则该文件整体不落盘，下次运行可重新尝试。
+- **只扫描素材目录下一层**：`data/source`（以及迁移前的旧版 `images`）都不递归扫描子目录，旧 `images` 子目录迁移进 `data/source` 后同样不会被自动导入，需手动移到 `data/source` 顶层。
+- **覆盖素材不自动重建词条**：重新复制同名素材会覆盖 `data/source` 里的原文件，但 `data/json` 下已存在的同名 json 仍按幂等规则跳过；修改素材内容后需先删掉对应 json 再重新建立词条库。
 - **全局单工作目录**：`_WORKSPACE` 是进程级状态，一个进程同时只能处理一个工作目录；交互入口在开头设置一次（选项 13 确认执行时会切到任务 JSON 的 `workspace`），headless 入口使用任务 JSON 的 `workspace`；多目录并发需多进程。
 - **运行时全量汇总**：打分与写故事每次都在内存里汇总 `data/json` 下全部词条文件，词条量大时汇总与选词是 O(全量) 的内存操作；打分只写回有变化的文件。
 - **多轮打分成本**：`ROUNDS=3` 意味着约 3 倍请求量，词条多时耗时与费用明显。

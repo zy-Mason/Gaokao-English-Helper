@@ -51,7 +51,7 @@ def test_prepare_workspace_creates_all_subdirs(workspace, tmp_path):
     fresh.mkdir()
     result = paths.prepare_workspace(str(fresh))
     assert paths.workspace_dir() == result
-    assert os.path.isdir(paths.images_dir())
+    assert os.path.isdir(paths.source_dir())
     assert os.path.isdir(os.path.join(result, "data"))
     assert paths.json_dir() == os.path.join(result, "data", "json")
     assert os.path.isdir(paths.json_dir())
@@ -70,13 +70,23 @@ def test_validate_workspace_rejects_missing_directory(tmp_path):
         paths.validate_workspace(str(tmp_path / "missing"))
 
 
-def test_validate_workspace_allows_missing_images_folder(tmp_path):
+def test_validate_workspace_allows_missing_source_folder(tmp_path):
     root = tmp_path / "ws"
     root.mkdir()
     assert paths.validate_workspace(str(root)) == os.path.abspath(str(root))
 
 
-def test_validate_workspace_rejects_images_as_file(tmp_path):
+def test_validate_workspace_rejects_source_as_file(tmp_path):
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / "data").mkdir()
+    (root / "data" / "source").write_text("x", encoding="utf-8")
+    with pytest.raises(NotADirectoryError):
+        paths.validate_workspace(str(root))
+
+
+# COMPAT-2.0(legacy-images-migration): 旧版根目 images 同名文件仍被拒绝，2.0 移除
+def test_validate_workspace_rejects_legacy_images_as_file(tmp_path):
     root = tmp_path / "ws"
     root.mkdir()
     (root / "images").write_text("x", encoding="utf-8")
@@ -86,7 +96,7 @@ def test_validate_workspace_rejects_images_as_file(tmp_path):
 
 def test_validate_workspace_does_not_change_global_workspace(tmp_path):
     root = tmp_path / "valid"
-    (root / "images").mkdir(parents=True)
+    (root / "data" / "source").mkdir(parents=True)
     before = paths.workspace_dir()
     assert paths.validate_workspace(str(root)) == os.path.abspath(str(root))
     assert paths.workspace_dir() == before
@@ -97,14 +107,21 @@ def test_ensure_in_workspace_returns_absolute_path_for_inside_file(workspace):
     assert paths.ensure_in_workspace(target, "md 路径") == os.path.abspath(target)
 
 
-def test_item_json_path_uses_image_stem_in_json_dir(workspace):
-    image = os.path.join(workspace, "images", "unit1.jpg")
-    assert paths.item_json_path(image) == os.path.join(paths.json_dir(), "unit1.json")
+def test_item_json_path_uses_source_stem_in_json_dir(workspace):
+    source = os.path.join(workspace, "data", "source", "unit1.txt")
+    assert paths.item_json_path(source) == os.path.join(paths.json_dir(), "unit1.json")
 
 
 def test_item_json_path_accepts_explicit_out_dir(workspace, tmp_path):
-    assert paths.item_json_path("images/a.PNG", str(tmp_path)) == os.path.join(
+    assert paths.item_json_path("data/source/a.PNG", str(tmp_path)) == os.path.join(
         str(tmp_path), "a.json")
+
+
+def test_assign_item_paths_increments_suffix_on_same_stem(tmp_path):
+    sources = [str(tmp_path / "a.jpg"), str(tmp_path / "a.txt"), str(tmp_path / "a.md")]
+    targets = paths.assign_item_paths(sources, str(tmp_path / "out"))
+    assert [os.path.basename(targets[item]) for item in sources] == [
+        "a.json", "a_2.json", "a_3.json"]
 
 
 def test_story_json_path_uses_md_stem_in_stories_dir(workspace):

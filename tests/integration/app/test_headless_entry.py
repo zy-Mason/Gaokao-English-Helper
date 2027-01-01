@@ -44,7 +44,8 @@ def test_main_rejects_dependency_failure(monkeypatch, capsys):
 
 def test_main_rejects_invalid_task_json(tmp_path, capsys):
     ws = tmp_path / "ws"
-    (ws / "images").mkdir(parents=True)
+    (ws / "data" / "source").mkdir(parents=True)
+    (ws / "data" / "source" / "unit1.jpg").write_bytes(b"img")
     task_file = ws / "task.json"
     task_file.write_text("{broken", encoding="utf-8")
     code = main_headless.main([str(task_file)])
@@ -56,7 +57,8 @@ def test_main_rejects_invalid_task_json(tmp_path, capsys):
 
 def test_main_accepts_task_json_outside_workspace(tmp_path, monkeypatch, capsys):
     ws = tmp_path / "ws"
-    (ws / "images").mkdir(parents=True)
+    (ws / "data" / "source").mkdir(parents=True)
+    (ws / "data" / "source" / "unit1.jpg").write_bytes(b"img")
     outside = tmp_path / "task.json"
     outside.write_text(json.dumps({
         "workspace": str(ws),
@@ -79,7 +81,8 @@ def test_main_accepts_task_json_outside_workspace(tmp_path, monkeypatch, capsys)
 
 def test_main_runs_plan_and_prints_summary(tmp_path, monkeypatch, capsys):
     ws = tmp_path / "ws"
-    (ws / "images").mkdir(parents=True)
+    (ws / "data" / "source").mkdir(parents=True)
+    (ws / "data" / "source" / "unit1.jpg").write_bytes(b"img")
     task_file = ws / "task.json"
     task_file.write_text(json.dumps({
         "workspace": str(ws),
@@ -111,7 +114,8 @@ def test_main_runs_plan_and_prints_summary(tmp_path, monkeypatch, capsys):
 def test_main_maps_execution_failure_to_exit_code(tmp_path, monkeypatch, capsys,
                                                   stage, expected):
     ws = tmp_path / "ws"
-    (ws / "images").mkdir(parents=True)
+    (ws / "data" / "source").mkdir(parents=True)
+    (ws / "data" / "source" / "unit1.jpg").write_bytes(b"img")
     task_file = ws / "task.json"
     task_file.write_text(json.dumps({
         "workspace": str(ws),

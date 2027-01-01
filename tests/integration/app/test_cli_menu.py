@@ -25,7 +25,7 @@ def _feed_inputs(monkeypatch, answers: list[str], events: list[object]) -> None:
 
 def _stub_flows(monkeypatch, events: list[object]) -> None:
     """用记录事件的假流程替换外部调用，避免真实 IO 与模型请求。"""
-    async def recognize_images() -> bool:
+    async def import_sources() -> bool:
         events.append("recognize")
         return True
 
@@ -48,7 +48,7 @@ def _stub_flows(monkeypatch, events: list[object]) -> None:
         events.append("md_dir_to_single_pdf")
         return ("merged.md", "merged.pdf")
 
-    monkeypatch.setattr(main_cli, "recognize_images", recognize_images)
+    monkeypatch.setattr(main_cli, "import_sources", import_sources)
     monkeypatch.setattr(main_cli, "rank_library", rank_library)
     monkeypatch.setattr(main_cli, "writing_to_pdf", writing_to_pdf)
     monkeypatch.setattr(main_cli, "story_to_pdf", story_to_pdf)
@@ -169,7 +169,8 @@ def test_full_pipeline_can_keep_per_story_pdf(monkeypatch) -> None:
 def _write_task_file(tmp_path) -> tuple[str, str]:
     """在临时工作目录内写入任务 JSON；返回 (工作目录, 任务 JSON 路径)。"""
     ws = tmp_path / "ws"
-    (ws / "images").mkdir(parents=True)
+    (ws / "data" / "source").mkdir(parents=True)
+    (ws / "data" / "source" / "unit1.jpg").write_bytes(b"img")
     task_file = ws / "task.json"
     task_file.write_text(json.dumps({
         "workspace": str(ws),
@@ -179,6 +180,69 @@ def _write_task_file(tmp_path) -> tuple[str, str]:
         ],
     }), encoding="utf-8")
     return str(ws), str(task_file)
+
+
+def test_choice_1_prompts_material_source_when_empty(workspace, tmp_path, monkeypatch):
+    """选项 1 发现 data/source 为空时询问统一素材来源目录，复制后执行统一识别。"""
+    from pathlib import Path
+
+    from src.infra import paths
+
+    events: list[object] = []
+    source = tmp_path / "materials"
+    source.mkdir()
+    (source / "note.txt").write_text("apple 苹果", encoding="utf-8")
+
+    async def fake_import() -> str:
+        events.append("import")
+        return paths.json_dir()
+
+    monkeypatch.setattr(main_cli, "import_sources", fake_import)
+    _feed_inputs(monkeypatch, [str(source)], events)
+
+    asyncio.run(main_cli.run_choice("1"))
+
+    assert events == ["input", "import"]
+    copied = Path(paths.source_dir()) / "note.txt"
+    assert copied.read_text(encoding="utf-8") == "apple 苹果"
+    assert (tmp_path / "materials" / "note.txt").exists()
+
+
+def test_choice_1_does_not_prompt_when_source_exists(workspace, monkeypatch):
+    """选项 1 在 data/source 已有素材时不询问来源目录，直接执行识别。"""
+    from pathlib import Path
+
+    from src.infra import paths
+
+    (Path(paths.source_dir()) / "unit1.txt").write_text("apple 苹果", encoding="utf-8")
+    events: list[object] = []
+
+    async def fake_import() -> str:
+        events.append("import")
+        return paths.json_dir()
+
+    monkeypatch.setattr(main_cli, "import_sources", fake_import)
+    _feed_inputs(monkeypatch, [], events)
+
+    asyncio.run(main_cli.run_choice("1"))
+
+    assert events == ["import"]
+
+
+def test_choice_1_skips_when_source_prompt_empty(workspace, tmp_path, monkeypatch):
+    """选项 1 素材为空且用户回车跳过时不调用识别流程。"""
+    events: list[object] = []
+
+    async def fake_import() -> str:
+        events.append("import")
+        return ""
+
+    monkeypatch.setattr(main_cli, "import_sources", fake_import)
+    _feed_inputs(monkeypatch, [""], events)
+
+    asyncio.run(main_cli.run_choice("1"))
+
+    assert events == ["input"]
 
 
 def test_choice_13_previews_plan_and_cancels(tmp_path, monkeypatch, caplog):
@@ -200,7 +264,7 @@ def test_choice_13_previews_plan_and_cancels(tmp_path, monkeypatch, caplog):
 
     messages = [record.getMessage() for record in caplog.records]
     assert any("任务 JSON 解析结果" in message for message in messages)
-    assert any("ocr —— 识别 images 目录为 JSON" in message for message in messages)
+    assert any("ocr —— 从 data/source 建立词条库" in message for message in messages)
     assert any("候选词条 x=60，抽取词数 y=10，故事篇数 n=2" in message
                for message in messages)
     assert any("已取消" in message for message in messages)
@@ -237,7 +301,8 @@ def test_choice_13_accepts_task_json_outside_workspace(tmp_path, monkeypatch, ca
     from src.flows import headless
 
     ws = tmp_path / "ws"
-    (ws / "images").mkdir(parents=True)
+    (ws / "data" / "source").mkdir(parents=True)
+    (ws / "data" / "source" / "unit1.jpg").write_bytes(b"img")
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     task_file = scripts / "task.json"
@@ -266,7 +331,7 @@ def test_choice_13_accepts_task_json_outside_workspace(tmp_path, monkeypatch, ca
 def test_choice_13_reports_invalid_json_and_returns(tmp_path, monkeypatch, caplog):
     """选项 13 遇到无效任务 JSON 时只提示并返回，不抛异常、不执行。"""
     ws = tmp_path / "ws"
-    (ws / "images").mkdir(parents=True)
+    (ws / "data" / "source").mkdir(parents=True)
     broken = ws / "task.json"
     broken.write_text(json.dumps({"workspace": str(ws), "tasks": []}),
                       encoding="utf-8")

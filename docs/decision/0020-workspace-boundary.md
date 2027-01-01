@@ -15,21 +15,22 @@
 
 ## 决定
 
-- 图片来源目录（交互入口与 headless `image_source`）、headless 任务 JSON、`geh_settings.json` 中 `prompts` 指向的 `.md` / `.txt` 提示词文件都允许位于工作目录之外：任务 JSON 仍要求绝对路径且文件存在；图片来源目录要求存在且含图片，复制进 `workspace/images` 后再识别；提示词文件要求绝对路径、后缀合法、存在、UTF-8 可读且非空；配置文件仍从工作目录向上查找。
-- 工作目录只约束内部状态与产物：`images`、`data`、`output`、日志等派生路径仍由 `infra.paths` 提供；`md_to_pdf` 调用 `ensure_in_workspace` 做最后的字面边界检查。
+- 素材来源目录（交互入口与 headless `source_dir`，以及旧版兼容的 `image_source`）、headless 任务 JSON、`geh_settings.json` 中 `prompts` 指向的 `.md` / `.txt` 提示词文件都允许位于工作目录之外：任务 JSON 仍要求绝对路径且文件存在；`source_dir` 要求存在且含图片或 txt/md，复制进 `workspace/data/source` 后再统一识别（旧版 `image_source` 只要求含图片且只复制图片）；提示词文件要求绝对路径、后缀合法、存在、UTF-8 可读且非空；配置文件仍从工作目录向上查找。
+- 工作目录只约束内部状态与产物：`data/source`、`data`、`output`、日志等派生路径仍由 `infra.paths` 提供；`md_to_pdf` 调用 `ensure_in_workspace` 做最后的字面边界检查。
 - 路径包含判断按绝对路径字面比较（`abspath` + `normcase` + `commonpath`），**不解析符号链接**；工作目录未设置时 `ensure_in_workspace` 抛 `ValueError`，不再 fail-open。
 - 移除 `is_in_workspace` 与公开导出的 `is_within`，只保留 `ensure_in_workspace` 一个公开校验入口（内部实现函数 `_is_within` 私有）。
 
 ## 后果
 
-- 脚本可以把任务 JSON 放在任意脚本目录，任务 JSON 的 `workspace` 仍决定实际工作目录；`image_source` 与提示词文件也可自由放置。
+- 脚本可以把任务 JSON 放在任意脚本目录，任务 JSON 的 `workspace` 仍决定实际工作目录；`source_dir`、旧版兼容的 `image_source` 与提示词文件也可自由放置。
 - 不再提供安全隔离保证：符号链接按字面路径判定，工作目录本身仍由用户或任务 JSON 指定；若未来需要运行不可信任务，应另设外部允许根目录或操作系统级隔离。
 - 删除 `is_in_workspace` / `is_within` 公开接口后，调用方统一改用 `ensure_in_workspace`；未设置工作目录时的行为从放行改为明确失败。
 - 既有 headless 退出码映射不变：任务 JSON 位于工作目录外不再触发退出码 2，其他无效 JSON 仍为 2。
 
 ## 验证
 
-- `tests/unit/flows/test_headless.py`：任务 JSON 位于工作目录外仍通过校验（含 `image_source` 也在工作目录外），相对路径、空路径、缺失文件与缺失 workspace 仍拒绝。
+- `tests/unit/flows/test_headless.py`：任务 JSON 位于工作目录外仍通过校验（含 `source_dir` 与旧版 `image_source` 也在工作目录外），相对路径、空路径、缺失文件与缺失 workspace 仍拒绝。
 - `tests/integration/app/test_headless_entry.py`、`tests/integration/app/test_cli_menu.py`：headless 入口与菜单选项 13 接受工作目录外任务 JSON。
+- 素材目录统一到 `data/source` 与来源字段 `source_dir` 的调整见[决策 0021](0021-unified-source-dir.md)。
 - `tests/unit/infra/test_paths.py`、`tests/unit/infra/test_paths_private.py`：兄弟前缀、`..` 越界、空根目录与未设置 workspace 时 `ensure_in_workspace` 抛错；不校验符号链接。
 - `tests/unit/infra/test_config.py`：提示词文件位于工作目录外可正常读入。

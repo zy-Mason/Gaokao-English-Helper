@@ -83,7 +83,7 @@ def test_cli_entry_smoke(tmp_path: Path) -> None:
     """真实 CLI 入口：预检通过、读取工作目录与配置、进入菜单并正常退出。"""
     stubs = _write_stubs(tmp_path)
     workspace = tmp_path / "workspace"
-    (workspace / "images").mkdir(parents=True)
+    (workspace / "data" / "source").mkdir(parents=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), _ModelsHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -114,7 +114,7 @@ def test_headless_entry_prints_json_summary_for_parse_error(tmp_path: Path) -> N
     """真实 headless 入口：任务 JSON 非法时 stdout 只输出 JSON 摘要并返回退出码 2。"""
     stubs = _write_stubs(tmp_path)
     workspace = tmp_path / "workspace"
-    (workspace / "images").mkdir(parents=True)
+    (workspace / "data" / "source").mkdir(parents=True)
     task = workspace / "task.json"
     task.write_text(
         json.dumps({"workspace": str(workspace), "tasks": []}), encoding="utf-8")

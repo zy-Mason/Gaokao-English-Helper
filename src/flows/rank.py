@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""词条打分：汇总全部图片词条文件后全局随机分组，每批打 1–10 分，多轮取平均并写回各自文件。"""
+"""词条打分：汇总全部词条文件后全局随机分组，每批打 1–10 分，多轮取平均并写回各自文件。"""
 import asyncio
 import json
 import logging
@@ -183,7 +183,7 @@ async def rank_json(sourecjsonpath: str) -> list[WordItem]:
 
 
 async def rank_library() -> list[WordItem]:
-    """给 data/json 下全部图片词条文件中未打分的词条打分并写回，返回汇总后的全部词条。
+    """给 data/json 下全部词条文件中未打分的词条打分并写回，返回汇总后的全部词条。
 
         分数按来源写回各自的文件；已带合法分数的词条跳过，重复运行不会重复请求模型。
 

@@ -1,9 +1,10 @@
 # Copyright (C) 2026 Mason 朱懿
 """Headless 任务编排：任务 JSON 的解析与结构校验纯函数、任务路径校验、顺序执行与结果摘要。
 
-任务 JSON 顶层固定为 workspace、image_source（可选）与 tasks；每个任务只写 action
-与对应参数。解析与结构校验不触碰文件系统，路径校验另做；执行假定工作目录与配置
-已由本模块准备，入口只负责读入文件、交互确认与退出码。
+任务 JSON 顶层固定为 workspace、source_dir（可选，统一素材来源目录）、tasks；
+旧版 image_source 字段仅作 2.0 前的兼容保留。每个任务只写 action 与对应参数。
+解析与结构校验不触碰文件系统，路径校验另做；执行假定工作目录与配置已由本模块准备，
+入口只负责读入文件、交互确认与退出码。
 """
 import asyncio
 import json
@@ -13,16 +14,19 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..core.store import clear_scores, clear_tags
+# COMPAT-2.0(legacy-images-migration): 旧版 images 探测，2.0 移除
+from ..infra.compat import legacy_images_dir
 from ..infra.config import check_workspace_config
-from ..infra.io import copy_images, find_images, read_json
+from ..infra.io import copy_sources, find_images, find_sources, read_json
 from ..infra.log import attach_file_handler, task_context
-from ..infra.paths import images_dir, json_dir, prepare_workspace
+from ..infra.paths import json_dir, prepare_workspace, source_dir
 from ..infra.pdf import md_dir_to_pdf, md_dir_to_single_pdf
 from ..llm.client import configure as configure_client
 from ..llm.prompts import configure_prompts, configure_story_names
+
 from .dictation import dictation_all, dictation_zh_all
-from .ocr import recognize_images
 from .rank import rank_library
+from .source_import import import_sources
 from .story import STORY_CONCURRENCY, make_stories, story_to_pdf
 from .writing_picker import writing_to_pdf
 
@@ -36,26 +40,26 @@ _LOGGER = logging.getLogger(__name__)
 
 # 最小动作集合：与菜单 1-11 的流程一一对应，不含配置模板与交互项
 TASK_ACTIONS: tuple[str, ...] = (
-    "ocr", "rank", "writing", "story", "full", "dictation_en",
+    "ocr", "rank", "writing", "story", "dictation_en",
     "dictation_zh", "pdf", "merge", "clear_scores", "clear_tags",
 )
 TASK_LABELS: dict[str, str] = {
-    "ocr": "识别 images 目录为 JSON",
+    "ocr": "从 data/source 建立词条库（图片 OCR + txt/md 文本整理）",
     "rank": "给词条打分",
     "writing": "整理写作表达并转 PDF",
     "story": "按分数概率写故事",
-    "full": "走完整流程（识别 → 打分 → 写作表达 → 写故事 → 合并 PDF）",
     "dictation_en": "生成英文默写版并转 PDF",
     "dictation_zh": "生成中文默写版并转 PDF",
     "pdf": "把 output/md 下所有 md 转成 PDF",
     "merge": "合并 output/md 下所有 md 并转 PDF",
-    "clear_scores": "清除全部图片 json 中的分数",
-    "clear_tags": "清除全部图片 json 中的标签",
+    "clear_scores": "清除全部素材 json 中的分数",
+    "clear_tags": "清除全部素材 json 中的标签",
 }
-_TOP_KEYS = frozenset({"workspace", "image_source", "tasks"})
+# COMPAT-2.0(legacy-headless-image-source): 顶层旧字段 image_source，2.0 移除
+_TOP_KEYS = frozenset({"workspace", "source_dir", "image_source", "tasks"})
 _TASK_KEYS = frozenset({"action"})
 _STORY_TASK_KEYS = frozenset({"action", "pool_num", "word_num", "count", "pdf"})
-_STORY_ACTIONS = frozenset({"story", "full"})
+_STORY_ACTIONS = frozenset({"story"})
 _STAGE_LABELS: dict[str, str] = {
     "setup": "环境准备",
     "config": "配置校验",
@@ -79,10 +83,12 @@ class HeadlessTask:
 
 @dataclass(frozen=True)
 class TaskPlan:
-    """解析后的任务计划：工作目录、可选图片来源与按顺序执行的任务列表。"""
+    """解析后的任务计划：工作目录、可选统一素材来源与按顺序执行的任务列表。"""
     workspace: str
-    image_source: str | None
+    source_dir: str | None
     tasks: tuple[HeadlessTask, ...]
+    # COMPAT-2.0(legacy-headless-image-source): 旧版仅照片来源字段，2.0 移除
+    image_source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -136,7 +142,7 @@ def _require_positive_int(value: object, field: str) -> int:
 
 
 def _parse_story_params(raw: dict[str, Any], label: str) -> dict[str, Any]:
-    """校验 story / full 任务的参数，返回可直接构造 HeadlessTask 的字段字典。
+    """校验 story 任务的参数，返回可直接构造 HeadlessTask 的字段字典。
 
         Args:
             raw: 该任务的原始字段字典。
@@ -205,15 +211,22 @@ def build_plan(raw: object) -> TaskPlan:
     if "workspace" not in raw:
         raise TaskError("任务 JSON 缺少字段 workspace")
     workspace = _require_absolute_path(raw["workspace"], "workspace")
-    image_source: str | None = None
+    source: str | None = None
+    if "source_dir" in raw and raw["source_dir"] is not None:
+        source = _require_absolute_path(raw["source_dir"], "source_dir")
+    legacy_source: str | None = None
+    # COMPAT-2.0(legacy-headless-image-source): 旧版 image_source 字段，2.0 移除
     if "image_source" in raw and raw["image_source"] is not None:
-        image_source = _require_absolute_path(raw["image_source"], "image_source")
+        legacy_source = _require_absolute_path(raw["image_source"], "image_source")
+    if source is not None and legacy_source is not None:
+        raise TaskError("任务 JSON 的 source_dir 与 image_source 只能填写一个")
     raw_tasks = raw.get("tasks")
     if not isinstance(raw_tasks, list) or not raw_tasks:
         raise TaskError("任务 JSON 的 tasks 必须是非空数组")
     tasks = tuple(_parse_task(index, item)
                   for index, item in enumerate(raw_tasks, 1))
-    return TaskPlan(workspace=workspace, image_source=image_source, tasks=tasks)
+    return TaskPlan(workspace=workspace, source_dir=source,
+                    tasks=tasks, image_source=legacy_source)
 
 
 def read_task_json(task_json_path: str) -> object:
@@ -237,12 +250,66 @@ def read_task_json(task_json_path: str) -> object:
         ) from exc
 
 
+def _has_dir_sources(path: str) -> bool:
+    """判断目录下一层是否至少有一个受支持素材。
+
+        Args:
+            path: 待检查的素材目录路径。
+
+        Returns:
+            目录存在且含图片或 txt/md 时返回 True，否则返回 False。
+    """
+    try:
+        return bool(find_sources(path))
+    except NotADirectoryError:
+        return False
+
+
+def _has_workspace_source(workspace: str) -> bool:
+    """判断工作目录是否已有可用素材（data/source 或待迁移的旧版 images 含素材）。
+
+        Args:
+            workspace: 工作目录绝对路径。
+
+        Returns:
+            data/source 或旧版 images 目录下含图片或 txt/md 时返回 True。
+    """
+    if _has_dir_sources(source_dir(workspace)):
+        return True
+    # COMPAT-2.0(legacy-images-migration): 旧版 images 视为已有素材目录，2.0 移除
+    return _has_dir_sources(legacy_images_dir(workspace))
+
+
+def _validate_explicit_source(plan: TaskPlan) -> None:
+    """校验任务 JSON 显式提供的来源目录存在且含受支持素材。
+
+        Args:
+            plan: 已通过结构校验的任务计划。
+
+        Returns:
+            无返回值；来源目录缺失或没有素材时抛 TaskError。
+    """
+    if plan.source_dir is not None:
+        if not os.path.isdir(plan.source_dir):
+            raise TaskError(f"素材来源目录不存在：{plan.source_dir}")
+        if not find_sources(plan.source_dir):
+            raise TaskError(f"素材来源目录下没有图片或 txt/md：{plan.source_dir}")
+        return
+    # COMPAT-2.0(legacy-headless-image-source): 旧版仅照片来源校验，2.0 移除
+    if plan.image_source is not None:
+        if not os.path.isdir(plan.image_source):
+            raise TaskError(f"图片来源目录不存在：{plan.image_source}")
+        if not find_images(plan.image_source):
+            raise TaskError(f"图片来源目录下没有图片：{plan.image_source}")
+
+
 def validate_task_file(task_json_path: str, plan: TaskPlan) -> str:
     """校验任务 JSON 路径与计划涉及的文件系统前提，返回规范化后的任务 JSON 路径。
 
-        任务 JSON 可以位于工作目录之外，只要求是绝对路径且文件存在；image_source
-        同样不受工作目录限制。工作目录没有 images 时要求提供 image_source，
-        且来源目录存在并含图片。
+        任务 JSON 可以位于工作目录之外，只要求是绝对路径且文件存在；显式提供的
+        source_dir 或旧版 image_source 同样不受工作目录限制，且始终校验其存在并含
+        对应素材。未显式提供来源时，工作目录的 data/source 或旧版 images 需含素材，
+        否则任务中显式含 ocr 时给出明确报错。
 
         Args:
             task_json_path: 任务 JSON 路径。
@@ -261,15 +328,13 @@ def validate_task_file(task_json_path: str, plan: TaskPlan) -> str:
         raise TaskError(f"工作目录不存在：{plan.workspace}")
     if not os.path.isfile(path):
         raise TaskError(f"任务 JSON 文件不存在或不是文件：{path}")
-    if not os.path.isdir(images_dir(plan.workspace)):
-        if plan.image_source is None:
+    if plan.source_dir is not None or plan.image_source is not None:
+        _validate_explicit_source(plan)
+    elif not _has_workspace_source(plan.workspace):
+        if any(task.action == "ocr" for task in plan.tasks):
             raise TaskError(
-                f"工作目录下没有 images 文件夹，且任务 JSON 未提供 image_source："
-                f"{plan.workspace}")
-        if not os.path.isdir(plan.image_source):
-            raise TaskError(f"图片来源目录不存在：{plan.image_source}")
-        if not find_images(plan.image_source):
-            raise TaskError(f"图片来源目录下没有图片：{plan.image_source}")
+                f"工作目录下没有可用素材（data/source 为空或不存在），"
+                f"且任务 JSON 未提供 source_dir：{plan.workspace}")
     return path
 
 
@@ -305,8 +370,13 @@ def format_plan(plan: TaskPlan, task_json_path: str | None = None) -> list[str]:
     if task_json_path:
         lines.append(f"任务 JSON：{task_json_path}")
     lines.append(f"工作目录：{plan.workspace}")
-    source = plan.image_source or "工作目录已有 images"
-    lines.append(f"图片来源：{source}")
+    if plan.source_dir:
+        lines.append(f"素材来源：{plan.source_dir}")
+    # COMPAT-2.0(legacy-headless-image-source): 旧版 image_source 展示，2.0 移除
+    elif plan.image_source:
+        lines.append(f"素材来源：{plan.image_source}（旧版 image_source）")
+    else:
+        lines.append("素材来源：工作目录已有 data/source（含旧版 images 自动迁移）")
     lines.append(f"任务数量：{len(plan.tasks)}")
     for index, task in enumerate(plan.tasks, 1):
         lines.append(f"  {index}. {_describe_task(task)}")
@@ -314,10 +384,10 @@ def format_plan(plan: TaskPlan, task_json_path: str | None = None) -> list[str]:
 
 
 def _story_args(task: HeadlessTask) -> tuple[int, int, int]:
-    """取出 story / full 任务已校验的参数三元组 (pool_num, word_num, count)。
+    """取出 story 任务已校验的参数三元组 (pool_num, word_num, count)。
 
         Args:
-            task: story 或 full 动作的任务。
+            task: story 动作的任务。
 
         Returns:
             候选词条数量、抽取词数与故事篇数三元组；参数缺失时抛 TaskError。
@@ -338,7 +408,7 @@ async def _run_task(task: HeadlessTask) -> None:
     """
     action = task.action
     if action == "ocr":
-        await recognize_images()
+        await import_sources()
     elif action == "rank":
         await rank_library()
     elif action == "writing":
@@ -349,18 +419,6 @@ async def _run_task(task: HeadlessTask) -> None:
             await story_to_pdf(word_num, pool_num, count=count)
         else:
             await make_stories(word_num, pool_num, count=count)
-    elif action == "full":
-        pool_num, word_num, count = _story_args(task)
-        produced = await recognize_images()
-        if produced is None:
-            raise RuntimeError("识别没有产出任何词条，完整流程提前结束")
-        await rank_library()
-        await writing_to_pdf()
-        if task.pdf:
-            await story_to_pdf(word_num, pool_num, count=count)
-        else:
-            await make_stories(word_num, pool_num, count=count)
-        await asyncio.to_thread(md_dir_to_single_pdf)
     elif action == "dictation_en":
         await dictation_all()
     elif action == "dictation_zh":
@@ -388,8 +446,11 @@ async def execute_plan(plan: TaskPlan) -> ExecutionResult:
     """
     workspace = plan.workspace
     try:
-        if plan.image_source is not None and not os.path.isdir(images_dir(workspace)):
-            copy_images(plan.image_source, images_dir(workspace))
+        if plan.source_dir is not None:
+            copy_sources(plan.source_dir, source_dir(workspace))
+        # COMPAT-2.0(legacy-headless-image-source): 旧版 image_source 只复制图片，2.0 移除
+        elif plan.image_source is not None:
+            copy_sources(plan.image_source, source_dir(workspace), include_text=False)
         workspace = prepare_workspace(workspace)
     except (OSError, ValueError) as exc:
         _LOGGER.error("任务工作目录准备失败：%s", exc, exc_info=True)

@@ -21,7 +21,7 @@ def _item(en: str, zh: str, tag: str | None = None,
 
 
 def _write(image_name: str, items: list[schema.WordItem]) -> str:
-    """在 data/json 下写一个图片词条文件，返回其路径。"""
+    """在 data/json 下写一个词条文件，返回其路径。"""
     path = paths.item_json_path(f"images/{image_name}")
     store.save_items(items, path)
     return path

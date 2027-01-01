@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""Headless 计划执行：工作目录与配置准备、动作分发顺序、失败即停与图片来源复制。"""
+"""Headless 计划执行：工作目录与配置准备、动作分发顺序、失败即停与来源复制。"""
 import asyncio
 
 import pytest
@@ -36,10 +36,10 @@ def _patch_config(monkeypatch, ws: str) -> list[str]:
 
 def test_execute_plan_runs_tasks_in_order(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
-    (ws / "images").mkdir(parents=True)
+    (ws / "data" / "source").mkdir(parents=True)
     events: list[object] = []
 
-    async def fake_recognize() -> str:
+    async def fake_import() -> str:
         events.append("ocr")
         return str(ws)
 
@@ -66,7 +66,7 @@ def test_execute_plan_runs_tasks_in_order(tmp_path, monkeypatch):
         events.append("pdf")
         return [], []
 
-    monkeypatch.setattr(headless, "recognize_images", fake_recognize)
+    monkeypatch.setattr(headless, "import_sources", fake_import)
     monkeypatch.setattr(headless, "rank_library", fake_rank)
     monkeypatch.setattr(headless, "writing_to_pdf", fake_writing)
     monkeypatch.setattr(headless, "story_to_pdf", fake_story_pdf)
@@ -116,10 +116,10 @@ def _async_recorder(events: list[object], name: str):
 
 def test_execute_plan_stops_on_first_failure(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
-    (ws / "images").mkdir(parents=True)
+    (ws / "data" / "source").mkdir(parents=True)
     events: list[str] = []
 
-    async def fake_recognize() -> str:
+    async def fake_import() -> str:
         events.append("ocr")
         return str(ws)
 
@@ -130,7 +130,7 @@ def test_execute_plan_stops_on_first_failure(tmp_path, monkeypatch):
     async def fake_writing() -> None:
         events.append("writing")
 
-    monkeypatch.setattr(headless, "recognize_images", fake_recognize)
+    monkeypatch.setattr(headless, "import_sources", fake_import)
     monkeypatch.setattr(headless, "rank_library", fake_rank)
     monkeypatch.setattr(headless, "writing_to_pdf", fake_writing)
     _patch_config(monkeypatch, str(ws))
@@ -148,43 +148,14 @@ def test_execute_plan_stops_on_first_failure(tmp_path, monkeypatch):
     assert events == ["ocr", "rank"]
 
 
-def test_full_task_fails_when_recognition_produces_nothing(tmp_path, monkeypatch):
-    """full 任务识别无产出时按失败处理，不继续打分与写故事。"""
-    ws = tmp_path / "ws"
-    (ws / "images").mkdir(parents=True)
-    events: list[str] = []
-
-    async def fake_recognize() -> None:
-        events.append("ocr")
-        return None
-
-    async def fake_rank() -> list[object]:
-        events.append("rank")
-        return []
-
-    monkeypatch.setattr(headless, "recognize_images", fake_recognize)
-    monkeypatch.setattr(headless, "rank_library", fake_rank)
-    _patch_config(monkeypatch, str(ws))
-    plan = headless.build_plan({
-        "workspace": str(ws),
-        "tasks": [{"action": "full", "pool_num": 20, "word_num": 5}],
-    })
-
-    result = asyncio.run(headless.execute_plan(plan))
-
-    assert not result.ok and result.stage == "execute"
-    assert "识别没有产出" in result.error
-    assert events == ["ocr"]
-
-
 def test_execute_plan_reports_config_failure(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
-    (ws / "images").mkdir(parents=True)
+    (ws / "data" / "source").mkdir(parents=True)
     monkeypatch.setattr(
         headless, "check_workspace_config",
         lambda root: ConfigCheckResult(False, None, "API Key 无效", str(ws), None))
     called: list[str] = []
-    monkeypatch.setattr(headless, "recognize_images",
+    monkeypatch.setattr(headless, "import_sources",
                         _async_recorder(called, "ocr"))
     plan = headless.build_plan({"workspace": str(ws), "tasks": [{"action": "ocr"}]})
 
@@ -196,12 +167,61 @@ def test_execute_plan_reports_config_failure(tmp_path, monkeypatch):
     assert called == []
 
 
-def test_execute_plan_copies_images_from_outside_source(tmp_path, monkeypatch):
+def test_execute_plan_copies_explicit_source_even_when_workspace_has_sources(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    existing = ws / "data" / "source"
+    existing.mkdir(parents=True)
+    (existing / "old.jpg").write_bytes(b"old")
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (sources / "new.txt").write_text("banana 香蕉", encoding="utf-8")
+    monkeypatch.setattr(
+        headless, "check_workspace_config",
+        lambda root: ConfigCheckResult(False, None, "跳过执行", root, None))
+    plan = headless.build_plan({
+        "workspace": str(ws),
+        "source_dir": str(sources),
+        "tasks": [{"action": "ocr"}],
+    })
+
+    result = asyncio.run(headless.execute_plan(plan))
+
+    assert result.stage == "config"
+    assert (existing / "old.jpg").is_file()
+    assert (existing / "new.txt").read_text(encoding="utf-8") == "banana 香蕉"
+
+
+def test_execute_plan_copies_sources_from_outside_dir(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (sources / "page1.jpg").write_bytes(b"jpg")
+    (sources / "note.txt").write_text("apple 苹果", encoding="utf-8")
+    monkeypatch.setattr(
+        headless, "check_workspace_config",
+        lambda root: ConfigCheckResult(False, None, "跳过执行", root, None))
+    plan = headless.build_plan({
+        "workspace": str(ws),
+        "source_dir": str(sources),
+        "tasks": [{"action": "ocr"}],
+    })
+
+    result = asyncio.run(headless.execute_plan(plan))
+
+    assert result.stage == "config"
+    assert (ws / "data" / "source" / "page1.jpg").is_file()
+    assert (ws / "data" / "source" / "note.txt").read_text(encoding="utf-8") == "apple 苹果"
+
+
+# COMPAT-2.0(legacy-headless-image-source): 旧 image_source 只复制图片，2.0 移除
+def test_execute_plan_copies_legacy_image_source(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
     photos = tmp_path / "photos"
     photos.mkdir()
     (photos / "page1.jpg").write_bytes(b"jpg")
+    (photos / "note.txt").write_text("x", encoding="utf-8")
     monkeypatch.setattr(
         headless, "check_workspace_config",
         lambda root: ConfigCheckResult(False, None, "跳过执行", root, None))
@@ -214,4 +234,5 @@ def test_execute_plan_copies_images_from_outside_source(tmp_path, monkeypatch):
     result = asyncio.run(headless.execute_plan(plan))
 
     assert result.stage == "config"
-    assert (ws / "images" / "page1.jpg").is_file()
+    assert (ws / "data" / "source" / "page1.jpg").is_file()
+    assert not (ws / "data" / "source" / "note.txt").exists()

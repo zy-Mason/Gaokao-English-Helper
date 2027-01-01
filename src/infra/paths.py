@@ -1,39 +1,47 @@
 # Copyright (C) 2026 Mason 朱懿
-"""工作目录状态与目录布局：整个进程共用一个工作目录，images/data/output 都归到它下面，md 与 pdf 分置 output 子目录，故事数据落在 data/stories。"""
+"""工作目录状态与目录布局：整个进程共用一个工作目录，素材放 data/source，data/output 都归到它下面，md 与 pdf 分置 output 子目录，故事数据落在 data/stories。"""
 import logging
 import os
 
+from .compat import legacy_images_dir, migrate_legacy_images
+
 __all__ = [
-    "data_dir", "ensure_in_workspace", "images_dir",
+    "assign_item_paths", "data_dir", "ensure_in_workspace",
     "item_json_path", "json_dir", "log_dir", "md_dir", "output_dir", "pdf_dir",
-    "prepare_workspace", "set_workspace", "story_json_dir", "story_json_path",
-    "validate_workspace", "workspace_dir",
+    "prepare_workspace", "set_workspace", "source_dir", "story_json_dir",
+    "story_json_path", "validate_workspace", "workspace_dir",
 ]
 
-# 工作目录：main 启动时交互设置，images/data/output 都归到它下面
+# 工作目录：main 启动时交互设置，data/output 都归到它下面
 _WORKSPACE = ""
 _LOGGER = logging.getLogger(__name__)
 
 
 def validate_workspace(path: str) -> str:
-    """校验工作目录存在且 images（若已存在）是文件夹，返回其绝对路径；不修改全局状态。
+    """校验工作目录存在且已有素材目录（若已存在）是文件夹，返回其绝对路径；不修改全局状态。
 
-        images、data、output 都不要求预先存在：images 缺失时由入口询问图片来源目录并复制，
-        data 与 output 由 prepare_workspace 创建；若已有同名文件占着 images 的位置，
-        直接报错让用户先处理，避免后续创建目录时才抛 FileExistsError。
+        data/source、data、output 都不要求预先存在：缺失时由入口询问素材来源目录并复制，
+        其余目录由 prepare_workspace 创建；若已有同名文件占着 data/source 或旧版 images
+        的位置，直接报错让用户先处理，避免后续创建目录时才抛 FileExistsError。
 
         Args:
             path: 待校验的工作目录路径。
 
         Returns:
-            工作目录绝对路径；不存在或 images 同名项非文件夹时抛 NotADirectoryError。
+            工作目录绝对路径；不存在或素材目录同名项非文件夹时抛 NotADirectoryError。
     """
     abs_path = os.path.abspath(path)
     if not os.path.isdir(abs_path):
         raise NotADirectoryError(f"目录不存在：{abs_path}")
-    images = os.path.join(abs_path, "images")
-    if os.path.lexists(images) and not os.path.isdir(images):
-        raise NotADirectoryError(f"工作目录下的 images 不是文件夹：{images}，请改名或删除后再试")
+    source = os.path.join(abs_path, "data", "source")
+    if os.path.lexists(source) and not os.path.isdir(source):
+        raise NotADirectoryError(
+            f"工作目录下的 data/source 不是文件夹：{source}，请改名或删除后再试")
+    # COMPAT-2.0(legacy-images-migration): 旧版 images 位于工作目录根下，2.0 移除
+    legacy = legacy_images_dir(abs_path)
+    if os.path.lexists(legacy) and not os.path.isdir(legacy):
+        raise NotADirectoryError(
+            f"工作目录下的 images 不是文件夹：{legacy}，请改名或删除后再试")
     return abs_path
 
 
@@ -61,17 +69,17 @@ def workspace_dir() -> str:
     return _WORKSPACE
 
 
-def images_dir(root: str | None = None) -> str:
-    """工作目录下的图片根目录。
+def source_dir(root: str | None = None) -> str:
+    """工作目录下的素材目录：data/source，图片与 txt/md 混放。
 
         Args:
             root: 显式指定的工作目录路径；为 None 时取当前工作目录。
 
         Returns:
-            指定工作目录下的 images 目录路径。
+            指定工作目录下的 data/source 目录路径。
     """
     base = workspace_dir() if root is None else root
-    return os.path.join(base, "images")
+    return os.path.join(base, "data", "source")
 
 
 def data_dir() -> str:
@@ -84,7 +92,7 @@ def data_dir() -> str:
 
 
 def json_dir() -> str:
-    """词条库目录：data/json，每张图片对应一个同名词条文件。
+    """词条库目录：data/json，每份素材对应一个同名词条文件。
 
         Returns:
             工作目录下的 data/json 目录路径。
@@ -114,21 +122,48 @@ def log_dir(root: str | None = None) -> str:
     return os.path.join(base, "data", "logs")
 
 
-def item_json_path(image_path: str, out_dir: str | None = None) -> str:
-    """图片对应的词条文件路径：data/json/<图片同名>.json，对应关系只由文件名决定。
+def item_json_path(source_path: str, out_dir: str | None = None) -> str:
+    """素材对应的词条文件路径：data/json/<素材主名>.json，对应关系只由文件名决定。
 
         必须在 set_workspace 之后调用：路径随工作目录变化，不能存成模块级常量。
 
         Args:
-            image_path: 图片路径，如 images/unit1.jpg。
+            source_path: 素材路径，如 data/source/unit1.jpg 或 data/source/unit1.txt。
             out_dir: 词条文件所在目录，为空时取当前工作目录的 data/json。
 
         Returns:
-            与图片同主名的词条 json 路径。
+            与素材同主名的词条 json 路径。
     """
     directory = json_dir() if out_dir is None else out_dir
-    stem = os.path.splitext(os.path.basename(image_path))[0]
+    stem = os.path.splitext(os.path.basename(source_path))[0]
     return os.path.join(directory, f"{stem}.json")
+
+
+def assign_item_paths(sources: list[str], out_dir: str) -> dict[str, str]:
+    """为一批素材分配互不冲突的词条 json 路径，返回 {素材路径: json 路径}。
+
+        素材同主名时（如 a.jpg 与 a.png，或 a.jpg 与 a.txt）按给定顺序追加 _2、_3，
+        保证同一批素材各自对应一个独立文件；不检查磁盘上是否已存在。
+
+        Args:
+            sources: 已排序的素材路径列表。
+            out_dir: 词条 json 输出目录。
+
+        Returns:
+            以素材路径为键、互不冲突的词条 json 路径为值的映射。
+    """
+    targets: dict[str, str] = {}
+    taken: set[str] = set()
+    for source in sources:
+        path = item_json_path(source, out_dir)
+        base, ext = os.path.splitext(path)
+        index = 2
+        while path in taken:
+            path = f"{base}_{index}{ext}"
+            index += 1
+        taken.add(path)
+        targets[source] = path
+    return targets
 
 
 def output_dir() -> str:
@@ -176,10 +211,10 @@ def story_json_path(md_path: str, out_dir: str | None = None) -> str:
 
 
 def prepare_workspace(path: str) -> str:
-    """设置工作目录并创建 images、data、data/json、data/stories、data/logs、output/md、output/pdf 子目录，返回绝对路径。
+    """设置工作目录，创建 data/source 等全部子目录并把旧版 images 搬迁合并进 data/source。
 
         这些子目录都不要求预先存在，启动时统一创建，避免写文件时缺目录；
-        images 缺失时的图片来源复制在入口里完成（本层不负责交互与复制）。
+        data/source 缺失时的素材复制在入口里完成（本层不负责交互与复制）。
 
         Args:
             path: 待设置的工作目录路径。
@@ -188,13 +223,15 @@ def prepare_workspace(path: str) -> str:
             准备完成的工作目录绝对路径，同时创建上述各子目录。
     """
     workspace = set_workspace(path)
-    os.makedirs(images_dir(), exist_ok=True)
+    # COMPAT-2.0(legacy-images-migration): 旧版 images 自动搬迁合并进 data/source，2.0 移除
+    migrate_legacy_images(workspace)
+    os.makedirs(source_dir(), exist_ok=True)
     os.makedirs(json_dir(), exist_ok=True)
     os.makedirs(story_json_dir(), exist_ok=True)
     os.makedirs(log_dir(), exist_ok=True)
     os.makedirs(md_dir(), exist_ok=True)
     os.makedirs(pdf_dir(), exist_ok=True)
-    _LOGGER.info("工作目录已准备：%s（images/data/json/data/stories/data/logs/output/md/output/pdf）",
+    _LOGGER.info("工作目录已准备：%s（data/source/data/json/data/stories/data/logs/output/md/output/pdf）",
                  workspace)
     return workspace
 

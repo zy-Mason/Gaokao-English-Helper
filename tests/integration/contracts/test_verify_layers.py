@@ -23,11 +23,14 @@ FLOWS_WHITELIST = {
     ("flows.ocr", "flows.json_retry"),
     ("flows.dictation", "flows.json_retry"),
     ("flows.writing_picker", "flows.json_retry"),
-    ("flows.headless", "flows.ocr"),          # headless 任务编排调度各流程
+    ("flows.headless", "flows.source_import"),  # headless 任务编排调度统一素材导入
     ("flows.headless", "flows.rank"),
     ("flows.headless", "flows.story"),
     ("flows.headless", "flows.dictation"),
     ("flows.headless", "flows.writing_picker"),
+    ("flows.source_import", "flows.ocr"),          # 统一导入复用图片识别链
+    ("flows.source_import", "flows.text_import"),  # 统一导入分派文本整理链
+    ("flows.text_import", "flows.ocr"),            # 文本块复用 aijsoner 转词条
 }
 
 

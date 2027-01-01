@@ -24,29 +24,32 @@ from .core.store import clear_scores, clear_tags
 from .flows.dictation import dictation_all, dictation_zh_all
 from .flows.headless import (TaskError, build_plan, execute_plan, format_plan,
                              format_summary, read_task_json, validate_task_file)
-from .flows.ocr import recognize_images
 from .flows.rank import rank_library
+from .flows.source_import import import_sources
 from .flows.story import STORY_CONCURRENCY, make_stories, story_to_pdf
 from .flows.writing_picker import writing_to_pdf
 from .infra.cli import ask_positive_int, ask_story_count, ask_yes_no, normalize_digits
+# COMPAT-2.0(legacy-images-migration): 旧版 images 识别，2.0 移除
+from .infra.compat import legacy_images_dir
 from .infra.config import (ConfigError, Settings, check_workspace_config,
                            create_template, guide_text)
-from .infra.io import copy_images, find_images
+from .infra.io import copy_sources, find_sources
 from .infra.log import (attach_file_handler, configure_logging, elapsed, task_context,
                         ui_log)
 from .infra.paths import (json_dir, md_dir, output_dir, pdf_dir,
-                          prepare_workspace, validate_workspace, workspace_dir)
+                          prepare_workspace, source_dir, validate_workspace,
+                          workspace_dir)
 from .infra.pdf import md_dir_to_pdf, md_dir_to_single_pdf
 from .llm.client import configure as configure_client
 from .llm.prompts import configure_prompts, configure_story_names
 
 MENU: str = """请选择要执行的流程：
 【词条库】
-  1. 识别 images 目录为 JSON（每张图片写入 data/json 下同名 json）
-  2. 给词条打分（全部图片 json 中未打分的词条，跨文件混合分组）
-  3. 清除全部图片 json 中的分数（重新打分前使用）
+  1. 从 data/source 建立词条库（图片 OCR + txt/md 文本整理，每份素材写入 data/json 下同名 json）
+  2. 给词条打分（全部素材 json 中未打分的词条，跨文件混合分组）
+  3. 清除全部素材 json 中的分数（重新打分前使用）
   4. 整理写作表达（按页打标签并落盘，按标签生成两列对照 md 并转 PDF）
-  5. 清除全部图片 json 中的标签（重新打标签前使用）
+  5. 清除全部素材 json 中的标签（重新打标签前使用）
 【写故事】
   6. 按分数概率写故事并转 PDF（前 x 个中抽 y 个，可并发生成 n 个；x=y 即取分数最高的 y 个）
   7. 走完整流程（识别 → 打分并整理写作表达 → 并发按分数概率抽词写故事 → 合并全部 md 并转 PDF）
@@ -103,7 +106,7 @@ async def _merge_md_to_pdf() -> None:
 
 
 async def run_full_pipeline() -> None:
-    """完整流程：识别 → 打分并整理写作表达 → 并发按分数概率抽词写故事 → 合并全部 md 转 PDF。
+    """完整流程：识别全部素材 → 打分并整理写作表达 → 并发按分数概率抽词写故事 → 合并全部 md 转 PDF。
 
         参数（x、y、n 与是否逐篇转 PDF）在开始时一次性问完，执行中途不再打断用户；
         识别没有产出时提前结束，避免拿空词条库去写故事。
@@ -114,7 +117,7 @@ async def run_full_pipeline() -> None:
     pool_num, word_num, count = _ask_story_params()
     per_story_pdf = ask_yes_no(
         "是否为每篇故事单独转 PDF（最后仍会合并全部 md 再转一份 PDF）？")
-    if not await recognize_images():
+    if not await import_sources():
         return
     await rank_library()
     await writing_to_pdf()
@@ -194,6 +197,31 @@ async def run_headless_option() -> None:
         ui_log("已返回菜单，当前工作目录：%s", workspace_dir())
 
 
+async def _recognize_sources_interactive() -> None:
+    """选项 1：素材目录为空时先询问统一素材来源目录并复制，再执行统一识别流程。
+
+        Returns:
+            无返回值；用户跳过或复制失败时只记录提示不导入。
+    """
+    src = source_dir()
+    try:
+        files = find_sources(src)
+    except NotADirectoryError:
+        files = []
+    if not files:
+        source = _ask_source_dir()
+        if source is None:
+            ui_log("data/source 为空，未导入任何素材")
+            return
+        try:
+            with elapsed("复制素材"):
+                copy_sources(source, src)
+        except (OSError, NotADirectoryError) as exc:
+            ui_log("复制素材失败：%s", exc, level=logging.WARNING)
+            return
+    await import_sources()
+
+
 async def run_choice(choice: str) -> None:
     """执行用户选择的单个流程。
 
@@ -204,7 +232,7 @@ async def run_choice(choice: str) -> None:
             无返回值，按 choice 分发到对应流程。
     """
     if choice == "1":
-        await recognize_images()
+        await _recognize_sources_interactive()
     elif choice == "2":
         await rank_library()
     elif choice == "3":
@@ -254,34 +282,42 @@ def _menu_title(choice: str) -> str:
     return f"选项{choice}"
 
 
-def _ask_image_source() -> str:
-    """交互读取图片来源目录：要求目录存在且下一层有图片，返回其绝对路径。
+def _ask_source_dir() -> str | None:
+    """交互读取统一素材来源目录，允许直接回车跳过。
+
+        要求目录存在且下一层至少有一个受支持的图片或 txt/md 文件；
+        输入不合法时持续重问；输入空串表示跳过并返回 None。
 
         Returns:
-            有效图片来源目录的绝对路径；输入不合法时持续重问。
+            有效素材来源目录的绝对路径；用户直接回车跳过时返回 None。
     """
     while True:
         source = input(
-            "工作目录下没有 images 文件夹，请输入图片来源目录（其中的图片会复制进 images）："
+            "请输入素材来源目录（其中的图片与 txt/md 会复制进 data/source；直接回车跳过）："
         ).strip().strip('"')
         if not source:
-            ui_log("图片来源目录不能为空，请重新输入")
-            continue
+            ui_log("已跳过素材复制")
+            return None
         if not os.path.isdir(source):
             ui_log("目录不存在：%s", source, level=logging.WARNING)
             continue
-        if not find_images(source):
-            ui_log("该目录下没有图片：%s", source, level=logging.WARNING)
+        try:
+            has_sources = bool(find_sources(source))
+        except NotADirectoryError:
+            has_sources = False
+        if not has_sources:
+            ui_log("该目录下没有图片或 txt/md：%s", source, level=logging.WARNING)
             continue
         return os.path.abspath(source)
 
 
 def ask_workspace() -> str:
-    """交互读取工作目录：目录必须存在；没有 images 时询问图片来源目录并复制进去。
+    """交互读取工作目录：目录必须存在；没有素材时询问统一素材来源目录并复制进去。
 
-        images、data、output 都不要求预先存在，prepare_workspace 会一并创建。
-        没有 images 时先复制图片、复制成功后再切换工作目录：复制失败只提示并重问来源目录，
-        不会留下半截图片或空的 images 目录，下次启动仍会要求提供来源目录。
+        data/source、data、output 都不要求预先存在，prepare_workspace 会一并创建。
+        没有素材（data/source 与旧版 images 都不存在）时询问来源目录：可复制图片与
+        txt/md，也可直接回车跳过；复制成功后再切换工作目录，复制失败只提示并重问，
+        不会留下半截素材或空的 data/source 目录。
 
         Returns:
             准备完成的工作目录绝对路径。
@@ -297,16 +333,19 @@ def ask_workspace() -> str:
         except NotADirectoryError as exc:
             ui_log("%s", exc, level=logging.WARNING)
             continue
-        source = ""
-        if not os.path.isdir(os.path.join(root, "images")):
+        # COMPAT-2.0(legacy-images-migration): 旧版 images 视为已有素材，2.0 移除
+        has_legacy_images = os.path.isdir(legacy_images_dir(root))
+        if not os.path.isdir(source_dir(root)) and not has_legacy_images:
             while True:
-                source = _ask_image_source()
+                source = _ask_source_dir()
+                if source is None:
+                    break
                 try:
-                    # 先复制到 root/images，成功后再 prepare_workspace 切换全局工作目录
-                    with elapsed("复制图片"):
-                        copy_images(source, os.path.join(root, "images"))
-                except OSError as exc:
-                    ui_log("复制图片失败：%s，请重新选择图片来源目录", exc,
+                    # 先复制到 root/data/source，成功后再 prepare_workspace 切换全局工作目录
+                    with elapsed("复制素材"):
+                        copy_sources(source, source_dir(root))
+                except (OSError, NotADirectoryError) as exc:
+                    ui_log("复制素材失败：%s，请重新选择素材来源目录", exc,
                            level=logging.WARNING)
                     continue
                 break
@@ -317,6 +356,7 @@ def ask_workspace() -> str:
             ui_log("无法准备工作目录：%s", exc, level=logging.ERROR, exc_info=True)
             continue
         ui_log("工作目录：%s", workspace)
+        ui_log("素材目录：%s", source_dir())
         ui_log("词条库目录：%s", json_dir())
         ui_log("输出目录：%s（md：%s，pdf：%s）", output_dir(), md_dir(), pdf_dir())
         return workspace

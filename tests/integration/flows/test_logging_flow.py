@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from src.core.schema import new_item
-from src.flows import dictation, ocr, rank, story
+from src.flows import dictation, rank, source_import, story
 from src.infra import log as log_mod
 from src.infra import paths
 
@@ -59,15 +59,15 @@ def test_story_to_pdf_logs_pdf_task_context_and_failure(workspace, monkeypatch):
 
 def test_ocr_and_rank_log_task_context(workspace, monkeypatch):
     _start_log(workspace, monkeypatch)
-    image = Path(paths.images_dir()) / "a.jpg"
+    image = Path(paths.source_dir()) / "a.jpg"
     image.write_bytes(b"x")
 
     async def fake_process(picpath: str) -> list[dict[str, object]]:
         logging.getLogger("src.flows.ocr").info("fake-ocr-log")
         return [new_item("hello", "你好")]
 
-    monkeypatch.setattr(ocr, "process_images", fake_process)
-    asyncio.run(ocr.recognize_dir(paths.images_dir(), paths.json_dir()))
+    monkeypatch.setattr(source_import, "process_images", fake_process)
+    asyncio.run(source_import.import_sources())
 
     monkeypatch.setattr(rank, "ROUNDS", 1)
     monkeypatch.setattr(rank, "BATCH_SIZE", 10)

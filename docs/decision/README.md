@@ -33,7 +33,7 @@
 | [0007](0007-two-layer-retry.md) | 两层容错、职责正交 | 已采纳 |
 | [0008](0008-isolate-flow-failures.md) | 单流程失败不退出 | 已采纳 |
 | [0009](0009-unified-logging.md) | 统一日志不破坏界面输出 | 已采纳 |
-| [0010](0010-workspace-without-images.md) | 工作目录不强制 images | 已采纳 |
+| [0010](0010-workspace-without-images.md) | 工作目录不强制素材 | 已采纳 |
 | [0011](0011-stable-story-system-prompt.md) | 写故事时保持 system 提示词稳定 | 已采纳 |
 | [0012](0012-story-vocab-checklist.md) | 写故事后追问词汇清单并落盘复用 | 已采纳 |
 | [0013](0013-story-vocab-table.md) | 故事词汇清单以表格附在故事末尾 | 已采纳 |
@@ -44,3 +44,4 @@
 | [0018](0018-prompt-files.md) | 提示词改为填写文件路径 | 已采纳 |
 | [0019](0019-headless-entry.md) | Headless 入口与任务 JSON | 已采纳 |
 | [0020](0020-workspace-boundary.md) | 工作目录边界与外部输入 | 已采纳 |
+| [0021](0021-unified-source-dir.md) | 统一素材目录、文本导入与移除 full | 已采纳 |

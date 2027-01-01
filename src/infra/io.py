@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Mason 朱懿
 """文件读写与查找：只按给定路径操作，是否位于工作目录内由调用方按需校验。"""
+import codecs
 import json
 import os
 import shutil
@@ -12,13 +13,21 @@ from .log import ui_log
 from .paths import md_dir, workspace_dir
 
 __all__ = [
-    "MERGED_MD_PREFIX", "copy_images", "find_images", "find_json_files",
-    "find_latest_md", "find_story_mds", "get_file_object", "read_json",
-    "unique_path",
+    "IMAGE_EXTS", "MERGED_MD_PREFIX", "TEXT_EXTS", "copy_sources",
+    "find_images", "find_json_files", "find_latest_md", "find_sources",
+    "find_story_mds", "find_texts", "get_file_object", "read_json",
+    "read_text_file", "unique_path",
 ]
 
 # 合并全部 md 的产物文件名前缀：再次合并时跳过它，避免把历史合并结果重复拼进去
 MERGED_MD_PREFIX = "merged_"
+# 素材目录受支持的图片后缀（按小写比较）
+IMAGE_EXTS: frozenset[str] = frozenset({
+    ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp",
+    ".tif", ".tiff", ".svg", ".ico", ".heic", ".avif",
+})
+# 素材目录受支持的纯文本后缀（按小写比较）
+TEXT_EXTS: frozenset[str] = frozenset({".txt", ".md"})
 
 
 def get_file_object(file_path: str,
@@ -72,48 +81,120 @@ def read_json(path: str) -> Any:
         return json.load(datafile)
 
 
+def _find_files(path: str, extensions: frozenset[str]) -> list[str]:
+    """返回目录下一层后缀受支持的文件路径列表（不递归，按路径排序）。
+
+        Args:
+            path: 待扫描目录路径。
+            extensions: 允许的小写后缀集合。
+
+        Returns:
+            受支持文件的绝对/原始路径列表；path 不是有效目录时抛 NotADirectoryError。
+    """
+    p = Path(path)
+    if not p.is_dir():
+        raise NotADirectoryError(f"不是有效目录: {path}")
+    return sorted(
+        str(f)
+        for f in p.iterdir()
+        if f.is_file() and f.suffix.lower() in extensions
+    )
+
+
 def find_images(path: str) -> list[str]:
-    """返回 path 目录下一层的所有图片文件路径（不递归）
+    """返回 path 目录下一层的所有图片文件路径（不递归）。
 
         Args:
             path: 待扫描目录路径。
 
         Returns:
-            受支持图片文件的路径列表；path 不是有效目录时抛 NotADirectoryError。
+            按路径排序的受支持图片文件路径列表；path 不是有效目录时抛 NotADirectoryError。
     """
-    img_exts: set[str] = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg", ".ico", ".heic", ".avif"}
-
-    p = Path(path)
-    if not p.is_dir():
-        raise NotADirectoryError(f"不是有效目录: {path}")
-
-    return [
-        str(f)
-        for f in p.iterdir()
-        if f.is_file() and f.suffix.lower() in img_exts
-    ]
+    return _find_files(path, IMAGE_EXTS)
 
 
-def copy_images(source_dir: str, dest_dir: str) -> list[str]:
-    """把 source_dir 下一层的图片复制进 dest_dir，返回复制后的目标路径列表。
-
-        只复制 find_images 认得的图片文件（不递归，保留原文件名与修改时间）；
-        目标目录不存在时自动创建，已存在时同名文件覆盖。复制先落到同级的临时目录，
-        全部成功后才整体移入目标目录：中途失败不会留下半截图片或空的 images 目录。
+def find_texts(path: str) -> list[str]:
+    """返回 path 目录下一层的所有 txt/md 文本文件路径（不递归）。
 
         Args:
-            source_dir: 图片来源目录路径。
-            dest_dir: 目标图片目录路径。
+            path: 待扫描目录路径。
 
         Returns:
-            复制后的目标图片路径列表；源目录无效时抛 NotADirectoryError，复制失败抛 OSError。
+            按路径排序的受支持文本文件路径列表；path 不是有效目录时抛 NotADirectoryError。
+    """
+    return _find_files(path, TEXT_EXTS)
+
+
+def find_sources(path: str) -> list[str]:
+    """返回 path 目录下一层的全部素材文件（图片与 txt/md，不递归）。
+
+        Args:
+            path: 待扫描目录路径。
+
+        Returns:
+            按路径排序的受支持素材文件路径列表；path 不是有效目录时抛 NotADirectoryError。
+    """
+    return _find_files(path, IMAGE_EXTS | TEXT_EXTS)
+
+
+def read_text_file(path: str) -> str:
+    """读取 txt/md 文本文件，自动处理 BOM 与常见中文编码并统一换行符。
+
+        先按 UTF-8 BOM / UTF-16 BOM 解码，无 BOM 时先试 UTF-8，再回退 GB18030；
+        全部失败时抛 ValueError 由调用方按单文件失败处理。
+
+        Args:
+            path: 待读取的文本文件路径。
+
+        Returns:
+            解码后的文本，换行符统一为 LF；文件为空时返回空字符串。
+
+        Raises:
+            OSError: 文件不存在或不可读时抛出。
+            ValueError: 所有候选编码均无法解码时抛出。
+    """
+    with open(path, "rb") as stream:
+        raw = stream.read()
+    try:
+        if raw.startswith(codecs.BOM_UTF8):
+            text = raw.decode("utf-8-sig")
+        elif raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            text = raw.decode("utf-16")
+        else:
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                text = raw.decode("gb18030")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"无法识别文本编码（已尝试 UTF-8、UTF-16、GB18030）：{path}") from exc
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def copy_sources(source_dir: str, dest_dir: str,
+                 include_text: bool = True) -> list[str]:
+    """把 source_dir 下一层的受支持素材复制进 dest_dir，返回复制后的目标路径列表。
+
+        默认复制图片与 txt/md（不递归，保留原文件名与修改时间）；include_text 为 False
+        时只复制图片，供旧版 image_source 兼容使用（COMPAT-2.0(legacy-headless-image-source)，2.0 移除该参数）。
+        目标目录不存在时自动创建，已存在时同名文件覆盖；复制先落到同级的临时目录，
+        目标目录不存在时全部成功后才整体改名移入，中途失败不会留下半截素材或空目录；
+        目标目录已存在时逐个覆盖同名文件，中途失败可能已覆盖部分文件。
+
+        Args:
+            source_dir: 素材来源目录路径。
+            dest_dir: 目标素材目录路径。
+            include_text: 是否复制 txt/md 文本，默认 True；False 时只复制图片。
+
+        Returns:
+            复制后的目标素材路径列表；源目录无效时抛 NotADirectoryError，复制失败抛 OSError。
     """
     started = time.perf_counter()
-    sources = find_images(source_dir)
+    # COMPAT-2.0(legacy-headless-image-source): include_text=False 只复制图片，2.0 移除该参数
+    sources = find_sources(source_dir) if include_text else find_images(source_dir)
     dest_abs = os.path.abspath(dest_dir)
     parent = os.path.dirname(dest_abs)
     os.makedirs(parent, exist_ok=True)
-    staging = tempfile.mkdtemp(prefix=".copy_images_", dir=parent)
+    staging = tempfile.mkdtemp(prefix=".copy_sources_", dir=parent)
     try:
         for source in sources:
             shutil.copy2(source, os.path.join(staging, os.path.basename(source)))
@@ -127,7 +208,7 @@ def copy_images(source_dir: str, dest_dir: str) -> list[str]:
     finally:
         if staging:
             shutil.rmtree(staging, ignore_errors=True)
-    ui_log("已复制 %d 张图片：%s → %s（耗时 %.2f 秒）", len(sources),
+    ui_log("已复制 %d 个素材：%s → %s（耗时 %.2f 秒）", len(sources),
            source_dir, dest_abs, time.perf_counter() - started)
     return [os.path.join(dest_abs, os.path.basename(source)) for source in sources]
 
