@@ -16,7 +16,7 @@ from ..core.store import clear_scores, clear_tags
 from ..infra.config import check_workspace_config
 from ..infra.io import copy_images, find_images, read_json
 from ..infra.log import attach_file_handler, task_context
-from ..infra.paths import images_dir, is_within, json_dir, prepare_workspace
+from ..infra.paths import images_dir, json_dir, prepare_workspace
 from ..infra.pdf import md_dir_to_pdf, md_dir_to_single_pdf
 from ..llm.client import configure as configure_client
 from ..llm.prompts import configure_prompts, configure_story_names
@@ -64,7 +64,7 @@ _STAGE_LABELS: dict[str, str] = {
 
 
 class TaskError(ValueError):
-    """任务 JSON 解析、结构校验、路径沙箱校验或任务参数错误。"""
+    """任务 JSON 解析、结构校验、路径校验或任务参数错误。"""
 
 
 @dataclass(frozen=True)
@@ -240,8 +240,9 @@ def read_task_json(task_json_path: str) -> object:
 def validate_task_file(task_json_path: str, plan: TaskPlan) -> str:
     """校验任务 JSON 路径与计划涉及的文件系统前提，返回规范化后的任务 JSON 路径。
 
-        任务 JSON 自身必须位于 plan.workspace（沙箱）内；image_source 不受沙箱限制。
-        工作目录没有 images 时要求提供 image_source，且来源目录存在并含图片。
+        任务 JSON 可以位于工作目录之外，只要求是绝对路径且文件存在；image_source
+        同样不受工作目录限制。工作目录没有 images 时要求提供 image_source，
+        且来源目录存在并含图片。
 
         Args:
             task_json_path: 任务 JSON 路径。
@@ -256,9 +257,6 @@ def validate_task_file(task_json_path: str, plan: TaskPlan) -> str:
     if not os.path.isabs(raw):
         raise TaskError(f"任务 JSON 必须填写绝对路径：{raw}")
     path = os.path.abspath(raw)
-    if not is_within(path, plan.workspace):
-        raise TaskError(
-            f"任务 JSON 必须位于工作目录（沙箱）内：{path}（工作目录：{plan.workspace}）")
     if not os.path.isdir(plan.workspace):
         raise TaskError(f"工作目录不存在：{plan.workspace}")
     if not os.path.isfile(path):

@@ -232,6 +232,37 @@ def test_choice_13_executes_after_confirmation(tmp_path, monkeypatch, caplog):
     assert any("任务全部完成：共 2 步" in message for message in messages)
 
 
+def test_choice_13_accepts_task_json_outside_workspace(tmp_path, monkeypatch, caplog):
+    """选项 13 接受位于工作目录之外的任务 JSON。"""
+    from src.flows import headless
+
+    ws = tmp_path / "ws"
+    (ws / "images").mkdir(parents=True)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    task_file = scripts / "task.json"
+    task_file.write_text(json.dumps({
+        "workspace": str(ws),
+        "tasks": [{"action": "ocr"}],
+    }), encoding="utf-8")
+    called: list[object] = []
+
+    async def fake_execute(plan):
+        called.append(plan)
+        return headless.ExecutionResult(True, "", "", ())
+
+    monkeypatch.setattr(main_cli, "execute_plan", fake_execute)
+    _feed_inputs(monkeypatch, [str(task_file), "n"], [])
+    caplog.set_level(logging.INFO, logger="src.ui")
+
+    asyncio.run(main_cli.run_choice("13"))
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("任务 JSON 解析结果" in message for message in messages)
+    assert not any("任务 JSON 无效" in message for message in messages)
+    assert called == []
+
+
 def test_choice_13_reports_invalid_json_and_returns(tmp_path, monkeypatch, caplog):
     """选项 13 遇到无效任务 JSON 时只提示并返回，不抛异常、不执行。"""
     ws = tmp_path / "ws"

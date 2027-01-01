@@ -227,7 +227,7 @@ python3 -m src.main_cli
 | 写作表达整理  | `output/md/writing_年月日_时分秒.md` 与 `output/pdf` 下同名 PDF | 不会，重名会自动加序号 |
 | 词条文件    | `data/json/图片同名.json`（如 `unit1.jpg` → `unit1.json`） | 已存在则跳过，不覆盖也不重复识别 |
 
-程序只会读写你工作目录里的文件；向上查找配置时会读取父目录里的 `geh_settings.json`，不会修改工作目录之外的任何文件。
+程序写入的文件都在你的工作目录内；读取的来源可以超出工作目录：向上查找配置时会读取父目录里的 `geh_settings.json`，图片来源目录、提示词文件与任务 JSON 都可以放在工作目录之外，程序不会修改这些外部文件。
 
 ## 7. 生成效果示例
 
@@ -268,7 +268,7 @@ Critics said she liked to **铁腕管理公司** 1.____________________ , and sh
 - 无人值守：`python -m src.main_headless <任务 JSON 的绝对路径>`
 - 在菜单里：选 13，输入任务 JSON 路径，先看解析结果，输入 `y` 才执行
 
-任务 JSON 必须放在它自己声明的 `workspace` 里，例如 `<工作目录>/task.json`：
+任务 JSON 可以使用绝对路径放在任意位置，不必位于它自己声明的 `workspace` 内，例如：
 
 ```json
 {
@@ -285,7 +285,7 @@ Critics said she liked to **铁腕管理公司** 1.____________________ , and sh
 }
 ```
 
-- `workspace`：必填，工作目录的绝对路径；任务 JSON 文件自身也必须在这个目录内。
+- `workspace`：必填，工作目录的绝对路径。
 - `image_source`：可选，图片来源目录的绝对路径；工作目录还没有 `images` 时，用这里的图片自动复制进去，这个目录可以在工作目录之外。
 - `tasks`：按数组顺序执行，可用 `action`：`ocr`、`rank`、`writing`、`story`、`full`、`dictation_en`、`dictation_zh`、`pdf`、`merge`、`clear_scores`、`clear_tags`，分别对应第 5 节菜单的 1–11 项。`story` 与 `full` 要写 `pool_num`（x）、`word_num`（y），可选 `count`（n，1–5，默认 1）与 `pdf`（是否逐篇转 PDF，默认 `false`）；`full` 对应菜单 7 的完整流程。其它动作不能写额外字段。
 - 配置文件与 API Key 的规则和第 3 节相同（同样读工作目录及其上层的 `geh_settings.json` 与 `DEEPSEEK_API_KEY`），不会另开配置。

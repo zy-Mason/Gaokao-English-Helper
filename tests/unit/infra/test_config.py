@@ -79,6 +79,17 @@ def test_resolve_settings_reads_txt_bom_and_normalizes_newlines(tmp_path):
     assert settings.prompts == {"ranker": "提示词第一行\n第二行\n"}
 
 
+def test_resolve_settings_accepts_prompt_outside_workspace(
+        workspace, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside_prompts")
+    prompt_file = outside / "story.txt"
+    prompt_file.write_text("工作目录外的提示词", encoding="utf-8")
+    assert not str(prompt_file).startswith(workspace + os.sep)
+    settings = config.resolve_settings(
+        "cfg.json", {"prompts": {"story_maker": str(prompt_file)}})
+    assert settings.prompts == {"story_maker": "工作目录外的提示词"}
+
+
 @pytest.mark.parametrize("value", ["prompts/story.md", "自定义故事"])
 def test_resolve_settings_rejects_non_absolute_prompt_value(value):
     with pytest.raises(config.ConfigError) as excinfo:

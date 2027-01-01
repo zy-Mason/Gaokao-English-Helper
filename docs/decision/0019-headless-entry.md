@@ -10,15 +10,15 @@
 ## 选项与取舍
 
 - **只靠菜单加选项**：仍需人工输入路径与参数，无法被脚本或定时任务直接调用。
-- **单独写一个脚本直接调 flows**：入口逻辑分散，参数校验、路径沙箱与错误提示会在两处重复维护，测试也只能覆盖脚本内部。
+- **单独写一个脚本直接调 flows**：入口逻辑分散，参数校验、路径校验与错误提示会在两处重复维护，测试也只能覆盖脚本内部。
 - **新增 headless 入口 + 共享任务 JSON 契约（选择）**：`src/main_headless.py` 只接受任务 JSON 绝对路径，无任何交互；解析与校验的纯函数放 `flows/headless.py`，两个入口共用同一套解析、校验、执行与摘要；交互入口加选项 13，先输出解析结果、输入 `y` 才执行。代价是多一个入口与一个 flows 模块，文档与依赖检查需要同步。
 
 ## 决定
 
 - 新增入口 `src/main_headless.py`，启动参数只能是任务 JSON 的绝对路径；依赖检查早于业务模块导入，stdout 只输出单行 JSON 摘要，界面文案与日志改走 stderr；退出码 0 成功、1 依赖 / 工作目录 / 配置失败、2 任务 JSON 无效、3 任务执行失败。
-- 任务 JSON 顶层固定 `workspace`（必填）、`image_source`（可选）、`tasks`（必填非空）。任务 JSON 自身必须位于 `workspace` 沙箱内，`image_source` 不受沙箱限制；工作目录没有 `images` 时必须有可用的 `image_source`。
+- 任务 JSON 顶层固定 `workspace`（必填）、`image_source`（可选）、`tasks`（必填非空）。任务 JSON 可使用绝对路径放在任意位置，不要求位于 `workspace` 内；`image_source` 同样不受工作目录限制（见[决策 0020](0020-workspace-boundary.md)）；工作目录没有 `images` 时必须有可用的 `image_source`。
 - 动作首版取最小集合：`ocr`、`rank`、`writing`、`story`、`full`、`dictation_en`、`dictation_zh`、`pdf`、`merge`、`clear_scores`、`clear_tags`，与菜单 1–11 对应；`story`、`full` 带 `pool_num`、`word_num` 与可选 `count`、`pdf`，其余动作不接受额外字段；未知字段、类型错误、越界参数都在解析阶段报错。
-- `flows.headless.build_plan` 是纯函数做结构解析与校验；`validate_task_file` 校验路径沙箱与文件系统前提；`execute_plan` 准备目录与模型配置后按序执行任务，任一步失败立即停止并返回执行摘要。
+- `flows.headless.build_plan` 是纯函数做结构解析与校验；`validate_task_file` 校验路径与文件系统前提（任务 JSON 不要求在 `workspace` 内）；`execute_plan` 准备目录与模型配置后按序执行任务，任一步失败立即停止并返回执行摘要。
 - 交互入口选项 13：读取任务 JSON 输出解析结果，输入 `y` 后执行；解析或执行失败只打印错误并回到菜单。执行时工作目录切换为任务 JSON 的 `workspace`。
 
 ## 后果
@@ -30,8 +30,8 @@
 
 ## 验证
 
-- `tests/unit/flows/test_headless.py`：动作解析与缺省参数、未知字段 / 非法类型 / 越界拒绝、解析结果格式、摘要结构、任务 JSON 读取错误、路径沙箱与图片来源校验。
+- `tests/unit/flows/test_headless.py`：动作解析与缺省参数、未知字段 / 非法类型 / 越界拒绝、解析结果格式、摘要结构、任务 JSON 读取错误、路径与图片来源校验。
 - `tests/integration/flows/test_headless_flow.py`：动作执行顺序、失败即停、配置失败阶段、`full` 识别无产出的处理、图片来源复制到工作目录。
-- `tests/integration/app/test_headless_entry.py`：参数与依赖失败、非法 JSON 与沙箱越界退出码 2、成功与失败退出码映射、stdout 仅 JSON 摘要。
-- `tests/integration/app/test_cli_menu.py`：选项 13 的解析展示、取消、确认执行与无效 JSON 回菜单。
+- `tests/integration/app/test_headless_entry.py`：参数与依赖失败、非法 JSON 退出码 2、工作目录外任务 JSON 可执行、成功与失败退出码映射、stdout 仅 JSON 摘要。
+- `tests/integration/app/test_cli_menu.py`：选项 13 的解析展示、取消、确认执行、工作目录外任务 JSON 与无效 JSON 回菜单。
 - `tests/integration/app/test_entry_smoke.py`：子进程启动 headless 入口的冒烟。

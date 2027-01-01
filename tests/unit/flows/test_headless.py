@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Mason 朱懿
-"""Headless 任务 JSON：解析与结构校验纯函数、路径沙箱校验与解析结果格式。"""
+"""Headless 任务 JSON：解析与结构校验纯函数、路径校验与解析结果格式。"""
 import json
 import os
 
@@ -184,15 +184,25 @@ def test_validate_task_file_accepts_json_inside_workspace(tmp_path):
     assert headless.validate_task_file(str(task_file), plan) == str(task_file)
 
 
-def test_validate_task_file_rejects_json_outside_workspace(tmp_path):
+def test_validate_task_file_accepts_json_outside_workspace(tmp_path):
     ws = tmp_path / "ws"
     (ws / "images").mkdir(parents=True)
     outside = tmp_path / "task.json"
     outside.write_text("{}", encoding="utf-8")
     plan = headless.build_plan(_raw(ws))
-    with pytest.raises(headless.TaskError) as excinfo:
-        headless.validate_task_file(str(outside), plan)
-    assert "沙箱" in str(excinfo.value)
+    assert headless.validate_task_file(str(outside), plan) == str(outside)
+
+
+def test_validate_task_file_accepts_outside_json_and_image_source(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    outside = tmp_path / "task.json"
+    outside.write_text("{}", encoding="utf-8")
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "a.jpg").write_bytes(b"img")
+    plan = headless.build_plan(_raw(ws, image_source=photos))
+    assert headless.validate_task_file(str(outside), plan) == str(outside)
 
 
 def test_validate_task_file_rejects_relative_or_empty_path(tmp_path):

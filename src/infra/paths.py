@@ -4,7 +4,7 @@ import logging
 import os
 
 __all__ = [
-    "data_dir", "ensure_in_workspace", "images_dir", "is_in_workspace", "is_within",
+    "data_dir", "ensure_in_workspace", "images_dir",
     "item_json_path", "json_dir", "log_dir", "md_dir", "output_dir", "pdf_dir",
     "prepare_workspace", "set_workspace", "story_json_dir", "story_json_path",
     "validate_workspace", "workspace_dir",
@@ -199,51 +199,47 @@ def prepare_workspace(path: str) -> str:
     return workspace
 
 
-def is_within(path: str, root: str) -> bool:
-    """判断路径是否位于指定根目录内（含根目录自身），按绝对路径比较。
+def _is_within(path: str, root: str) -> bool:
+    """按绝对路径字面判断路径是否位于根目录内（含根目录自身），不解析符号链接。
 
         Args:
             path: 待判断的路径，可以是相对路径。
             root: 作为边界的根目录路径。
 
         Returns:
-            路径在根目录内时返回 True，否则返回 False。
+            路径在根目录内时返回 True；根目录为空、越界或跨盘符时返回 False。
     """
+    if not root or not root.strip():
+        return False
     root_abs = os.path.abspath(root)
     path_abs = os.path.abspath(path)
-    # Windows 路径大小写不敏感，统一 normcase 后比较前缀
-    if os.path.normcase(path_abs) == os.path.normcase(root_abs):
+    # Windows 路径大小写不敏感，统一 normcase 后再比较
+    norm_root = os.path.normcase(root_abs)
+    norm_path = os.path.normcase(path_abs)
+    if norm_path == norm_root:
         return True
-    root_prefix = os.path.join(os.path.normcase(root_abs), "")
-    return os.path.normcase(path_abs).startswith(root_prefix)
-
-
-def is_in_workspace(path: str) -> bool:
-    """判断路径是否位于工作目录内；未设置工作目录时不限制，视为在范围内。
-
-        Args:
-            path: 待判断的路径。
-
-        Returns:
-            路径位于工作目录内或未设置工作目录时返回 True，否则返回 False。
-    """
-    root = workspace_dir()
-    if not root:
-        return True
-    return is_within(path, root)
+    try:
+        return os.path.commonpath([norm_path, norm_root]) == norm_root
+    except ValueError:
+        return False
 
 
 def ensure_in_workspace(path: str, what: str = "路径") -> str:
-    """校验路径位于工作目录内并返回其绝对路径；越界抛 ValueError。
+    """校验路径位于工作目录内并返回其绝对路径；越界或未设置工作目录时抛 ValueError。
+
+        只做字面路径比较，不解析符号链接；未设置工作目录时直接报错，不放行任何路径。
 
         Args:
             path: 待校验路径，可以是相对路径。
             what: 出错提示里的路径类型，如“md 路径”“图片路径”。
 
         Returns:
-            位于工作目录内的绝对路径；越界时抛 ValueError。
+            位于工作目录内的绝对路径；未设置工作目录或越界时抛 ValueError。
     """
     abs_path = os.path.abspath(path)
-    if not is_in_workspace(abs_path):
-        raise ValueError(f"{what}必须位于工作目录内：{abs_path}（工作目录：{workspace_dir()}）")
+    root = workspace_dir()
+    if not root:
+        raise ValueError(f"尚未设置工作目录，无法校验{what}：{abs_path}")
+    if not _is_within(abs_path, root):
+        raise ValueError(f"{what}必须位于工作目录内：{abs_path}（工作目录：{root}）")
     return abs_path

@@ -54,7 +54,7 @@ def test_main_rejects_invalid_task_json(tmp_path, capsys):
     assert "语法错误" in str(payload["error"])
 
 
-def test_main_rejects_task_json_outside_sandbox(tmp_path, capsys):
+def test_main_accepts_task_json_outside_workspace(tmp_path, monkeypatch, capsys):
     ws = tmp_path / "ws"
     (ws / "images").mkdir(parents=True)
     outside = tmp_path / "task.json"
@@ -62,10 +62,19 @@ def test_main_rejects_task_json_outside_sandbox(tmp_path, capsys):
         "workspace": str(ws),
         "tasks": [{"action": "ocr"}],
     }), encoding="utf-8")
+    seen: list[headless.TaskPlan] = []
+
+    async def fake_execute(plan: headless.TaskPlan) -> headless.ExecutionResult:
+        seen.append(plan)
+        return headless.ExecutionResult(
+            True, "", "", (headless.TaskResult("ocr", True),))
+
+    monkeypatch.setattr(headless, "execute_plan", fake_execute)
     code = main_headless.main([str(outside)])
     payload = _read_stdout_json(capsys)
-    assert code == 2
-    assert "沙箱" in str(payload["error"])
+    assert code == 0
+    assert payload["ok"] is True
+    assert seen and seen[0].workspace == str(ws)
 
 
 def test_main_runs_plan_and_prints_summary(tmp_path, monkeypatch, capsys):

@@ -15,7 +15,7 @@
 
 ## 决定
 
-`geh_settings.json` 的 `prompts.<key>` 填写提示词文件的绝对路径，仅接受 `.md` 与 `.txt`（后缀不区分大小写）；空字符串或纯空白仍表示不覆盖该项、使用内置文本。提示词文件的读取与校验在 `infra.config.resolve_settings()` 阶段完成，读入正文后交给 `llm.prompts.configure_prompts`，`Settings.prompts` 的语义仍是「键 → 提示词正文」。路径必须是绝对路径，文件必须存在、为普通文件、可按 UTF-8 读取且内容非空，否则抛 `ConfigError` 并在错误信息里指出键名与路径；提示词文件不受工作目录沙箱限制，可放在任意位置。
+`geh_settings.json` 的 `prompts.<key>` 填写提示词文件的绝对路径，仅接受 `.md` 与 `.txt`（后缀不区分大小写）；空字符串或纯空白仍表示不覆盖该项、使用内置文本。提示词文件的读取与校验在 `infra.config.resolve_settings()` 阶段完成，读入正文后交给 `llm.prompts.configure_prompts`，`Settings.prompts` 的语义仍是「键 → 提示词正文」。路径必须是绝对路径，文件必须存在、为普通文件、可按 UTF-8 读取且内容非空，否则抛 `ConfigError` 并在错误信息里指出键名与路径；提示词文件不受工作目录限制，可放在任意位置。
 
 ## 后果
 
